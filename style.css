@@ -15,7 +15,7 @@ body { background: var(--back); color: var(--ink); font: 15px/20px var(--type); 
 }
 #app.typing { padding-bottom: 12px; }
 #app.alone { place-items: center; }
-#app.alone .win { width: min(100%, 360px); height: auto; max-height: 100%; }
+#app.alone .win { width: min(100%, 363px); height: auto; max-height: 100%; overflow-y: auto; }      /* 320 inside, like RemiliaNET's button */
 @media (min-width: 760px) { .bar.chat { padding-left: 14px; } .bar.chat > .icon { display: none; } #app.two { grid-template-columns: 310px minmax(0, 1fr); padding: 26px 22px 34px; } }
 @media (max-width: 759px) { #app.two > .win:first-child:not(:last-child) { display: none; } }
 
@@ -39,7 +39,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (pointer: coarse) { .btn { min-height: 40px; } .btn.icon { width: 40px; } }
 
 .words { padding: 22px 20px; display: grid; gap: 16px; font-size: 16px; line-height: 23px; }
-.words p, .words ol { margin: 0; } .words ol { padding-left: 1.5em; }
+.words p, .words ol { margin: 0; } .words ol { padding-left: 3ch; }
+.words + .words { border-top: 1px solid #ddd; background: #f6f6f6; padding: 16px 20px; gap: 11px; justify-items: start; }
+.by-hand { display: grid; gap: 12px; }
 .small { font-size: 13px; line-height: 18px; color: var(--soft); }
 .wrong { color: var(--bad); }
 .wrong:empty { display: none; }
@@ -87,14 +89,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .portrait { display: grid; justify-items: center; gap: 8px; padding: 22px 18px 18px; text-align: center; border-bottom: 1px solid #ddd; background: #fff; } .portrait p { margin: 0; overflow-wrap: anywhere; } .portrait .chip { margin: 0; font-size: 16px; }
 .sees { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
 
-/* On a phone there are no windows: everything goes from edge to edge. The bar reaches the top of the screen, behind the
-   clock. iPhone fades whatever is up there into the colour of the page, so the page is the colour of the bar. */
+/* On a phone, what fills the screen goes from edge to edge: the list, a conversation, the settings. The bar reaches the top,
+   behind the clock. iPhone fades whatever is up there into the colour of the page, so the page is the colour of the bar.
+   Getting in is a notice with a button, and stays in a window. */
 @media (max-width: 759px) {
-  body, #app { background: var(--bar); }
-  #app, #app.typing { padding: 0; gap: 0; max-width: none; }
-  .win, #app.alone .win { width: 100%; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
-  .bar { min-height: calc(50px + env(safe-area-inset-top)); padding: calc(6px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left)); border-bottom-width: 1px; }
-  .bar.back { padding-left: max(8px, env(safe-area-inset-left)); }
+  body:has(#app.two), #app.two { background: var(--bar); }
+  #app.two, #app.two.typing { padding: 0; gap: 0; max-width: none; }
+  .two .win { border: 0; border-radius: 0; box-shadow: none; }
+  .two .bar { min-height: calc(50px + env(safe-area-inset-top)); padding: calc(6px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left)); border-bottom-width: 1px; }
+  .two .bar.back { padding-left: max(8px, env(safe-area-inset-left)); }
   .row, .group, .notice, .offline { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
   .row { padding-top: 12px; padding-bottom: 12px; }
   .talk { padding: 10px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left)); }
@@ -102,9 +105,4 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .write { padding: 9px max(12px, env(safe-area-inset-right)) max(9px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
   .bar + .write, .typing .write { padding-bottom: 9px; }      /* the search field, or the keyboard is there */
   .shut { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
-  /* Getting in: the same bar, and the words in the middle. */
-  .alone .win { overflow-y: auto; }
-  .alone .words { width: min(100%, 368px); margin: 0 auto; padding: 22px 24px; }      /* 320 inside, like RemiliaNET's button */
-  .alone .bar + .words { margin-top: auto; }
-  .alone .words:last-child { margin-bottom: auto; }
 }

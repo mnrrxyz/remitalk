@@ -137,10 +137,10 @@ const doors = {
   async open() {
     const wrong = problem();
     const typed = h('input', { className: 'field', placeholder: 'REMITALK-…', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, 'aria-label': 'Backup key' });
-    const byHand = h('div', { className: 'words', hidden: true }, typed, button('Open with the backup key', act(async () => { await client.open(typed.value); show(); }, wrong), { className: 'btn big' }));
+    const byHand = h('div', { className: 'by-hand', hidden: true }, typed, button('Open with the backup key', act(async () => { await client.open(typed.value); show(); }, wrong), { className: 'btn big' }));
     alone(top('密钥', 'Welcome back'), words(me(), h('p', {}, 'Your messages are here, locked.'),
       button('Open my messages', act(async () => { await client.open(); show(); }, wrong), { className: 'btn big' }), wrong,
-      h('button', { type: 'button', className: 'link', onclick: (e) => { byHand.hidden = false; e.target.hidden = true; typed.focus(); } }, 'I have a backup key')), byHand,
+      h('button', { type: 'button', className: 'link', onclick: (e) => { byHand.hidden = false; e.target.hidden = true; typed.focus(); } }, 'I have a backup key'), byHand),
     words(h('p', { className: 'small' }, 'No passkey and no backup key? You can start over. Your old messages stay locked, for you, for good.'),
       sure('Start over', 'Tap again to start over', async () => { await client.startOver(); show(); }, wrong)));
   },

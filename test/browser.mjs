@@ -85,6 +85,7 @@ try {
   step('whoever lets people in logs in and makes a passkey');
 
   await mengana.sees('by invitation');
+  assert.ok(await mengana.js(`(() => { const r = document.querySelector('.alone .win').getBoundingClientRect(); return r.left >= 10 && r.top > 100 && r.bottom < 700; })()`), 'getting in stays in a window');
   await mengana.shot('3-invitation');
   await mengana.tap('Request access');
   await mengana.sees('Thank you for your patience');
@@ -206,6 +207,7 @@ try {
   await laptop.until(`!!document.querySelector('.wrong')?.textContent`, 'no passkey here');
   await laptop.tap('I have a backup key');
   await laptop.type(backup.toLowerCase());
+  await laptop.shot('10b-by-hand');
   await laptop.tap('Open with the backup key');
   await laptop.sees('one ladybug');
   await laptop.size(1000, 640);
