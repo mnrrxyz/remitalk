@@ -1,10 +1,13 @@
 // Everything the app does, without a screen: getting in, the vault, and messages. Locking and opening happen here, in
 // the person's browser, and nowhere else.
 
-import { fromB64, random, sha256, toB64 } from './bytes.js';
+import { fromB64, random, sha256, toB64, toText } from './bytes.js';
 import { checkProof, commitment, handleOf, keyId } from './proof.js';
 import { holdAccountKey, lockMessage, makeAccountKey, makeDeviceKey, openMessage, sharedKey, signEntry } from './keys.js';
 import { backupSecret, createPasskey, makeBackupKey, makeBox, makeVault, openBox, openVault, usePasskey } from './vault.js';
+
+// Someone can log in on two devices and start over on the older login, up to an hour later (`offers`, in server/hub.js).
+const LATE = 3600;
 
 export class Client extends EventTarget {
   // store: { get, set, delete, clear }, all async, able to keep CryptoKeys.
@@ -178,16 +181,40 @@ export class Client extends EventTarget {
   async startOver() { this.me = await this.ask('startOver'); return this.where(); }
 
   // --- people. A key is only used after checking RemiliaNET's signature here, with keys asked from RemiliaNET itself.
+  // What was checked once is remembered here, so messages open even if RemiliaNET does not answer or signs with another key.
   async check({ sub, keys, ...person }) {
-    this.jwks ??= this.fetch(`${this.oidc}/certs`).then((r) => r.json()).catch((e) => { this.jwks = null; throw e; });
-    const checked = new Map();
+    const known = await this.store.get(`person|${sub}`);
+    const checked = new Map(known?.keys);
+    let settled = true;
     for (const { keyId: id, proof } of keys) {
-      const { claims } = await checkProof(proof, { jwks: await this.jwks, issuer: this.config.ISSUER, clientId: this.config.CLIENT_ID });
+      if (checked.has(id)) continue;
+      const signers = await this.signers();
+      const { kid } = JSON.parse(toText(fromB64(proof.idToken.split('.')[0])));
+      if (!signers.some((k) => k.kid === kid)) { settled = false; this.jwks = null; continue; }      // cannot tell yet: ask again next time
+      const { claims } = await checkProof(proof, { jwks: { keys: signers }, issuer: this.config.ISSUER, clientId: this.config.CLIENT_ID });
       if (claims.sub !== sub || (await keyId(proof.accountKey)) !== id) throw new Error('The server gave a key that is not this person’s.');
-      checked.set(id, { publicKey: proof.accountKey, handle: handleOf(claims) });
+      checked.set(id, { publicKey: proof.accountKey, handle: handleOf(claims), at: claims.iat });
     }
-    if (!checked.has(person.keyId)) throw new Error('The server gave a key that is not this person’s.');
-    return { sub, ...person, keys: checked, signedHandle: checked.get(person.keyId).handle };
+    if (!keys.some((k) => k.keyId === person.keyId)) throw new Error('The server gave a key that is not this person’s.');
+    // A key that was replaced does not come back: it may have been replaced because someone else had it.
+    const [now, last] = [checked.get(person.keyId), checked.get(known?.current)];
+    const stale = !!now && !!last && person.keyId !== known.current && (known.keys.has(person.keyId) || now.at < last.at - LATE);
+    if (stale) return { sub, ...person, keyId: known.current, keys: checked, stale };
+    await this.store.set(`person|${sub}`, { keys: checked, current: now ? person.keyId : known?.current });
+    return { sub, ...person, keys: checked, settled };
+  }
+  // The keys RemiliaNET signs with: today's, and the copy that comes with this app.
+  async signers() {
+    this.jwks ??= this.fetch(`${this.oidc}/certs`).then(async (response) => (response.ok ? (await response.json()).keys : null)).catch(() => null);
+    const today = await this.jwks;
+    if (!today) this.jwks = null;
+    return [...(today ?? []), ...(this.config.REMILIA_KEYS ?? [])];
+  }
+  // The key to write to someone with, or the reason not to.
+  keyFor(person) {
+    if (person.stale) throw new Error(`The server gave an old key of ~${person.handle}. It was not used.`);
+    if (!person.keys.has(person.keyId)) throw new Error(`Could not check ~${person.handle}’s key with RemiliaNET. Try again later.`);
+    return person.keys.get(person.keyId);
   }
   // Handles change hands. Before writing to someone for the first time, this browser asks RemiliaNET whose the handle is
   // today, and does not take the server's word for it.
@@ -196,9 +223,9 @@ export class Client extends EventTarget {
     if (!found) return null;
     const person = await this.check(found.person);
     const { handle: written } = person;
-    if (person.signedHandle.toLowerCase() !== written.toLowerCase() || written.toLowerCase() !== handle.trim().replace(/^~/, '').toLowerCase()) throw new Error('The server gave another person.');
-    const response = await this.fetch(`${this.api}/users/${encodeURIComponent(written)}`);
-    if (!response.ok && response.status !== 404) throw new Error('RemiliaNET did not answer. Try again.');
+    if (this.keyFor(person).handle?.toLowerCase() !== written.toLowerCase() || written.toLowerCase() !== handle.trim().replace(/^~/, '').toLowerCase()) throw new Error('The server gave another person.');
+    const response = await this.fetch(`${this.api}/users/${encodeURIComponent(written)}`).catch(() => null);
+    if (!response?.ok && response?.status !== 404) throw new Error('RemiliaNET did not answer. Try again.');
     const today = response.ok ? (await response.json()).user : null;
     if (today?.userId !== person.userId) throw new Error(`~${written} is someone else’s handle now. Whoever had it has to log in again.`);
     this.people.set(person.sub, Promise.resolve({ person, profile: found.profile }));
@@ -207,7 +234,8 @@ export class Client extends EventTarget {
   person(sub) {
     if (!this.people.has(sub)) this.people.set(sub, this.ask('person', { sub }).then(async ({ person, profile }) => ({ person: await this.check(person), profile })));
     const found = this.people.get(sub);
-    found.catch(() => this.people.delete(sub));
+    const forget = () => { if (this.people.get(sub) === found) this.people.delete(sub); };
+    found.then(({ person }) => { if (!person.settled) forget(); }, forget);
     return found;
   }
   secretWith(theirKeyId, publicKey) {
@@ -217,6 +245,7 @@ export class Client extends EventTarget {
   // The same on both sides if nobody is in the middle.
   async safetyCode(sub) {
     const { person } = await this.person(sub);
+    this.keyFor(person);
     const digest = fromB64(await sha256(`remitalk/v1/safety|${[this.account.keyId, person.keyId].sort().join('|')}`));
     return Array.from({ length: 6 }, (_, i) => String(((digest[i * 3] << 16) | (digest[i * 3 + 1] << 8) | digest[i * 3 + 2]) % 100_000).padStart(5, '0')).join(' ');
   }
@@ -228,16 +257,17 @@ export class Client extends EventTarget {
     const [myKey, theirKey] = mine ? [envelope.fromKey, envelope.toKey] : [envelope.toKey, envelope.fromKey];
     // Locked with a key from before starting over. If the keys come crossed, the server changed who wrote.
     if (myKey !== this.account.keyId) return { ...message, theirKey, [theirKey === this.account.keyId ? 'broken' : 'lost']: true };
+    const known = await this.person(sub).then(({ person }) => person.keys.get(theirKey), () => null);
+    if (!known) return { ...message, theirKey, unchecked: true };
     try {
-      const { person } = await this.person(sub);
-      const key = await this.secretWith(theirKey, person.keys.get(theirKey).publicKey);
+      const key = await this.secretWith(theirKey, known.publicKey);
       return { ...message, theirKey, content: await openMessage(key, { ...envelope, id: message.id, from: message.from, to: mine ? sub : this.me.sub }) };
     } catch { return { ...message, theirKey, broken: true }; }
   }
   async send(sub, text, id = toB64(random(12))) {
     for (let tries = 0; ; tries++) {
       const { person } = await this.person(sub);
-      const key = await this.secretWith(person.keyId, person.keys.get(person.keyId).publicKey);
+      const key = await this.secretWith(person.keyId, this.keyFor(person).publicKey);
       const envelope = { id, from: this.me.sub, to: sub, fromKey: this.account.keyId, toKey: person.keyId };
       const { iv, box, fromKey, toKey } = await lockMessage(key, envelope, { type: 'text', text });
       try { return await this.read(sub, await this.ask('send', { to: sub, message: { id, fromKey, toKey, iv, box } })); } catch (error) {
@@ -265,6 +295,7 @@ export class Client extends EventTarget {
   async heard(event) {
     if (event.event === 'key') { this.people.delete(event.sub); return this.emit('key', { with: event.sub }); }
     if (event.event === 'status') { await this.start().catch(() => {}); return this.emit('status'); }
+    if (event.event === 'message' && !this.account) return;      // logged in, with the vault still closed
     if (event.event === 'message') return this.emit('message', { with: event.with, message: await this.read(event.with, event.message) });
     this.emit(event.event, event);
   }

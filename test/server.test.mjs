@@ -1,11 +1,11 @@
 // node --test test/server.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { world } from './helpers.mjs';
+import { memory, world } from './helpers.mjs';
 import { makeAccountKey } from '../keys.js';
 import { keyId } from '../proof.js';
 
-const texts = (list) => list.messages.map((m) => m.content?.text ?? (m.deleted ? '(deleted)' : m.lost ? '(lost)' : '(broken)'));
+const texts = (list) => list.messages.map((m) => m.content?.text ?? (m.deleted ? '(deleted)' : m.lost ? '(lost)' : m.unchecked ? '(unchecked)' : '(broken)'));
 const given = (name, run) => test(name, async () => { const w = await world(); try { await run(w); assert.deepEqual(w.errors, []); } finally { w.end(); } });
 
 given('getting in: invitation, request, approval, passkey', async (w) => {
@@ -328,4 +328,103 @@ given('nor change, move or forge a message without it showing', async (w) => {
   await b.send(a.me.sub, 'two');
   w.sql.exec(`UPDATE messages SET sender = CASE sender WHEN ? THEN ? ELSE ? END`, a.me.sub, sub, a.me.sub);
   assert.deepEqual(texts(await b.history(a.me.sub)), ['(broken)', '(broken)']);
+});
+
+// --- keys already checked are remembered
+const reopened = async (w, client, store = client.store, more) => { client.stop(); const again = w.device(client.keys, store, more); await again.start(); return again; };
+const elsewhere = async (w, client, handle, more) => { const phone = w.device(client.keys, memory(), more); await phone.start(); await w.login(phone, handle); await phone.open(); return phone; };
+const startOver = async (w, client, handle) => { const fresh = w.device(client.keys); await fresh.start(); await w.login(fresh, handle); await fresh.startOver(); await fresh.lock('passkey'); return fresh; };
+
+given('messages open and go out while RemiliaNET does not answer', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  await a.send(sub, 'one');
+  const phone = await elsewhere(w, a, 'fulano');      // never saw mengana's key
+  w.remilia.down = true;
+  const again = await reopened(w, a);
+  await again.send(sub, 'two');
+  assert.deepEqual(texts(await again.history(sub)), ['one', 'two']);
+  assert.deepEqual(texts(await phone.history(sub)), ['(unchecked)', '(unchecked)']);
+  await assert.rejects(phone.send(sub, 'x'), /Could not check ~mengana’s key/);
+  await assert.rejects(phone.safetyCode(sub), /Could not check/);
+  await assert.rejects(again.find('mengana'), /RemiliaNET did not answer/);
+  w.remilia.down = false;
+  assert.deepEqual(texts(await phone.history(sub)), ['one', 'two']);      // by itself, without opening the app again
+  await phone.send(sub, 'three');
+  assert.deepEqual(texts(await b.history(a.me.sub)), ['one', 'two', 'three']);
+});
+
+given('RemiliaNET can retire the key it signs with', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  await a.send(sub, 'signed before');
+  const REMILIA_KEYS = w.remilia.jwks.keys;
+  await w.remilia.turn('next');
+  const again = await reopened(w, a);
+  assert.deepEqual(texts(await again.history(sub)), ['signed before']);
+  assert.deepEqual(texts(await (await elsewhere(w, a, 'fulano')).history(sub)), ['(unchecked)']);
+  const phone = await elsewhere(w, a, 'fulano', { REMILIA_KEYS });      // the copy that comes with the app
+  assert.deepEqual(texts(await phone.history(sub)), ['signed before']);
+  const c = await w.join('zutano', again);
+  await again.send((await again.find('zutano')).person.sub, 'signed after');
+  assert.deepEqual(texts(await c.history(a.me.sub)), ['(unchecked)']);
+  await startOver(w, b, 'mengana');
+  await phone.send(sub, 'to the new one');
+  assert.deepEqual(texts(await phone.history(sub)), ['signed before', 'to the new one']);
+});
+
+given('the server cannot bring back a key that was replaced', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  await a.send(sub, 'old');
+  const old = b.me.keyId;
+  const fresh = await startOver(w, b, 'mengana');
+  await a.send(sub, 'new');
+  w.sql.exec('UPDATE accounts SET key_id = ? WHERE sub = ?', old, sub);
+  for (const open of [() => a, () => reopened(w, a)]) {
+    const client = await open();
+    client.people.clear();
+    await assert.rejects(client.send(sub, 'secret'), /gave an old key of ~mengana/);
+    assert.deepEqual(texts(await client.history(sub)), ['old', 'new']);
+    assert.equal((await client.person(sub)).person.keyId, fresh.me.keyId);
+  }
+  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM messages').n, 2);
+  w.sql.exec('UPDATE accounts SET key_id = ? WHERE sub = ?', fresh.me.keyId, sub);
+  const again = await reopened(w, a);
+  await again.send(sub, 'back to normal');
+  assert.deepEqual(texts(await fresh.history(a.me.sub)), ['(lost)', 'new', 'back to normal']);
+});
+
+given('nor pass off as new an old key that this browser never saw', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const old = b.me.keyId;
+  await startOver(w, b, 'mengana');
+  const row = w.hub.row('SELECT * FROM keys WHERE key_id = ?', old);
+  w.sql.exec('DELETE FROM keys WHERE key_id = ?', old);
+  const { sub } = (await a.find('mengana')).person;
+  const known = await a.store.get(`person|${sub}`);
+  known.keys.get(known.current).at += 2 * 3600;      // as if starting over had been two hours after the old login
+  w.sql.exec('INSERT INTO keys VALUES (?, ?, ?, ?)', row.key_id, row.sub, row.proof, row.at);
+  w.sql.exec('UPDATE accounts SET key_id = ? WHERE sub = ?', old, sub);
+  a.people.clear();
+  await assert.rejects(a.send(sub, 'secret'), /gave an old key/);
+});
+
+given('starting over twice, the second time from the older login, is not taken for an old key', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  const [first, second] = [w.device(b.keys), w.device(b.keys)];
+  for (const client of [first, second]) { await client.start(); await w.login(client, 'mengana'); }
+  await second.startOver();
+  await second.lock('passkey');
+  await a.send(sub, 'to the second');
+  await first.startOver();
+  await first.lock('passkey');
+  await a.send(sub, 'to the first');
+  assert.deepEqual(texts(await first.history(a.me.sub)), ['(lost)', 'to the first']);
 });

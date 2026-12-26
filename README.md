@@ -22,7 +22,8 @@ Whoever runs RemiTalk must not be able to read anyone's messages. The design is 
   write marked words, then searches for them, plain and encoded, in the database file, in every byte that crossed the
   network and in whatever was printed.
 - The server cannot pass its own key for someone else's. Each browser checks people's keys against RemiliaNET's
-  signature, with public keys asked from RemiliaNET itself ([proof.js](proof.js)).
+  signature, with public keys asked from RemiliaNET itself ([proof.js](proof.js)). It remembers the keys it has checked,
+  and does not go back to one that was replaced ([client.js](client.js)).
 - There is no PIN and no password to guess. A vault opens with a passkey or with a backup key of 160 random bits
   ([vault.js](vault.js)).
 
@@ -31,8 +32,8 @@ version that copies messages. Nothing in a browser prevents that today. This is 
 this repository: everyone gets the same files, and every change to them is public.
 
 **What the server does see.** Who is here, with their public RemiliaNET profile, who talks to whom, when, and how much,
-in steps of 256 bytes. It can also hold messages back, and nobody would notice. Notices are empty, so Apple and Google
-learn only that something arrived.
+in steps of 256 bytes. It can also hold messages back, change their time or their order, or say that one was deleted, and
+nobody would notice. Notices are empty, so Apple and Google learn only that something arrived.
 
 **What is not claimed.** The cryptography has not been reviewed by anyone outside the project. Whoever gets a person's
 account key can read all of that person's messages, old ones included.
@@ -48,6 +49,8 @@ account key can read all of that person's messages, old ones included.
 - Each device enters the server with an ECDSA P-256 key of its own, so removing one works.
 - A login binds both keys and a single-use ticket into the OpenID Connect `nonce`. The proof can be shown to contacts
   and is no good to enter with. The RemiliaNET session it came from is ended at once ([client.js](client.js)).
+- [config.js](config.js) carries a copy of the public keys RemiliaNET signs with, for when it does not answer or retires
+  one. Those it shows today are always tried first.
 - Handles change hands. The first time you write to someone, your browser asks RemiliaNET whose the handle is today, and
   compares it with the account the server gave ([client.js](client.js)).
 - The server is one class over SQLite and WebSockets ([server/hub.js](server/hub.js)), in a Cloudflare Durable Object

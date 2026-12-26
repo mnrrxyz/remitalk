@@ -96,7 +96,7 @@ function when(at) {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
   return days === 0 ? clock(at) : days < 7 ? new Date(at).toLocaleDateString('en', { weekday: 'short' }) : new Date(at).toLocaleDateString('en', { month: 'numeric', day: 'numeric' });
 }
-const gist = (m) => (m.deleted ? 'Message deleted' : m.lost ? 'Locked with an old key' : m.broken ? 'This message was changed on the way' : m.content.type === 'text' ? m.content.text : 'This needs a newer RemiTalk');
+const gist = (m) => (m.deleted ? 'Message deleted' : m.lost ? 'Locked with an old key' : m.broken ? 'This message was changed on the way' : m.unchecked ? 'This could not be checked yet' : m.content.type === 'text' ? m.content.text : 'This needs a newer RemiTalk');
 
 // --- getting in
 function alone(...children) { screenIs('alone'); root.replaceChildren(win(...children)); }
@@ -383,23 +383,25 @@ function chatView(sub) {
       if (m.lost) { lost++; return; }
       endLost();
       if (!previous || day(previous.at) !== day(m.at)) parts.push(h('div', { className: 'cut' }, day(m.at)));
-      if (previous?.theirKey && m.theirKey && previous.theirKey !== m.theirKey) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
+      if (previous?.theirKey && m.theirKey && previous.theirKey !== m.theirKey && !m.unchecked && !previous.unchecked) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
       if (m.seq && m.seq === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
       const [own, next] = [m.from === mine, all[i + 1]];
-      const odd = m.deleted || m.broken;
+      const odd = m.deleted || m.broken || m.unchecked;
       parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, hue: own ? here.hue : undefined },
         odd ? h('div', { className: 'bubble gone' }, `${gist(m)}${m.broken ? '. Do not trust it.' : ''}`)
           : holdable(h('div', { className: 'bubble', tabIndex: 0 }, gist(m)), () => real([
             h('button', { type: 'button', role: 'menuitem', onclick: () => { navigator.clipboard.writeText(m.content.text); closeMenu(); } }, 'Copy'),
             own && m.seq && Object.assign(sure('Delete for both', 'Tap again to delete', async () => { closeMenu(); await client.ask('erase', { with: sub, id: m.id }); }), { className: 'danger', role: 'menuitem' }),
           ]))));
-      if (m.failed) parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'not sent · retry')));
-      else if (!next || next.from !== m.from || clock(next.at) !== clock(m.at)) parts.push(h('div', { className: `under ${own ? 'mine' : ''}` }, h('time', {}, clock(m.at))));
+      if (m.failed) {
+        parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'not sent · retry')));
+        if (m.reason) parts.push(h('div', { className: 'told wrong' }, m.reason));
+      } else if (!next || next.from !== m.from || clock(next.at) !== clock(m.at)) parts.push(h('div', { className: `under ${own ? 'mine' : ''}` }, h('time', {}, clock(m.at))));
       previous = m;
     });
     endLost();
     const last = previous?.theirKey;
-    if (last && here.who && last !== here.who.person.keyId && !here.who.person.gone) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
+    if (last && !previous.unchecked && here.who?.person.keys.has(here.who.person.keyId) && last !== here.who.person.keyId && !here.who.person.gone) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
     talk.replaceChildren(...parts);
     if (stay === 'top') talk.scrollTop = at + talk.scrollHeight - height;
     else if (stay && height - at - talk.clientHeight > 80) talk.scrollTop = at;
@@ -414,7 +416,7 @@ function chatView(sub) {
   async function deliver(m) {
     m.failed = false;
     paint();
-    try { add(await client.send(sub, m.content.text, m.id)); localStorage.setItem('sent', Number(localStorage.getItem('sent') ?? 0) + 1); } catch (error) { m.failed = true; if (!/connection/i.test(error.message)) talk.append(h('div', { className: 'told wrong' }, error.message)); }
+    try { add(await client.send(sub, m.content.text, m.id)); localStorage.setItem('sent', Number(localStorage.getItem('sent') ?? 0) + 1); } catch (error) { m.failed = true; m.reason = /connection/i.test(error.message) ? null : error.message; }
     paint();
     refreshList();
   }

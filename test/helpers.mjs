@@ -19,6 +19,7 @@ export async function world({ file, watch } = {}) {
   const fetch = async (address, { method = 'GET', headers = {}, body = '' } = {}) => {
     const url = new URL(address);
     log.push(`${method} ${address} ${JSON.stringify(headers)} ${body}`);
+    if (remilia.down) throw new TypeError('Failed to fetch');
     const [status, answer, more] = await remilia.answer(url.pathname, Object.fromEntries(url.searchParams), Object.fromEntries(new URLSearchParams(String(body))), headers.Authorization);
     return { ok: status < 300, status, headers: more, json: async () => answer };
   };
@@ -38,7 +39,7 @@ export async function world({ file, watch } = {}) {
   await new Promise((ok) => server.listen(0, 'localhost', ok));
   const config = { SERVER: `ws://localhost:${server.address().port}/socket`, ISSUER: remilia.issuer, CLIENT_ID: 'app' };
   const clients = [];
-  const device = (keys, store = memory()) => { const c = new Client({ config, store, origin: 'http://localhost', deviceName: 'test', passkeys: keys, fetch }); clients.push(c); return c; };
+  const device = (keys, store = memory(), more = {}) => { const c = new Client({ config: { ...config, ...more }, store, origin: 'http://localhost', deviceName: 'test', passkeys: keys, fetch }); clients.push(c); return c; };
   const login = async (client, handle) => {
     const { headers } = await fetch(`${await client.loginAddress()}&login_hint=${handle}`);
     return client.finishLogin(new URL(headers.Location).searchParams);

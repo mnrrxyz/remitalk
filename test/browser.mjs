@@ -240,6 +240,33 @@ try {
   await fulano.shot('13-started-over');
   step('starting over: the friend is told, old messages stay locked, new ones arrive');
 
+  // RemiliaNET stops showing the keys it signs with.
+  await fulano.call('Network.enable');
+  await fulano.call('Network.setBlockedURLs', { urls: ['*/openid-connect/certs*'] });
+  await fulano.visit();
+  await fulano.tapRow('Mengana');
+  await fulano.sees('new phone?');
+  await fulano.say('still here');
+  await lost.sees('still here');
+  await fulano.js(`new Promise((ok) => { const open = indexedDB.open('remitalk'); open.onsuccess = () => { const tx = open.result.transaction('all', 'readwrite'); const all = tx.objectStore('all'); all.getAllKeys().onsuccess = (e) => e.target.result.filter((k) => k.startsWith('person|')).forEach((k) => all.delete(k)); tx.oncomplete = () => { open.result.close(); ok(); }; }; })`);
+  await fulano.visit();
+  await fulano.sees('This could not be checked yet');
+  await fulano.shot('15-unchecked-list');
+  await fulano.tapRow('Mengana');
+  await fulano.sees('This could not be checked yet');
+  await fulano.say('hello?');
+  await fulano.sees('Could not check ~mengana’s key with RemiliaNET. Try again later.');
+  assert.doesNotMatch(await fulano.text(), /started over|Do not trust/);
+  await fulano.shot('16-unchecked');
+  await fulano.call('Network.setBlockedURLs', { urls: [] });
+  await fulano.tap('not sent · retry');
+  await lost.sees('hello?');
+  await fulano.visit();
+  await fulano.tapRow('Mengana');
+  await fulano.sees('new phone?');
+  await fulano.sees('started over with a new key');
+  step('when RemiliaNET does not answer, checked keys keep working, and the rest says so and opens later');
+
   for (const p of [fulano, lost, laptop]) {
     assert.doesNotMatch(await p.text(), /\b(false|undefined|null|NaN|\[object)\b| 0\n/);
     assert.deepEqual(await p.js(`[...document.querySelectorAll('.chip')].filter((c) => c.scrollWidth > c.clientWidth + 1).map((c) => c.textContent)`), []);
@@ -270,7 +297,7 @@ try {
   step('with the keyboard up, who you talk to and the last message stay in sight');
 
   const problems = events.filter((e) => (e.method === 'Log.entryAdded' && e.params.entry.level === 'error') || e.method === 'Runtime.exceptionThrown').map((e) => e.params.entry?.text ?? e.params.exceptionDetails.exception?.description ?? e.params.exceptionDetails.text);
-  assert.deepEqual(problems.filter((t) => !/404/.test(t)), []);
+  assert.deepEqual(problems.filter((t) => !/404|ERR_BLOCKED_BY_CLIENT/.test(t)), []);
   step('no errors in the console');
 } catch (error) {
   console.error('FAILED', error);

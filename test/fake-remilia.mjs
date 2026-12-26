@@ -12,7 +12,7 @@ export const people = Object.fromEntries([
 
 export async function makeRemilia(origin) {
   const issuer = `${origin}/oidc/realms/remilia`;
-  const { jwks, sign } = await makeIssuer(issuer);
+  const { jwks, sign, turn } = await makeIssuer(issuer);
   const [codes, access, sessions] = [new Map(), new Map(), new Map()];
   const shown = ({ sub, ...user }) => ({ user: { ...user, pfpUrl: `${origin}/pfp/${user.username}.svg` } });
   // (method, path, query, body, authorization) -> [status, body, headers]
@@ -46,7 +46,7 @@ export async function makeRemilia(origin) {
     }
     return [404, {}];
   }
-  return { issuer, api: `${origin}/api/v1`, answer, sessions, people };
+  return { issuer, api: `${origin}/api/v1`, answer, sessions, people, jwks, turn };
 }
 
 export async function start(port) {
