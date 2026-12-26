@@ -9,9 +9,9 @@
 // ...values)`, which returns rows, and sockets with `send`, `close` and `keep`: a session has to outlive this object,
 // because Cloudflare puts it to sleep when nobody is writing. It writes no logs.
 
-import { must, random, sha256, toB64, utf8 } from '../bytes.js';
+import { fromB64, must, random, sha256, toB64, utf8 } from '../bytes.js';
 import { bellOf, openAddress, slotOf } from '../bells.js';
-import { checkEntry } from '../keys.js';
+import { checkEntry, loginCode, makeLoginKey } from '../keys.js';
 import { checkPermit, makeSeal, signCovered } from '../permits.js';
 import { checkProof, handleOf, keyId } from '../proof.js';
 
@@ -22,7 +22,7 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS names (sub TEXT PRIMARY KEY, proof TEXT, at INTEGER);
   CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, sub TEXT, public_key TEXT);
   CREATE TABLE IF NOT EXISTS offers (device TEXT PRIMARY KEY, key_id TEXT, proof TEXT, until INTEGER);
-  CREATE TABLE IF NOT EXISTS tickets (ticket TEXT PRIMARY KEY, until INTEGER);
+  CREATE TABLE IF NOT EXISTS tickets (ticket TEXT PRIMARY KEY, secret TEXT, until INTEGER);
   CREATE TABLE IF NOT EXISTS state (name TEXT PRIMARY KEY, value INTEGER);
   CREATE TABLE IF NOT EXISTS seals (kind TEXT PRIMARY KEY, id TEXT, jwk TEXT);
   CREATE TABLE IF NOT EXISTS spent (permit TEXT PRIMARY KEY) WITHOUT ROWID;
@@ -82,7 +82,8 @@ export class Hub {
     const session = this.sockets.get(socket);
     if (!session) return socket.close();
     let request;
-    try { request = JSON.parse(text); } catch { return socket.close(); }
+    try { request = JSON.parse(text); } catch { /* closed below */ }
+    if (typeof request?.ask !== 'string') return socket.close();
     const { n, ask, ...data } = request;
     const reply = (answer) => socket.send(JSON.stringify({ n, ...answer }));
     try {
@@ -183,7 +184,12 @@ export class Hub {
     const last = this.row('SELECT proof FROM names WHERE sub = ?', sub);
     return { person: { sub, userId: account.user_id, handle: account.handle, keyId: account.key_id, keys, ...(last && { named: JSON.parse(last.proof) }) }, profile: JSON.parse(account.profile) };
   }
+  // Keys and devices are of whoever brought them first. Nobody can take one from someone else, nor erase it.
+  isTaken(sub, { key, device }) {
+    return !!this.row('SELECT 1 FROM keys WHERE key_id = ? AND sub != ?', key, sub) || !!this.row('SELECT 1 FROM devices WHERE id = ? AND sub != ?', device ?? '', sub);
+  }
   adopt(sub, { id, proof }) {
+    need(!this.isTaken(sub, { key: id }), 'Log in again to start over.');
     this.sql.exec('INSERT OR REPLACE INTO keys VALUES (?, ?, ?, ?)', id, sub, JSON.stringify(proof), this.now());
     this.sql.exec('UPDATE accounts SET key_id = ?, vault = NULL WHERE sub = ?', id, sub);
   }
@@ -214,12 +220,13 @@ const asMessage = ({ seq, id, data }) => ({ seq, id, data });
 // without one: holder (of any permit); writer (of a permit to talk).
 const ASKS = {
   // --- getting in
-  ticket: ['anyone', function () {
+  ticket: ['anyone', async function () {
+    const { privateJwk, publicKey } = await makeLoginKey();      // good for one login: see keys.js
     this.sql.exec('DELETE FROM tickets WHERE until < ?', this.now());
     this.sql.exec('DELETE FROM offers WHERE until < ?', this.now());
     const ticket = toB64(random());
-    this.sql.exec('INSERT INTO tickets VALUES (?, ?)', ticket, this.now() + TICKET_LIFE);
-    return ticket;
+    this.sql.exec('INSERT INTO tickets VALUES (?, ?, ?)', ticket, JSON.stringify(privateJwk), this.now() + TICKET_LIFE);
+    return { ticket, key: publicKey };
   }],
   enter: ['anyone', async function (session, { device, signature }) {
     const known = this.row('SELECT * FROM devices WHERE id = ?', String(device));
@@ -229,10 +236,12 @@ const ASKS = {
     this.welcome(known.sub);
     return this.me(this.account(known.sub));
   }],
-  login: ['anyone', async function (session, { proof, accessToken }) {
+  // RemiliaNET's signature says who is logging in, and which keys they say are theirs. `device` and `account` show that they have
+  // the private halves: everyone here knows the public ones.
+  login: ['anyone', async function (session, { proof, accessToken, device: signature, account: code }) {
     need(!session.permit, 'One line cannot be both.');
     need(proof && [proof.idToken, accessToken].every((t) => isText(t, 8000)) && isText(proof.ticket, 60) && isText(proof.salt, 60), 'Log in again.');
-    const fresh = this.row('DELETE FROM tickets WHERE ticket = ? AND until >= ? RETURNING ticket', proof.ticket, this.now());
+    const fresh = this.row('DELETE FROM tickets WHERE ticket = ? AND until >= ? RETURNING secret', proof.ticket, this.now());
     need(fresh, 'That login took too long. Try again.');
     const jwks = await this.remilia(`${this.env.issuer}/protocol/openid-connect/certs`);
     const { claims, alg } = await checkProof(proof, { jwks, issuer: this.env.issuer, clientId: this.env.clientId, now: this.now() / 1000 }).catch((e) => refuse(`Login refused: ${e.message}.`));
@@ -243,22 +252,27 @@ const ASKS = {
     need(handle && same(handle, user.username), 'Login refused: the handles do not match.');
 
     const { sub } = claims;
+    const [device, key] = [await keyId(proof.deviceKey), await keyId(proof.accountKey)];
+    need(isText(signature, 200) && await checkEntry(proof.deviceKey, session.challenge, signature).catch(() => false), 'Login refused: this device did not show that its key is its own.');
+    need(code === (await loginCode(JSON.parse(fresh.secret), proof.accountKey, proof.ticket, key)), 'Login refused: this device did not show that the account key is its own.');
+    need(!this.isTaken(sub, { key, device }), 'Login refused: that key is someone else’s.');
+
+    // From here on there is nothing to wait for, so nobody gets in between.
     const profile = { userId: user.userId, handle: user.username, ...this.looks(user) };
     this.sql.exec(`INSERT INTO accounts (sub, user_id, handle, status, profile) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (sub) DO UPDATE SET handle = excluded.handle, profile = excluded.profile`, sub, user.userId, user.username, user.userId === this.env.owner ? 'in' : 'out', JSON.stringify(profile));
     this.welcome(sub);
-    const device = await keyId(proof.deviceKey);
     if (session.sub === sub) this.sql.exec('DELETE FROM devices WHERE id = ?', session.device);      // it was here with another key
     this.sql.exec('INSERT OR REPLACE INTO devices VALUES (?, ?, ?)', device, sub, JSON.stringify(proof.deviceKey));
     Object.assign(session, { sub, device });
-    const offered = { id: await keyId(proof.accountKey), proof: { idToken: proof.idToken, ticket: proof.ticket, salt: proof.salt, deviceKey: proof.deviceKey, accountKey: proof.accountKey } };
+    const offered = { id: key, proof: { idToken: proof.idToken, ticket: proof.ticket, salt: proof.salt, deviceKey: proof.deviceKey, accountKey: proof.accountKey } };
     const account = this.account(sub);
     this.sql.exec('INSERT OR REPLACE INTO names VALUES (?, ?, ?)', sub, JSON.stringify(offered.proof), this.now());
     // Only used if the person decides to start over.
     if (account.vault) this.sql.exec('INSERT OR REPLACE INTO offers VALUES (?, ?, ?, ?)', device, offered.id, JSON.stringify(offered.proof), this.now() + 60 * 60_000);
     else {
       // Without a vault, the current key never locked a message, and nobody will miss it.
-      this.sql.exec('DELETE FROM keys WHERE key_id = ?', account.key_id);
+      this.sql.exec('DELETE FROM keys WHERE key_id = ? AND sub = ?', account.key_id, sub);
       this.adopt(sub, offered);
     }
     if (this.isHere(sub)) this.changed(sub);
@@ -365,7 +379,7 @@ const ASKS = {
     need(['talk', 'read'].includes(kind) && isText(token, 60) && isText(signature, 400), 'That is not a permit.');
     const { id, jwk } = await this.seal(kind);
     need(await checkPermit(jwk.n, { token, signature }).catch(() => false), 'That permit is not good.', 'permit');
-    const permit = await sha256(token);
+    const permit = await sha256(fromB64(token));      // what it is, not how it is written
     need((await this.seal(kind)).id === id && !this.row('SELECT 1 FROM spent WHERE permit = ?', permit), 'That permit was used.', 'permit');
     this.sql.exec('INSERT INTO spent VALUES (?)', permit);
     session.permit = kind;

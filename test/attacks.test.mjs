@@ -1,0 +1,156 @@
+// People who do not play by the rules: a member with an app of their own, or a server that lies. Each of these once worked.
+// node --test test/attacks.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { world } from './helpers.mjs';
+import { random, sha256, toB64 } from '../bytes.js';
+import { loginCode, makeAccountKey, makeDeviceKey, signEntry } from '../keys.js';
+import { checkPermit } from '../permits.js';
+import { commitment, keyId } from '../proof.js';
+
+const calm = (ms = 40) => new Promise((ok) => setTimeout(ok, ms));
+const given = (name, run) => test(name, async () => { const w = await world(); try { await run(w); assert.deepEqual(w.errors, []); } finally { w.end(); } });
+
+// Logs `handle` in, by the book, but saying that these keys are theirs. `claim` can have only public halves: what has to be
+// shown about the private ones is made with others.
+async function loginWith(w, client, handle, claim = {}) {
+  const own = { device: await makeDeviceKey(), account: await makeAccountKey() };
+  const [deviceKey, accountKey] = [claim.device ?? own.device.publicKey, claim.account ?? own.account.publicKey];
+  const { ticket, key } = await client.ask('ticket');
+  const [salt, verifier] = [toB64(random()), toB64(random(48))];
+  const nonce = await commitment({ ticket, salt, deviceKey, accountKey });
+  const query = new URLSearchParams({ client_id: 'app', response_type: 'code', redirect_uri: 'http://localhost/callback', scope: 'openid', state: 'x', nonce, code_challenge: await sha256(verifier), code_challenge_method: 'S256', login_hint: handle });
+  const code = new URL((await client.fetch(`${client.oidc}/auth?${query}`)).headers.Location).searchParams.get('code');
+  const tokens = await (await client.fetch(`${client.oidc}/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', client_id: 'app', code, redirect_uri: 'http://localhost/callback', code_verifier: verifier }) })).json();
+  const { hello } = await client.front.up;
+  const held = claim.held ?? own.account.privateJwk;
+  return client.ask('login', {
+    proof: { idToken: tokens.id_token, ticket, salt, deviceKey, accountKey }, accessToken: tokens.access_token,
+    device: await signEntry(claim.signer ?? own.device.privateKey, hello), account: await loginCode(held, key, ticket, await keyId(accountKey)),
+  });
+}
+const publicKeyOf = (client, sub) => { const { person } = client.people.get(sub); return person.keys.get(person.keyId).publicKey; };
+
+given('logging in with someone else’s account key changes nothing for them', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await a.send(b.me.sub, 'before');
+  const thief = w.device(a.keys);
+  await thief.start();
+  const account = publicKeyOf(b, a.me.sub);
+  await assert.rejects(loginWith(w, thief, 'sultana', { account }), /Login refused/);
+  await loginWith(w, thief, 'sultana');
+  assert.equal(w.sql.exec('SELECT sub FROM keys WHERE key_id = ?', a.me.keyId)[0].sub, a.me.sub);
+  a.stop();
+  const again = w.device(a.keys, a.store);
+  assert.equal(await again.start(), 'ready');
+  const phone = w.device(a.keys);
+  await phone.start();
+  assert.equal(await w.login(phone, 'fulano'), 'open');
+  assert.equal(await phone.open(), 'ready');
+  assert.equal((await phone.everything(b.me.sub))[0].content.text, 'before');
+});
+
+given('nor does logging in with someone else’s device key', async (w) => {
+  const a = await w.join('fulano');
+  const thief = w.device(a.keys);
+  await thief.start();
+  const device = JSON.parse(w.sql.exec('SELECT public_key FROM devices WHERE sub = ?', a.me.sub)[0].public_key);
+  await assert.rejects(loginWith(w, thief, 'sultana', { device }), /Login refused/);
+  a.stop();
+  const again = w.device(a.keys, a.store);
+  assert.equal(await again.start(), 'ready');
+  assert.equal(again.me.handle, 'fulano');
+});
+
+given('one key is not good for two accounts, even with its private half', async (w) => {
+  const a = await w.join('fulano');
+  const [device, account] = [await makeDeviceKey(), await makeAccountKey()];
+  const keys = { device: device.publicKey, signer: device.privateKey, account: account.publicKey, held: account.privateJwk };
+  const one = w.device(a.keys);
+  await one.start();
+  await loginWith(w, one, 'sultana', keys);
+  const two = w.device(a.keys);
+  await two.start();
+  await assert.rejects(loginWith(w, two, 'zutano', keys), /Login refused/);
+  await assert.rejects(loginWith(w, two, 'zutano', { ...keys, device: undefined, signer: undefined }), /Login refused/);
+  await assert.rejects(loginWith(w, two, 'zutano', { ...keys, account: undefined, held: undefined }), /Login refused/);
+  assert.deepEqual(w.sql.exec('SELECT handle FROM accounts ORDER BY handle').map((x) => x.handle), ['fulano', 'sultana']);
+});
+
+given('nor when starting over with it', async (w) => {
+  const a = await w.join('fulano');
+  const account = await makeAccountKey();
+  const phones = [];
+  for (const handle of ['mengana', 'zutano']) {
+    await w.join(handle, a);
+    const phone = w.device(a.keys);
+    await phone.start();
+    await loginWith(w, phone, handle, { account: account.publicKey, held: account.privateJwk });
+    phones.push(phone);
+  }
+  await phones[0].ask('startOver');
+  await assert.rejects(phones[1].ask('startOver'), /Log in again to start over/);
+  assert.equal(w.sql.exec('SELECT * FROM keys WHERE key_id = ?', await keyId(account.publicKey))[0].sub, w.remilia.people.mengana.sub);
+});
+
+given('nobody can log in with a key whose private half they do not have, even one nobody uses', async (w) => {
+  const thief = w.device();
+  await thief.start();
+  await assert.rejects(loginWith(w, thief, 'sultana', { account: (await makeAccountKey()).publicKey }), /did not show that the account key/);
+  await assert.rejects(loginWith(w, thief, 'sultana', { device: (await makeDeviceKey()).publicKey }), /did not show that its key/);
+  assert.equal(w.sql.exec('SELECT * FROM accounts').length, 0);
+});
+
+given('the same key written another way is not another key', async (w) => {
+  const { publicKey } = await makeAccountKey();
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const x = publicKey.x.slice(0, -1) + letters[letters.indexOf(publicKey.x.at(-1)) + 1];
+  assert.deepEqual(Buffer.from(x, 'base64url'), Buffer.from(publicKey.x, 'base64url'));
+  await assert.rejects(keyId({ ...publicKey, x }), /not a key/);
+  for (const odd of [{ ...publicKey, x: `${publicKey.x}=` }, { ...publicKey, x: publicKey.x.slice(0, 20) }, { ...publicKey, crv: 'P-384' }, null]) await assert.rejects(keyId(odd));
+});
+
+given('if the server says someone else has your contact’s key, whoever RemiliaNET signed it for first keeps it', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const c = await w.join('zutano', a);
+  // What a server without the checks above would have taken: a login of perengano with mengana's key, a second later.
+  const { idToken, salt, ticket, accountKey } = JSON.parse(w.sql.exec('SELECT proof FROM keys WHERE sub = ?', b.me.sub)[0].proof);
+  assert.ok(idToken && salt && ticket);
+  const { publicKey: deviceKey } = await makeDeviceKey();
+  const later = { ticket: 't', salt: 's', deviceKey, accountKey };
+  const perengano = w.remilia.people.perengano;
+  later.idToken = await w.remilia.sign({ aud: 'app', azp: 'app', sub: perengano.sub, nonce: await commitment(later), iat: Math.floor(Date.now() / 1000) + 2, rich_data: JSON.stringify({ userHandle: 'perengano' }) });
+  const { members } = c;
+  const mine = members.all.get(b.me.sub);
+  members.all.set(perengano.sub, { person: { sub: perengano.sub, userId: perengano.userId, handle: 'perengano', keyId: b.me.keyId, keys: [{ keyId: b.me.keyId, proof: later }] }, profile: mine.profile });
+  await c.follow(new Set([perengano.sub]));
+  await assert.rejects(c.send(perengano.sub, 'hi'), /not this person’s/);
+  await c.send(b.me.sub, 'hi');
+  await calm();
+  assert.equal((await b.chats())[0].with, c.me.sub);
+  assert.deepEqual((await c.chats()).map((x) => x.person.handle), ['mengana']);
+});
+
+given('a permit is good once, however it is written', async (w) => {
+  const a = await w.join('fulano');
+  const { list: [permit] } = await a.restock();
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const same = [permit.token, `${permit.token}=`, ` ${permit.token}`, permit.token.slice(0, -1) + letters[letters.indexOf(permit.token.at(-1)) + 1]];
+  const { jwk } = await w.hub.seal('talk');
+  let entered = 0;
+  for (const token of same) {
+    assert.ok(await checkPermit(jwk.n, { ...permit, token }));
+    const line = a.line();
+    await line.ask('permit', { kind: 'talk', ...permit, token }).then(() => { entered++; }, (error) => assert.match(error.message, /was used/));
+    line.close();
+  }
+  assert.equal(entered, 1);
+});
+
+given('a line that sends nonsense is closed, and nothing else happens', async (w) => {
+  const a = await w.join('fulano');
+  for (const text of ['null', '7', '"x"', '[]', '{', '']) await new Promise((ok) => { const s = new WebSocket(a.config.SERVER); s.onopen = () => s.send(text); s.onclose = ok; });
+  assert.equal((await a.ask('devices')).length, 1);
+});

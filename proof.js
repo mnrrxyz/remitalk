@@ -5,10 +5,15 @@
 // The nonce also carries a ticket the server gave out for this login only. People you write to hold your proof, and
 // without the ticket they could use it to enter as you.
 
-import { fromB64, must, sha256, toText, utf8 } from './bytes.js';
+import { fromB64, must, sha256, toB64, toText, utf8 } from './bytes.js';
 
 const PREFIX = 'remitalk/v1/';
-const plain = ({ kty, crv, x, y }) => [kty, crv, x, y];
+// A key can be written in one way only. Otherwise the same key could pass for another.
+const isNumber = (s) => typeof s === 'string' && s.length === 43 && toB64(fromB64(s)) === s;
+function plain({ kty, crv, x, y }) {
+  must(kty === 'EC' && crv === 'P-256' && isNumber(x) && isNumber(y), 'not a key');
+  return [kty, crv, x, y];
+}
 
 export const keyId = async (publicKey) => (await sha256(PREFIX + 'key|' + JSON.stringify(plain(publicKey)))).slice(0, 22);
 

@@ -442,7 +442,7 @@ given('a contact’s copy of a proof does not let them in', async (w) => {
   const thief = w.device(a.keys);
   await thief.start();
   await assert.rejects(thief.ask('login', { proof, accessToken: 'x' }), /took too long/);
-  await assert.rejects(thief.ask('login', { proof: { ...proof, ticket: await thief.ask('ticket') }, accessToken: 'x' }), /signed other keys/);
+  await assert.rejects(thief.ask('login', { proof: { ...proof, ticket: (await thief.ask('ticket')).ticket }, accessToken: 'x' }), /signed other keys/);
 });
 
 given('logging in ends that RemiliaNET session, so the proof cannot be used to end it later', async (w) => {

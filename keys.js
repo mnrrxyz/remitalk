@@ -53,6 +53,10 @@ export async function pairOf(myPrivateKey, theirPublicKey, keyIds) {
   const [key, box] = await Promise.all([lockFor(secret, `message|${both}`), codeFor(secret, `box|${both}`)]);
   return { key, box, bell: (keyId) => codeFor(secret, `bell|${both}|${keyId}`) };
 }
+// To show that one has the private half of an account key, which is not for signing. For each login the server makes a key that
+// is used once: only the two private halves arrive at the same code, and the account's does not travel.
+export const makeLoginKey = makeAccountKey;
+export const loginCode = async (privateJwk, publicKey, ticket, keyId) => codeFor(await secretWith(await holdAccountKey(privateJwk), publicKey), `login|${ticket}|${keyId}`);
 // What a person shares only with their own devices: the account key with itself.
 export async function ownOf(myPrivateKey, myPublicKey) {
   const secret = await secretWith(myPrivateKey, myPublicKey);

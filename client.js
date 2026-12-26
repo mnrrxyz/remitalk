@@ -8,7 +8,7 @@
 import { bellOf, lockAddress, slotOf } from './bells.js';
 import { fromB64, random, sha256, toB64, toText } from './bytes.js';
 import { checkProof, commitment, handleOf, keyId } from './proof.js';
-import { holdAccountKey, lockMessage, lockSlip, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry } from './keys.js';
+import { holdAccountKey, lockMessage, lockSlip, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry } from './keys.js';
 import { Line } from './line.js';
 import { arrange, next } from './order.js';
 import { cover, sealId, uncover } from './permits.js';
@@ -107,9 +107,9 @@ export class Client extends EventTarget {
 
   // --- login
   async loginAddress() {
-    const ticket = await this.ask('ticket');
+    const { ticket, key } = await this.ask('ticket');
     const [device, account] = [await makeDeviceKey(), await makeAccountKey()];
-    const trip = { ticket, salt: toB64(random()), state: toB64(random()), verifier: toB64(random(48)), device, account };
+    const trip = { ticket, key, salt: toB64(random()), state: toB64(random()), verifier: toB64(random(48)), device, account };
     await this.store.set('trip', trip);
     const nonce = await commitment({ ticket, salt: trip.salt, deviceKey: device.publicKey, accountKey: account.publicKey });
     return `${this.oidc}/auth?${new URLSearchParams({
@@ -126,7 +126,10 @@ export class Client extends EventTarget {
     if (!response.ok) throw new Error('RemiliaNET did not confirm the login. Try again.');
     const tokens = await response.json();
     const proof = { idToken: tokens.id_token, ticket: trip.ticket, salt: trip.salt, deviceKey: trip.device.publicKey, accountKey: trip.account.publicKey };
-    const { me, device } = await this.ask('login', { proof, accessToken: tokens.access_token });
+    // The keys are in everyone's sight: this shows that their private halves are here.
+    const { hello } = await (this.front ??= this.line()).up;
+    const shown = { device: await signEntry(trip.device.privateKey, hello), account: await loginCode(trip.account.privateJwk, trip.key, trip.ticket, await keyId(trip.account.publicKey)) };
+    const { me, device } = await this.ask('login', { proof, accessToken: tokens.access_token, ...shown });
     this.me = me;
     await this.store.set('device', { id: device, privateKey: trip.device.privateKey });
     await this.store.set('fresh', { keyId: await keyId(trip.account.publicKey), privateJwk: trip.account.privateJwk });
@@ -304,6 +307,7 @@ export class Client extends EventTarget {
     this.remember();
     for (const sub of new Set([...this.members?.all.keys() ?? [], ...this.known.keys()])) if (sub !== this.me.sub && (!changed || changed.has(sub) || !this.people.has(sub))) await this.look(sub);
     for (const sub of changed ?? []) if (!this.members?.all.has(sub) && !this.known.has(sub)) this.people.delete(sub);
+    this.disown();
     if (before !== JSON.stringify([...this.known].map(([sub, k]) => [sub, k.current, k.name, k.keys.size]))) await this.store.set('known', this.known);
     const [addresses, fresh] = [[], []];
     for (const [sub, { person }] of this.people) {
@@ -372,6 +376,16 @@ export class Client extends EventTarget {
     if (checked.size) this.known.set(sub, { keys: checked, name, current: now ? person.keyId : known?.current });
     return { sub, ...person, keys: checked, claimed, settled };
   }
+  // A key belongs to whoever RemiliaNET signed it for first. Everyone sees it after that, so anyone else can only have copied it.
+  // The server does not take a key twice; this is in case it does.
+  disown() {
+    const first = new Map([[this.account.keyId, { sub: this.me.sub, at: 0 }]]);
+    for (const [sub, { person }] of this.people) for (const [id, { at }] of person.keys) if (!(first.get(id)?.at <= at)) first.set(id, { sub, at });
+    for (const [sub, one] of this.people) {
+      const keys = new Map([...one.person.keys].filter(([id]) => first.get(id).sub === sub));
+      if (keys.size < one.person.keys.size) this.people.set(sub, { ...one, person: { ...one.person, keys }, wrong: one.wrong ?? new Error('The server gave a key that is not this person’s.') });
+    }
+  }
   // The keys RemiliaNET signs with: today's, and the copy that comes with this app.
   async signers() {
     this.jwks ??= this.fetch(`${this.oidc}/certs`).then(async (response) => (response.ok ? (await response.json()).keys : null)).catch(() => null);
@@ -383,6 +397,7 @@ export class Client extends EventTarget {
   async settle(sub) {
     if (this.people.get(sub)?.person.settled !== false) return;
     await this.look(sub);
+    this.disown();
     if (!this.people.get(sub).person.settled) return;
     await this.store.set('known', this.known);
     for (const box of this.boxesOf(sub)) for (const m of box.messages.values()) box.messages.set(m.id, await this.unlock(box, m));

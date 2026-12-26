@@ -46,7 +46,7 @@ export async function makeRemilia(origin) {
     }
     return [404, {}];
   }
-  return { issuer, api: `${origin}/api/v1`, answer, sessions, people, jwks, turn };
+  return { issuer, api: `${origin}/api/v1`, answer, sessions, people, jwks, sign, turn };
 }
 
 export async function start(port) {
