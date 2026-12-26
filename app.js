@@ -96,7 +96,7 @@ function when(at) {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
   return days === 0 ? clock(at) : days < 7 ? new Date(at).toLocaleDateString('en', { weekday: 'short' }) : new Date(at).toLocaleDateString('en', { month: 'numeric', day: 'numeric' });
 }
-const gist = (m) => (m.deleted ? 'Message deleted' : m.lost ? 'Locked with an old key' : m.broken ? 'This message was changed on the way' : m.unchecked ? 'This could not be checked yet' : m.content.type === 'text' ? m.content.text : 'This needs a newer RemiTalk');
+const gist = (m) => (m.deleted ? 'Message deleted' : m.broken ? 'This message was changed on the way' : m.unchecked ? 'This could not be checked yet' : m.content.type === 'text' ? m.content.text : 'This needs a newer RemiTalk');
 
 // --- getting in
 function alone(...children) { screenIs('alone'); root.replaceChildren(win(...children)); }
@@ -141,7 +141,7 @@ const doors = {
     alone(top('密钥', 'Welcome back'), words(me(), h('p', {}, 'Your messages are here, locked.'),
       button('Open my messages', act(async () => { await client.open(); show(); }, wrong), { className: 'btn big' }), wrong,
       h('button', { type: 'button', className: 'link', onclick: (e) => { byHand.hidden = false; e.target.hidden = true; typed.focus(); } }, 'I have a backup key'), byHand),
-    words(h('p', { className: 'small' }, 'No passkey and no backup key? You can start over. Your old messages stay locked, for you, for good.'),
+    words(h('p', { className: 'small' }, 'No passkey and no backup key? You can start over, with an empty list. Your old messages stay locked, for you, for good.'),
       sure('Start over', 'Tap again to start over', async () => { await client.startOver(); show(); }, wrong)));
   },
 };
@@ -170,10 +170,16 @@ async function show() {
   if (where !== 'ready') return doors[where]();
   [state.chats, state.ways] = await Promise.all([client.chats(), client.ways()]);
   notices.refresh().catch(() => {});
-  client.refreshLooks().then((mine) => { if (!mine && !state.renamed) { state.renamed = true; draw(); } }, () => {});
+  checkName();
   looking();
   draw();
 }
+// Whether this person still has the handle they logged in with. Only the list is drawn again: they may be writing.
+const checkName = () => client.refreshLooks().then((mine) => {
+  if (mine === null || mine === !state.renamed) return;
+  state.renamed = !mine;
+  return refreshList();
+}).catch(() => {});
 function draw() {
   screenIs('two');
   const { name } = state.view;
@@ -187,19 +193,21 @@ function list() {
   const { chats, view } = state;
   const remind = chats.length > 0 && !state.ways.includes('backup') && timeToRemind();
   const wrong = problem();
+  const late = Math.abs(client.clock ?? 0) > 5 * 60_000;
   const offer = chats.length > 0 && notices.possible && Notification.permission === 'default' && !localStorage.getItem('no notices');
   return win(
     top('私信', 'Messages', client.me.status === 'in' && button('+', () => go({ name: 'find' }), { className: 'btn icon', 'aria-label': 'Find a friend' }), button('⚙︎', () => go({ name: 'settings' }), { className: 'btn icon', 'aria-label': 'Settings' })),
     offline(),
     state.renamed && h('div', { className: 'notice' }, 'Your handle changed on RemiliaNET. Log in again so that friends can find you. Your messages stay.',
       h('div', {}, loginButton(act(async () => location.assign(await client.loginAddress()), wrong), 'remilia-login--sm')), wrong),
+    late && h('div', { className: 'notice' }, 'This device’s clock is wrong. Your messages carry the wrong time.'),
     offer && h('div', { className: 'notice' }, 'Know when a message arrives? The notice never says who or what.',
       h('div', {}, button('Turn on', act(async () => { await notices.start(); draw(); }, wrong)), button('No', () => { localStorage.setItem('no notices', 1); draw(); })), wrong),
     !offer && remind && h('div', { className: 'notice' }, 'Save a backup key. If you lose your passkey, it brings your messages back.',
       h('div', {}, button('Save it', act(async () => showBackup(await client.addBackupKey()), wrong)), button('Later', () => { localStorage.setItem('later', Date.now() + 3 * 86_400_000); draw(); })), wrong),
     h('div', { className: 'scroll dots', id: 'chats' }, chats.length ? chats.map((c) => h('button', {
       type: 'button', className: `row ${c.unread ? 'unread' : ''} ${view.with === c.with ? 'open' : ''}`, onclick: () => go({ name: 'chat', with: c.with }),
-    }, face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, when(c.last.at)),
+    }, face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, c.last.when ? when(c.last.when) : ''),
     h('span', { className: 'last' }, h('span', {}, `${c.last.from === client.me.sub ? 'you: ' : ''}${gist(c.last)}`), c.unread > 0 && h('i', { className: 'num' }, String(c.unread)))))
       : h('div', { className: 'empty' }, 'No messages yet. Write to a friend.', button('Find a ~handle', () => go({ name: 'find' })))));
 }
@@ -212,11 +220,11 @@ const notices = {
     if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications are off for RemiTalk in this device’s settings.');
     const worker = await navigator.serviceWorker.ready;
     const { endpoint } = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64(config.PUSH_PUBLIC_KEY) });
-    await client.ask('notify', { address: endpoint });
+    await client.notify(endpoint);
   },
-  async stop() { await (await this.held())?.unsubscribe(); await client.ask('notify', { address: null }); },
-  // The address can change by itself. Every time the app opens, the server gets today's.
-  async refresh() { if (await this.on()) await client.ask('notify', { address: (await this.held()).endpoint }); },
+  async stop() { await (await this.held())?.unsubscribe(); await client.notify(null); },
+  // The address can change by itself. Every time the app opens, today's is left where it goes.
+  async refresh() { if (await this.on()) await client.notify((await this.held()).endpoint); },
 };
 
 // Not with the first message: after a few of them, or the next day.
@@ -243,7 +251,7 @@ const views = {
       const text = typed.value.trim().replace(/^~/, '').toLowerCase();
       wrong.replaceChildren();
       if (text.length < 2) return results.replaceChildren();
-      const found = await client.ask('search', { text }).catch((error) => { wrong.replaceChildren(error.message); });
+      const found = await client.search(text).catch((error) => { wrong.replaceChildren(error.message); });
       if (mine !== turn || !found) return;
       const invite = button('Copy invite link', () => copy(location.origin, invite), { className: 'btn big' });
       fill(results, found.length ? found.map(line) : note(h('span', {}, `Nobody here goes by ${text}.`), invite));
@@ -260,8 +268,8 @@ const views = {
 
   profile({ with: sub }) {
     const [body, wrong] = [h('div', { className: 'scroll dots' }), problem()];
-    client.person(sub).then(async (who) => {
-      const chat = state.chats.find((c) => c.with === sub);
+    Promise.all([client.person(sub), client.blocked()]).then(([who, all]) => {
+      const blocked = all.some((b) => b.sub === sub);
       const code = h('small', {}, 'Compare it to be sure it is them');
       fill(body,
         h('div', { className: 'portrait' }, face(who, 'large'), chip(who), h('span', { className: 'handle' }, `~${who.person.handle}`), who.profile?.bio && h('p', {}, who.profile.bio),
@@ -269,15 +277,15 @@ const views = {
         h('div', { className: 'group' }, h('div', {}, h('span', {}, 'Safety code', code), button('Show', act(async () => { code.replaceChildren(await client.safetyCode(sub), h('br'), `If ~${who.person.handle} sees the same, nobody is in the middle.`); }, wrong)))),
         h('div', { className: 'group' },
           h('div', {}, h('span', {}, 'Export this chat'), button('Export', act(() => exportChats([sub]), wrong))),
-          h('div', {}, h('span', {}, 'Delete this chat', h('small', {}, 'Only for you')), sure('Delete', 'Tap again', async () => { await client.ask('hide', { with: sub }); await refreshList(); go({ name: 'list' }); }, wrong)),
-          h('div', {}, h('span', {}, `${chat?.blocked ? 'Unblock' : 'Block'} ~${who.person.handle}`, h('small', {}, 'They are not told')), button(chat?.blocked ? 'Unblock' : 'Block', act(async () => { await client.ask('block', { with: sub, on: !chat?.blocked }); await refreshList(); draw(); }, wrong))), wrong));
+          h('div', {}, h('span', {}, 'Delete this chat', h('small', {}, 'Only for you')), sure('Delete', 'Tap again', async () => { await client.hide(sub); await refreshList(); go({ name: 'list' }); }, wrong)),
+          h('div', {}, h('span', {}, `${blocked ? 'Unblock' : 'Block'} ~${who.person.handle}`, h('small', {}, 'They are not told')), button(blocked ? 'Unblock' : 'Block', act(async () => { await client.block(sub, !blocked); await refreshList(); draw(); }, wrong))), wrong));
     }, (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, error.message)));
     return win(topBack('资料', 'Profile', { name: 'chat', with: sub }), body);
   },
 
   settings() {
     const [body, wrong] = [h('div', { className: 'scroll dots' }), problem()];
-    Promise.all([client.ways(), client.ask('devices'), client.ask('blocked'), notices.on()]).then(([ways, devices, blocked, told]) => {
+    Promise.all([client.ways(), client.devices(), client.blocked(), notices.on()]).then(([ways, devices, blocked, told]) => {
       const line = (text, note, end) => h('div', {}, h('span', {}, text, note && h('small', {}, note)), end);
       fill(body,
         h('div', { className: 'group' }, me()),
@@ -285,9 +293,10 @@ const views = {
         h('div', { className: 'group' }, h('h2', {}, 'Ways back to your messages'), line('Passkey', ways.includes('passkey') ? 'Created' : 'None'),
           line('Backup key', ways.includes('backup') ? 'Saved. A new one replaces it.' : 'Not saved', button(ways.includes('backup') ? 'Replace' : 'Save it', act(async () => showBackup(await client.addBackupKey()), wrong)))),
         notices.possible && h('div', { className: 'group' }, line('Notifications', told ? 'On. They never say who or what.' : 'Off', button(told ? 'Turn off' : 'Turn on', act(async () => { await (told ? notices.stop() : notices.start()); draw(); }, wrong)))),
-        h('div', { className: 'group' }, h('h2', {}, 'Devices'), ...devices.map((d) => line(d.name || 'Device', d.here ? 'This one' : `Last seen ${when(d.at)}`, !d.here && sure('Remove', 'Tap again', async () => { await client.ask('forget', { device: d.id }); draw(); }, wrong)))),
-        blocked.length > 0 && h('div', { className: 'group' }, h('h2', {}, 'Blocked'), ...blocked.map((b) => line(`~${b.handle}`, '', button('Unblock', act(async () => { await client.ask('block', { with: b.sub, on: false }); await refreshList(); draw(); }, wrong))))),
-        h('div', { className: 'group' }, h('h2', {}, 'What the server sees'), h('ul', { className: 'sees' }, ...['Your handle and your devices', 'Who you talk to, and when', 'Never what you write', 'Never your passkey or your backup key'].map((t) => h('li', {}, t)))),
+        h('div', { className: 'group' }, h('h2', {}, 'Devices'), ...devices.map((d) => line(d.name || 'Device', d.here && 'This one', !d.here && sure('Remove', 'Tap again', async () => { await client.forget(d.id); draw(); }, wrong)))),
+        blocked.length > 0 && h('div', { className: 'group' }, h('h2', {}, 'Blocked'), ...blocked.map((b) => line(`~${b.handle}`, '', button('Unblock', act(async () => { await client.block(b.sub, false); await refreshList(); draw(); }, wrong))))),
+        h('div', { className: 'group' }, h('h2', {}, 'What the server keeps'), h('ul', { className: 'sees' }, ...['That you are here, and how many devices you use', 'Not who you talk to, nor when', 'Not what you write', 'Not your passkey or your backup key'].map((t) => h('li', {}, t))),
+          h('small', {}, 'A server changed to spy could still guess who talks to whom, by watching who connects and when.')),
         h('div', { className: 'group' },
           line('Export messages', 'A text file, not locked', button('Export', act(() => exportChats(state.chats.map((c) => c.with)), wrong))),
           line('Log out', 'Your messages stay on the server, locked', sure('Log out', 'Tap again', async () => { await client.logOut(); state.view = { name: 'list' }; show(); }, wrong)),
@@ -309,7 +318,7 @@ async function exportChats(subs) {
   const parts = [];
   for (const sub of subs) {
     const [who, all] = [await client.person(sub), await client.everything(sub)];
-    parts.push(`~${who.person.handle}\n${all.map((m) => `${new Date(m.at).toISOString()}  ${m.from === client.me.sub ? 'you' : `~${who.person.handle}`}: ${gist(m)}`).join('\n')}`);
+    parts.push(`~${who.person.handle}\n${all.map((m) => `${m.when ? new Date(m.when).toISOString() : 'no time'}  ${m.from === client.me.sub ? 'you' : `~${who.person.handle}`}: ${gist(m)}`).join('\n')}`);
   }
   save(`remitalk-${new Date().toISOString().slice(0, 10)}.txt`, parts.join('\n\n'));
 }
@@ -368,6 +377,7 @@ function chatView(sub) {
   const input = h('textarea', { className: 'field', rows: 1, placeholder: 'Message', maxLength: 4000, 'aria-label': 'Message' });
   const sendIt = button('Send', () => write());
   const foot = h('div', { className: 'write' }, input, sendIt);
+  const shut = h('p', { className: 'shut', hidden: true });
   const here = { sub, who: null, messages: [], waiting: [], more: false, newFrom: null };
   state.chat = here;
 
@@ -377,29 +387,25 @@ function chatView(sub) {
     const [parts, mine] = [[], client.me.sub];
     const all = [...here.messages, ...here.waiting];
     let previous;
-    let lost = 0;
-    const endLost = () => { if (lost) parts.push(h('div', { className: 'told' }, `${lost === 1 ? 'One message is' : `${lost} messages are`} locked with a key you no longer have.`)); lost = 0; };
     all.forEach((m, i) => {
-      if (m.lost) { lost++; return; }
-      endLost();
-      if (!previous || day(previous.at) !== day(m.at)) parts.push(h('div', { className: 'cut' }, day(m.at)));
+      if (m.when && (!previous?.when || day(previous.when) !== day(m.when))) parts.push(h('div', { className: 'cut' }, day(m.when)));
       if (previous?.theirKey && m.theirKey && previous.theirKey !== m.theirKey && !m.unchecked && !previous.unchecked) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
-      if (m.seq && m.seq === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
+      if (m.id === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
+      if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing here.'));
       const [own, next] = [m.from === mine, all[i + 1]];
       const odd = m.deleted || m.broken || m.unchecked;
       parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, hue: own ? here.hue : undefined },
         odd ? h('div', { className: 'bubble gone' }, `${gist(m)}${m.broken ? '. Do not trust it.' : ''}`)
           : holdable(h('div', { className: 'bubble', tabIndex: 0 }, gist(m)), () => real([
             h('button', { type: 'button', role: 'menuitem', onclick: () => { navigator.clipboard.writeText(m.content.text); closeMenu(); } }, 'Copy'),
-            own && m.seq && Object.assign(sure('Delete for both', 'Tap again to delete', async () => { closeMenu(); await client.ask('erase', { with: sub, id: m.id }); }), { className: 'danger', role: 'menuitem' }),
+            own && m.seq && Object.assign(sure('Delete for both', 'Tap again to delete', async () => { closeMenu(); await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger', role: 'menuitem' }),
           ]))));
       if (m.failed) {
         parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'not sent · retry')));
         if (m.reason) parts.push(h('div', { className: 'told wrong' }, m.reason));
-      } else if (!next || next.from !== m.from || clock(next.at) !== clock(m.at)) parts.push(h('div', { className: `under ${own ? 'mine' : ''}` }, h('time', {}, clock(m.at))));
+      } else if (m.when && (!next || next.from !== m.from || clock(next.when) !== clock(m.when))) parts.push(h('div', { className: `under ${own ? 'mine' : ''}` }, h('time', {}, clock(m.when))));
       previous = m;
     });
-    endLost();
     const last = previous?.theirKey;
     if (last && !previous.unchecked && here.who?.person.keys.has(here.who.person.keyId) && last !== here.who.person.keyId && !here.who.person.gone) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
     talk.replaceChildren(...parts);
@@ -407,17 +413,17 @@ function chatView(sub) {
     else if (stay && height - at - talk.clientHeight > 80) talk.scrollTop = at;
     else talk.scrollTop = talk.scrollHeight;
   }
-  function add(message) {
-    here.waiting = here.waiting.filter((w) => w.id !== message.id);
-    const i = here.messages.findIndex((m) => m.id === message.id);
-    if (i < 0) here.messages.push(message); else here.messages[i] = message;
-    here.messages.sort((a, b) => a.seq - b.seq);
+  // What the app has of this conversation now, in order. Whatever was waiting and arrived stops waiting.
+  async function update(stay, past) {
+    const { messages, more } = past ?? await client.history(sub);
+    Object.assign(here, { messages, more, waiting: here.waiting.filter((w) => !messages.some((m) => m.id === w.id)) });
+    paint(stay);
   }
   async function deliver(m) {
     m.failed = false;
     paint();
-    try { add(await client.send(sub, m.content.text, m.id)); localStorage.setItem('sent', Number(localStorage.getItem('sent') ?? 0) + 1); } catch (error) { m.failed = true; m.reason = /connection/i.test(error.message) ? null : error.message; }
-    paint();
+    try { await client.send(sub, m.content.text, m.id); localStorage.setItem('sent', Number(localStorage.getItem('sent') ?? 0) + 1); } catch (error) { m.failed = true; m.reason = /connection/i.test(error.message) ? null : error.message; }
+    await update().catch(() => paint());
     refreshList();
   }
   function write() {
@@ -427,7 +433,7 @@ function chatView(sub) {
     grow();
     input.focus();
     here.newFrom = null;
-    const m = { id: toB64(random(12)), from: client.me.sub, at: Date.now(), content: { type: 'text', text } };
+    const m = { id: toB64(random(12)), from: client.me.sub, when: Date.now(), content: { type: 'text', text } };
     here.waiting.push(m);
     deliver(m);
   }
@@ -440,48 +446,39 @@ function chatView(sub) {
   talk.addEventListener('scroll', () => { atEnd = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 40; }, { passive: true });
   new ResizeObserver(() => { if (atEnd) talk.scrollTop = talk.scrollHeight; }).observe(talk);
 
-  const seen = () => { const last = here.messages.at(-1); if (last && !document.hidden) client.ask('seen', { with: sub, seq: last.seq }).then(refreshList, () => {}); };
+  const seen = () => { if (here.messages.length && !document.hidden) client.seen(sub).then(refreshList, () => {}); };
   async function load() {
     try {
       const [who, past] = [await client.person(sub), await client.history(sub)];
-      Object.assign(here, { who, messages: past.messages, more: past.more });
+      here.who = who;
       here.hue ??= client.me.profile?.hue ?? 230;
-      here.newFrom ??= past.messages.find((m) => m.seq > past.seen && m.from !== client.me.sub)?.seq ?? null;
+      here.newFrom ??= past.newFrom;
       head.replaceChildren(face(who, 'small'), h('span', {}, chip(who), h('span', { className: 'handle' }, `~${who.person.handle}`)));
-      const shut = who.person.gone ? `~${who.person.handle} deleted the account.` : past.blocked ? 'You blocked this person.' : client.me.status !== 'in' ? 'You can read and export, but not write.' : null;
-      if (shut) foot.replaceWith(h('p', { className: 'shut' }, shut));
-      paint();
+      const why = client.me.status !== 'in' ? 'You can read and export, but not write.' : past.blocked ? 'You blocked this person.' : who.person.gone ? `~${who.person.handle} is not here any more.` : null;
+      shut.replaceChildren(why ?? '');
+      [foot.hidden, shut.hidden] = [!!why, !why];
+      await update(false, past);
       seen();
     } catch (error) { talk.replaceChildren(h('p', { className: 'empty wrong' }, error.message)); }
   }
   talk.addEventListener('scroll', async () => {
     if (talk.scrollTop > 60 || !here.more) return;
     here.more = false;
-    const older = await client.history(sub, here.messages[0].seq);
-    here.messages.unshift(...older.messages);
-    here.more = older.more;
-    paint('top');
+    await update('top', await client.older(sub));
   });
-  Object.assign(here, { paint, add, load, seen });
-  const view = win(h('header', { className: 'bar back chat' }, back(), head), offline(), talk, foot);
+  Object.assign(here, { paint, update, load, seen });
+  const view = win(h('header', { className: 'bar back chat' }, back(), head), offline(), talk, foot, shut);
   view.addEventListener('shown', () => { load(); if (matchMedia('(pointer: fine)').matches) input.focus(); });
   return view;
 }
 
 // --- what happens by itself
 const inChat = (sub) => (state.view.name === 'chat' && state.chat?.sub === sub ? state.chat : null);
-client.addEventListener('message', ({ detail }) => {
+client.addEventListener('message', async ({ detail }) => {
   const chat = inChat(detail.with);
   if (!chat) return refreshList();
-  chat.add(detail.message);
-  chat.paint(detail.message.from !== client.me.sub);
+  await chat.update(detail.message.deleted || detail.message.from !== client.me.sub);
   chat.seen();
-});
-client.addEventListener('erased', ({ detail }) => {
-  const chat = inChat(detail.with);
-  const m = chat?.messages.find((x) => x.seq === detail.seq);
-  if (m) { m.deleted = true; delete m.content; chat.paint(true); }
-  refreshList();
 });
 client.addEventListener('seen', refreshList);
 client.addEventListener('key', ({ detail }) => { inChat(detail.with)?.load(); refreshList(); });
@@ -496,11 +493,16 @@ client.addEventListener('line', async ({ detail }) => {
   looking();
   await refreshList();
   const chat = state.view.name === 'chat' && state.chat;
-  if (chat) { await chat.load(); chat.waiting.filter((m) => m.failed).forEach((m) => document.contains(root) && m && chat.add && client.send(chat.sub, m.content.text, m.id).then((s) => { chat.add(s); chat.paint(); }, () => {})); }
+  if (chat) { await chat.load(); chat.waiting.filter((m) => m.failed).forEach((m) => client.send(chat.sub, m.content.text, m.id).then(() => chat.update(), () => {})); }
 });
 // The server sends pushes only to devices that are not being looked at.
-const looking = () => client.ask('away', { on: document.hidden }).catch(() => {});
-addEventListener('visibilitychange', () => { looking(); if (!document.hidden) inChat(state.view.with)?.seen(); });
+const looking = () => client.watching(!document.hidden).catch(() => {});
+addEventListener('visibilitychange', () => {
+  looking();
+  if (document.hidden) return;
+  inChat(state.view.with)?.seen();
+  if (client.account) checkName();
+});
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 const params = new URLSearchParams(location.search);

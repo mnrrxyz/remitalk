@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import { memory, world } from './helpers.mjs';
 import { makeAccountKey } from '../keys.js';
 import { keyId } from '../proof.js';
+import { cover, uncover } from '../permits.js';
 
-const texts = (list) => list.messages.map((m) => m.content?.text ?? (m.deleted ? '(deleted)' : m.lost ? '(lost)' : m.unchecked ? '(unchecked)' : '(broken)'));
+const texts = (list) => list.messages.map((m) => m.content?.text ?? (m.deleted ? '(deleted)' : m.unchecked ? '(unchecked)' : '(broken)'));
+const calm = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const given = (name, run) => test(name, async () => { const w = await world(); try { await run(w); assert.deepEqual(w.errors, []); } finally { w.end(); } });
 
 given('getting in: invitation, request, approval, passkey', async (w) => {
@@ -13,7 +15,8 @@ given('getting in: invitation, request, approval, passkey', async (w) => {
   const client = w.device({ create: async () => ({ id: 'p', secret: new Uint8Array(32) }) });
   assert.equal(await client.start(), 'login');
   assert.equal(await w.login(client, 'zutano'), 'invite');
-  await assert.rejects(client.ask('chats'), /by invitation/);
+  await assert.rejects(client.ask('people'), /by invitation/);
+  await assert.rejects(client.ask('permits'), /by invitation/);
   await assert.rejects(client.find('fulano'), /by invitation/);
   await assert.rejects(client.ask('requests'), /Unknown request/);
   const asked = w.next(owner, 'request');
@@ -57,7 +60,7 @@ given('two people write to each other, and it arrives by itself', async (w) => {
   await b.send(a.me.sub, 'four of them');
   for (const [me, other] of [[a, b], [b, a]]) assert.deepEqual(texts(await me.history(other.me.sub)), ['did you see the new beetle', 'four of them']);
   assert.equal((await a.chats())[0].unread, 1);
-  await a.ask('seen', { with: b.me.sub, seq: 2 });
+  await a.seen(b.me.sub);
   assert.equal((await a.chats())[0].unread, 0);
   assert.equal(await a.safetyCode(b.me.sub), await b.safetyCode(a.me.sub));
 });
@@ -81,36 +84,40 @@ given('a second device reads everything, with the passkey and with the backup ke
   await assert.rejects(stranger.open(await b.addBackupKey()), /not the backup key/);
 });
 
-given('starting over: old messages stay locked, the other person is told, and nothing sent meanwhile is lost', async (w) => {
+given('starting over: an empty list, the other keeps everything, and nothing sent meanwhile is lost', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
-  await a.send((await a.find('mengana')).person.sub, 'old');
+  const { sub } = (await a.find('mengana')).person;
+  await a.send(sub, 'old');
+  await b.send(a.me.sub, 'older than the change');
   const fresh = w.device(b.keys);
   await fresh.start();
   assert.equal(await w.login(fresh, 'mengana'), 'open');
+  await calm();
   const told = w.next(a, 'key');
   assert.equal(await fresh.startOver(), 'lock');
-  await told;
+  assert.equal((await told).with, sub);
+  await a.send(sub, 'before the new passkey');
   await fresh.lock('passkey');
-  await a.send(b.me.sub, 'new');
-  assert.deepEqual(texts(await fresh.history(a.me.sub)), ['(lost)', 'new']);
-  assert.deepEqual(texts(await a.history(b.me.sub)), ['old', 'new']);
-  const [first, second] = (await a.history(b.me.sub)).messages;
-  assert.notEqual(first.theirKey, second.theirKey);
+  await a.send(sub, 'new');
+  assert.deepEqual(texts(await fresh.history(a.me.sub)), ['before the new passkey', 'new']);
+  await fresh.send(a.me.sub, 'hi again');
+  const all = (await a.history(sub)).messages;
+  assert.deepEqual(texts({ messages: all }), ['old', 'older than the change', 'before the new passkey', 'new', 'hi again']);
+  assert.equal(new Set(all.map((m) => m.theirKey)).size, 2);
+  assert.deepEqual(all.filter((m) => m.missing), []);
+  assert.deepEqual(texts(await (await elsewhere(w, a, 'fulano')).history(sub)), texts({ messages: all }));
+  await assert.rejects(b.start().then(() => b.chats()));      // the device from before has to log in again
 });
 
 given('a sender with an outdated key gets the new one, checks it and locks again', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
-  const { person } = await a.find('mengana');
-  const stale = a.people.get(person.sub);
-  const fresh = w.device(b.keys);
-  await fresh.start();
-  await w.login(fresh, 'mengana');
-  await fresh.startOver();
-  await fresh.lock('passkey');
-  a.people.set(person.sub, stale);
-  await a.send(person.sub, 'sent with the old key in hand');
+  const { sub } = (await a.find('mengana')).person;
+  a.heard = async () => {};      // nobody tells
+  const fresh = await startOver(w, b, 'mengana');
+  assert.notEqual((await a.person(sub)).person.keyId, fresh.me.keyId);
+  await a.send(sub, 'sent with the old key in hand');
   assert.deepEqual(texts(await fresh.history(a.me.sub)), ['sent with the old key in hand']);
 });
 
@@ -118,20 +125,49 @@ given('delete for both, hide for one, block without telling', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const [toB, toA] = [(await a.find('mengana')).person.sub, a.me.sub];
-  const { id } = await a.send(toB, 'oops');
-  await assert.rejects(b.ask('erase', { with: toA, id }), /Only whoever wrote/);
-  await a.ask('erase', { with: toB, id });
-  assert.deepEqual(texts(await b.history(toA)), ['(deleted)']);
-  await b.ask('hide', { with: toA });
+  const { id, box } = await a.send(toB, 'oops');
+  await calm();
+  await assert.rejects(b.erase(toA, id), /Only whoever wrote/);
+  await assert.rejects(b.quiet('erase', { box, id, code: await b.own.eraser(id), data: 'x' }), /Only whoever wrote/);
+  await a.erase(toB, id);
+  assert.deepEqual([texts(await b.history(toA)), texts(await a.history(toB))], [['(deleted)'], ['(deleted)']]);
+  await b.hide(toA);
   assert.equal((await b.chats()).length, 0);
   assert.equal((await a.chats()).length, 1);
-  await b.ask('block', { with: toA, on: true });
+  await b.block(toA, true);
   await a.send(toB, 'are you there');
+  await calm();
   assert.deepEqual(texts(await b.history(toA)), []);
   assert.deepEqual(texts(await a.history(toB)), ['(deleted)', 'are you there']);
   await assert.rejects(b.send(toA, 'x'), /You blocked/);
-  await b.ask('block', { with: toA, on: false });
+  assert.deepEqual(await b.blocked(), [{ sub: toA, handle: 'fulano' }]);
+  await b.block(toA, false);
   assert.deepEqual(texts(await b.history(toA)), []);
+  await a.send(toB, 'now?');
+  await b.send(toA, 'now');
+  assert.deepEqual(texts(await b.history(toA)), ['now?', 'now']);
+  assert.deepEqual((await b.history(toA)).messages.filter((m) => m.missing), []);
+  const phone = await elsewhere(w, b, 'mengana');      // all of it holds on another device
+  assert.deepEqual(texts(await phone.history(toA)), ['now?', 'now']);
+});
+
+given('someone blocked stays blocked if they start over', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  await b.send((await b.find('fulano')).person.sub, 'one');
+  await calm();
+  await a.block(sub, true);
+  const fresh = await startOver(w, b, 'mengana');
+  await fresh.send(a.me.sub, 'two');
+  await calm();
+  assert.deepEqual(texts(await a.history(sub)), ['one']);
+  assert.equal((await a.chats())[0].unread, 1);
+  await a.block(sub, false);
+  assert.deepEqual(texts(await a.history(sub)), ['one']);
+  await fresh.send(a.me.sub, 'three');
+  await calm();
+  assert.deepEqual(texts(await a.history(sub)), ['one', 'three']);
 });
 
 given('the search finds people who are in, by part of the handle, and nobody else', async (w) => {
@@ -141,13 +177,13 @@ given('the search finds people who are in, by part of the handle, and nobody els
   const out = w.device(a.keys);
   await out.start();
   await w.login(out, 'zutano');
-  assert.equal((await a.ask('search', { text: 'mengana' }))[0].profile.name, 'Mengana');
-  const found = async (text) => (await a.ask('search', { text })).map((f) => f.person.handle);
+  assert.equal((await a.search('mengana'))[0].profile.name, 'Mengana');
+  const found = async (text) => (await a.search(text)).map((f) => f.person.handle);
   assert.deepEqual(await found('ENGAN'), ['mengana', 'perengano']);
   assert.deepEqual(await found('~meng'), ['mengana']);
   for (const nothing of ['zutano', 'fulano', 'm', '', '%%', '__', "' OR 1=1 --"]) assert.deepEqual(await found(nothing), [], nothing);
   assert.equal(await a.find('zutano'), null);
-  await assert.rejects(out.ask('search', { text: 'men' }), /by invitation/);
+  await assert.rejects(out.search('men'), /by invitation/);
 });
 
 given('a handle that changed hands does not lead to whoever had it before', async (w) => {
@@ -169,7 +205,9 @@ given('a person’s app brings today’s name and picture, but cannot change who
   const before = w.remilia.people.mengana;
   try {
     w.remilia.people.mengana = { ...before, displayName: 'Mengana 2027', color: 90 };
+    const told = w.next(a, 'key');
     assert.equal(await b.refreshLooks(), true);
+    await told;
     assert.deepEqual([b.me.profile.name, b.me.profile.hue, b.me.profile.userId], ['Mengana 2027', 90, before.userId]);
     assert.equal((await a.find('mengana')).profile.name, 'Mengana 2027');
     await b.ask('looks', { user: { displayName: 'x', pfpUrl: 'https://example.com/spy.png', username: 'fulano', userId: 1, handle: 'fulano' } });
@@ -181,40 +219,83 @@ given('a person’s app brings today’s name and picture, but cannot change who
   } finally { w.remilia.people.mengana = before; }
 });
 
-given('pushes go only to devices that are not looking, and forgotten addresses are dropped', async (w) => {
+given('pushes go only to devices that are not looking, and to nobody who is blocked', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const { sub } = (await a.find('mengana')).person;
   let now = Date.now();
   w.hub.now = () => (now += 10_000);
-  const calm = () => new Promise((r) => setTimeout(r, 20));
-  for (const address of ['http://web.push.apple.com/x', 'https://example.com/x', 'https://web.push.apple.com.example.com/x', 'https://web.push.apple.com:8443/x', 'nonsense']) await assert.rejects(b.ask('notify', { address }), /not a notification address/, address);
-  await b.ask('notify', { address: 'https://web.push.apple.com/phone' });
+  await b.notify('https://web.push.apple.com/phone');
   await a.send(sub, 'looking');
   await calm();
   assert.deepEqual(w.pushed, []);
-  await b.ask('away', { on: true });
+  await b.watching(false);
   await a.send(sub, 'not looking');
   await calm();
   assert.deepEqual(w.pushed, ['https://web.push.apple.com/phone']);
-  await b.ask('notify', { address: 'https://web.push.apple.com/gone' });
-  await a.send(sub, 'x');
+  const phone = await elsewhere(w, b, 'mengana');      // another device, looking: only the first one rings
+  await phone.notify('https://fcm.googleapis.com/other');
+  await a.send(sub, 'one of them');
   await calm();
-  await a.send(sub, 'y');
+  assert.deepEqual(w.pushed.slice(1), ['https://web.push.apple.com/phone']);
+  phone.stop();
   await calm();
-  assert.equal(w.pushed.length, 2);
-  await b.ask('notify', { address: 'https://web.push.apple.com/phone' });
-  await b.ask('block', { with: a.me.sub, on: true });
+  await a.send(sub, 'both');
+  await calm();
+  assert.deepEqual(w.pushed.slice(2).sort(), ['https://fcm.googleapis.com/other', 'https://web.push.apple.com/phone']);
+  await b.block(a.me.sub, true);      // on one device, while the other is closed
   await a.send(sub, 'blocked');
   await calm();
-  assert.equal(w.pushed.length, 2);
+  assert.equal(w.pushed.length, 4);
+  await b.block(a.me.sub, false);
+  await b.notify(null);
+  await a.send(sub, 'off');
+  await calm();
+  assert.equal(w.pushed.length, 4);
+});
+
+given('the server only calls push services, and drops the addresses that are gone', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  await b.watching(false);
+  const bells = () => w.hub.row('SELECT COUNT(*) AS n FROM bells').n;
+  for (const address of ['http://web.push.apple.com/x', 'https://example.com/x', 'https://web.push.apple.com.example.com/x', 'https://web.push.apple.com:8443/x', 'nonsense']) {
+    await b.notify(address);
+    assert.equal(bells(), 1);
+    await a.send(sub, 'x');
+    await calm();
+    assert.deepEqual([w.pushed, bells()], [[], 0], address);
+    w.hub.rung.clear();
+    await b.notify(null);
+  }
+  await b.notify('https://web.push.apple.com/gone');
+  await a.send(sub, 'x');
+  await calm();
+  assert.deepEqual([w.pushed.length, bells()], [1, 0]);
+});
+
+given('someone new is heard too, once the app was open after they came', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await b.notify('https://web.push.apple.com/phone');
+  const c = await w.join('zutano', a);
+  await calm(100);
+  b.stop();
+  await calm();
+  await c.send((await c.find('mengana')).person.sub, 'we never spoke');
+  await calm();
+  assert.equal(w.pushed.length, 1);
+  const again = await reopened(w, b);
+  assert.deepEqual((await again.chats()).map((chat) => [chat.person.handle, chat.unread]), [['zutano', 1]]);
 });
 
 given('the server can go to sleep and wake up without anyone noticing', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const { sub } = (await a.find('mengana')).person;
-  const lines = [...w.hub.sockets].map(([socket, { challenge, sub: who, device, away }]) => [socket, JSON.parse(JSON.stringify({ challenge, sub: who, device, away }))]);
+  const lines = [...w.hub.sockets].map(([socket, session]) => [socket, structuredClone(session)]);
+  assert.ok(lines.length === 4 && lines.every(([, session]) => JSON.stringify(session).length < 1000));
   w.hub.sockets = new Map();
   for (const [socket, session] of lines) w.hub.back(socket, session);
   const arrives = w.next(b, 'message');
@@ -236,54 +317,93 @@ given('when the line drops, it comes back by itself and nothing is lost', async 
   const b = await w.join('mengana', a);
   const { sub } = (await a.find('mengana')).person;
   const [down, up] = [w.next(b, 'line'), new Promise((ok) => b.addEventListener('line', (e) => e.detail.up && ok()))];
-  for (const [socket, session] of w.hub.sockets) if (session.sub === sub) socket.close();
+  for (const [socket, session] of w.hub.sockets) if (session.sub === sub) socket.close();      // and the other one goes with it
   assert.equal((await down).up, false);
   await a.send(sub, 'while you were away');
   await up;
   assert.deepEqual(texts(await b.history(a.me.sub)), ['while you were away']);
+  assert.equal(w.hub.sockets.size, 4);
   const arrives = w.next(b, 'message');
   await a.send(sub, 'and back');
   assert.equal((await arrives).message.content.text, 'and back');
 });
 
-given('a removed device stays out', async (w) => {
+given('a removed device stays out, and does not read what comes later', async (w) => {
   const a = await w.join('fulano');
-  const phone = w.device(a.keys);
-  await phone.start();
-  await w.login(phone, 'fulano');
-  await phone.open();
-  const out = (await a.ask('devices')).find((d) => !d.here);
-  await a.ask('forget', { device: out.id });
-  await new Promise((r) => setTimeout(r, 50));
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  const { box } = await a.send(sub, 'before');
+  const phone = await elsewhere(w, a, 'fulano');
+  assert.deepEqual(texts(await phone.history(sub)), ['before']);
+  const permits = structuredClone(await phone.store.get('permits'));
+  assert.ok(permits.list.length > 0);
+  const spy = phone.back;      // whoever has the phone keeps this line open
+  const out = (await a.devices()).find((d) => !d.here);
+  await a.forget(out.id);
+  await calm(50);
+  await assert.rejects(spy.ask('read', { box, limit: 9 }), /permit|connection/i);
   phone.stop();
-  const again = w.device(a.keys, phone.store);
-  assert.equal(await again.start(), 'login');
+  // It knows the box, and has permits left from before.
+  const line = phone.line();
+  await assert.rejects(line.ask('read', { box, limit: 9 }), /needs a permit/);
+  for (const permit of permits.list) await assert.rejects(line.ask('permit', { kind: permits.kind, ...permit }), /not good/);
+  assert.equal(await w.device(a.keys, phone.store).start(), 'login');
+  await b.send(a.me.sub, 'after');      // everyone else goes on as if nothing happened
+  assert.deepEqual(texts(await a.history(sub)), ['before', 'after']);
+  assert.equal((await a.devices()).length, 1);
 });
 
-given('someone taken off the list can read and export, but not write', async (w) => {
+given('someone taken off the list can read and export, but not write, from that moment', async (w) => {
   const a = await w.join('fulano');
-  const b = await w.join('mengana', a);
-  await a.send((await a.find('mengana')).person.sub, 'hi');
-  await a.ask('remove', { sub: b.me.sub });
+  let b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  await a.send(sub, 'hi');
+  b = await reopened(w, b);
+  await b.chats();
+  const permits = structuredClone(await b.store.get('permits'));
+  const told = w.next(b, 'status');
+  await a.ask('remove', { sub });
+  await told;
   assert.deepEqual((await b.everything(a.me.sub)).map((m) => m.content.text), ['hi']);
-  await assert.rejects(b.send(a.me.sub, 'x'), /by invitation/);
+  await assert.rejects(b.send(a.me.sub, 'x'), /not here|by invitation/);
+  await assert.rejects(b.quiet('post', { box: 'x'.repeat(22), message: { id: 'x', data: 'x', eraser: 'x' }, turn: w.hub.turn() }), /by invitation/);
+  const line = b.line();
+  for (const permit of permits.list) await assert.rejects(line.ask('permit', { kind: 'talk', ...permit }), /not good/);
+  await calm();
+  await assert.rejects(a.send(sub, 'x'), /not here any more/);
+  assert.deepEqual([texts(await a.history(sub)), await a.find('mengana')], [['hi'], null]);
+  const phone = await elsewhere(w, b, 'mengana');
+  assert.deepEqual(texts(await phone.history(a.me.sub)), ['hi']);
+  await a.ask('approve', { sub });
+  await calm(50);
+  await b.send(a.me.sub, 'thanks');
+  assert.deepEqual(texts(await a.history(sub)), ['hi', 'thanks']);
 });
 
-given('someone who deletes the account leaves the conversation to the other', async (w) => {
+given('someone who deletes the account leaves the conversation to the other, and nothing else', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
+  await a.join;
   await b.send((await b.find('fulano')).person.sub, 'bye');
+  await b.notify('https://web.push.apple.com/phone');
   const { sub } = b.me;
+  await calm();
+  await (await reopened(w, a)).chats();      // the book is put up to date when the app opens
   await b.leave();
-  const [chat] = await a.chats();
+  await calm();
+  const phone = await elsewhere(w, a, 'fulano');      // one that never saw mengana
+  const [chat] = await phone.chats();
   assert.deepEqual([chat.last.content.text, chat.person.gone, chat.person.handle], ['bye', true, 'mengana']);
-  await assert.rejects(a.send(sub, 'x'), /not here any more/);
+  await assert.rejects(phone.send(sub, 'x'), /not here any more/);
+  for (const table of ['accounts', 'keys', 'names', 'devices']) assert.equal(w.hub.row(`SELECT COUNT(*) AS n FROM ${table} WHERE sub = ?`, sub).n, 0, table);
+  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells').n, 0);
+  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM slips').n, 1);      // fulano's book
 });
 
 given('a contact’s copy of a proof does not let them in', async (w) => {
   const a = await w.join('fulano');
   await w.join('mengana', a);
-  const proof = (await a.ask('find', { handle: 'mengana' })).person.keys[0].proof;
+  const proof = (await a.ask('people', { since: 0 })).people.find((p) => p.person.handle === 'mengana').person.keys[0].proof;
   const thief = w.device(a.keys);
   await thief.start();
   await assert.rejects(thief.ask('login', { proof, accessToken: 'x' }), /took too long/);
@@ -296,6 +416,9 @@ given('logging in ends that RemiliaNET session, so the proof cannot be used to e
 });
 
 // --- whoever runs the server tries to get in the middle
+// The server says something else about people, and everyone hears that something changed.
+const lie = async (w, person) => { if (person) w.hub.person = person; for (const { sub } of w.hub.rows('SELECT sub FROM accounts')) w.hub.changed(sub); await calm(80); };
+
 given('the server cannot pass its own key for someone else’s', async (w) => {
   const a = await w.join('fulano');
   await w.join('mengana', a);
@@ -305,52 +428,178 @@ given('the server cannot pass its own key for someone else’s', async (w) => {
   const id = await keyId(mine.publicKey);
   w.sql.exec('INSERT INTO keys VALUES (?, ?, ?, ?)', id, sub, JSON.stringify({ ...proof, accountKey: mine.publicKey }), Date.now());
   w.sql.exec('UPDATE accounts SET key_id = ? WHERE sub = ?', id, sub);
-  await assert.rejects(a.find('mengana'), /RemiliaNET signed other keys/);
+  await lie(w);
+  for (const client of [a, await elsewhere(w, a, 'fulano')]) {
+    await assert.rejects(client.find('mengana'), /RemiliaNET signed other keys/);
+    await assert.rejects(client.send(sub, 'secret'), /RemiliaNET signed other keys/);
+  }
 });
 given('nor give the real key of another person', async (w) => {
   const a = await w.join('fulano');
   await w.join('mengana', a);
   await w.join('zutano', a);
   const zutano = w.hub.row(`SELECT * FROM accounts WHERE handle = 'zutano'`);
-  const real = w.hub.person(zutano.sub);
-  w.hub.person = (sub) => ({ ...real, person: { ...real.person, sub, handle: 'mengana' } });
+  const [real, person] = [w.hub.person(zutano.sub), w.hub.person.bind(w.hub)];
+  await lie(w, (sub) => (person(sub).person.handle === 'mengana' ? { ...real, person: { ...real.person, sub } } : person(sub)));
   await assert.rejects(a.find('mengana'), /not this person/);
-  w.hub.person = () => real;
-  await assert.rejects(a.find('mengana'), /gave another person/);
-  w.hub.person = () => ({ ...real, person: { ...real.person, handle: 'mengana' } });
-  await assert.rejects(a.find('mengana'), /gave another person/);
+  await lie(w, (sub) => (person(sub).person.handle === 'mengana' ? person(sub) : { ...person(sub), person: { ...person(sub).person, handle: 'mengana' } }));
+  assert.notEqual((await a.find('mengana')).person.sub, zutano.sub);      // the handle comes from the signature
 });
 given('nor change, move or forge a message without it showing', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const { sub } = (await a.find('mengana')).person;
+  for (const text of ['one', 'two', 'three', 'four']) await a.send(sub, text);
+  const read = async () => { const again = await elsewhere(w, b, 'mengana'); const { messages } = await again.history(a.me.sub); again.stop(); return messages; };
+  assert.deepEqual(texts({ messages: await read() }), ['one', 'two', 'three', 'four']);
+  const rows = w.hub.rows('SELECT * FROM boxes ORDER BY seq');
+  const put = (list) => { w.sql.exec('DELETE FROM boxes'); list.forEach((m, i) => w.sql.exec('INSERT INTO boxes VALUES (?, ?, ?, ?, ?)', m.box, i + 1, m.id, m.data, m.eraser)); };
+  // Another order: the messages say theirs.
+  put([rows[2], rows[0], rows[3], rows[1]]);
+  assert.deepEqual(texts({ messages: await read() }), ['one', 'two', 'three', 'four']);
+  // One kept back: the next one shows it.
+  put(rows.toSpliced(1, 1));
+  assert.deepEqual((await read()).map((m) => !!m.missing), [false, true, false]);
+  // One said to be deleted, or in the place of another.
+  put(rows.with(1, { ...rows[1], data: '' }));
+  assert.deepEqual(texts({ messages: await read() }), ['one', '(broken)', 'three', 'four']);
+  put(rows.with(1, { ...rows[1], data: rows[0].data }));
+  assert.deepEqual(texts({ messages: await read() }), ['one', '(broken)', 'three', 'four']);
+});
+
+given('a clock that is wrong does not change the order, and never shows a time to come', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  const { now } = Date;
+  const at = async (shift, run) => { Date.now = () => now() + shift; try { return await run(); } finally { Date.now = now; } };
   await a.send(sub, 'one');
-  await b.send(a.me.sub, 'two');
-  w.sql.exec(`UPDATE messages SET sender = CASE sender WHEN ? THEN ? ELSE ? END`, a.me.sub, sub, a.me.sub);
-  assert.deepEqual(texts(await b.history(a.me.sub)), ['(broken)', '(broken)']);
+  await calm();
+  await at(3 * 86_400_000, () => b.send(a.me.sub, 'from the future'));
+  await calm();
+  await at(-3 * 86_400_000, () => a.send(sub, 'from the past'));
+  await calm();
+  await b.send(a.me.sub, 'four');
+  await calm();
+  for (const [me, other] of [[a, b], [b, a]]) {
+    const { messages } = await me.history(other.me.sub);
+    assert.deepEqual(texts({ messages }), ['one', 'from the future', 'from the past', 'four']);
+    const times = messages.map((m) => m.when);
+    assert.deepEqual(times, [...times].sort());
+    assert.ok(times.every((t) => t <= now() + 1000 && t > now() - 5000));
+  }
+});
+
+// --- permits
+given('a permit is good once, on a line that says no name, and nothing can be done there without one', async (w) => {
+  const a = await w.join('fulano');
+  const { kind, id, n } = await a.ask('permits');
+  const covered = await cover(n);
+  const { signed: [signed] } = await a.ask('permits', { id, covered: [covered.covered] });
+  const permit = await uncover(n, covered, signed);
+  await assert.rejects(a.ask('permit', { kind, ...permit }), /cannot be both/);
+  const line = a.line();
+  for (const [what, data] of Object.entries({ listen: { to: [] }, read: {}, post: {}, erase: {}, slip: {}, drop: {}, bells: {}, unhook: {}, look: {} })) await assert.rejects(line.ask(what, data), /needs a permit/, what);
+  await assert.rejects(line.ask('permit', { kind: 'read', ...permit }), /not good/);
+  await assert.rejects(line.ask('permit', { kind, ...permit, token: covered.under.slice(0, 43) }), /not good/);
+  await line.ask('permit', { kind, ...permit });
+  await assert.rejects(line.ask('enter', { device: 'x', signature: 'x' }), /cannot be both/);
+  await assert.rejects(line.ask('people', {}), /Log in first/);
+  await assert.rejects(a.line().ask('permit', { kind, ...permit }), /was used/);
+  await assert.rejects(a.ask('permits', { id, covered: Array(11).fill(covered.covered) }), /does not fit/);
+  await assert.rejects(a.ask('read', { box: 'x'.repeat(22) }), /needs a permit/);
+});
+
+given('the server cannot give each person permits of their own kind, to tell them apart', async (w) => {
+  const a = await w.join('fulano');
+  await w.join('mengana', a);
+  const seal = w.hub.seal.bind(w.hub);
+  const { makeSeal } = await import('../permits.js');
+  const theirs = await makeSeal();
+  let named = 0;
+  w.hub.seal = async (kind) => (named-- > 0 ? theirs : seal(kind));
+  const receive = w.hub.receive.bind(w.hub);
+  w.hub.receive = (socket, text) => { if (JSON.parse(text).ask === 'permits') named = 1; return receive(socket, text); };      // only when it knows who is asking
+  await a.store.delete('permits');
+  a.stop();
+  await a.start();
+  await assert.rejects(a.chats(), /permits do not match/);
+});
+
+// --- slips
+given('two devices that write their notes at once lose nothing, and tell each other', async (w) => {
+  const a = await w.join('fulano');
+  await w.join('mengana', a);
+  await w.join('zutano', a);
+  const phone = await elsewhere(w, a, 'fulano');
+  const [b, c] = [(await a.find('mengana')).person.sub, (await a.find('zutano')).person.sub];
+  await Promise.all([a.block(b, true), phone.block(c, true), a.change(a.book, (book) => { book.one = 1; }), phone.change(phone.book, (book) => { book.two = 2; }), a.change(a.book, (book) => { book.three = 3; })]);
+  await calm(50);
+  for (const client of [a, phone, await elsewhere(w, a, 'fulano')]) {
+    assert.deepEqual([client.book.data.one, client.book.data.two, client.book.data.three], [1, 2, 3]);
+    assert.deepEqual((await client.blocked()).map((x) => x.handle).sort(), ['mengana', 'zutano']);
+  }
+  assert.deepEqual((await a.devices()).map((d) => [d.name, d.here]), [['test', true], ['test', false], ['test', false]]);
+});
+
+given('the server cannot bring back an older note to a device that saw the new one', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await a.send((await a.find('mengana')).person.sub, 'x');
+  await calm();
+  await b.seen(a.me.sub);
+  const old = w.hub.rows('SELECT * FROM slips');
+  await b.block(a.me.sub, true);
+  for (const { address, version, data } of old) w.sql.exec('UPDATE slips SET version = ?, data = ? WHERE address = ?', version, data, address);
+  const again = await reopened(w, b);
+  assert.equal((await again.blocked()).length, 1);
+  await again.hide(a.me.sub);      // and the next change puts it back
+  assert.equal((await (await elsewhere(w, b, 'mengana')).blocked()).length, 1);
+  // One that is not even a note is as good as none.
+  w.sql.exec(`UPDATE slips SET data = 'nonsense', version = version + 50`);
+  assert.equal((await (await reopened(w, again)).blocked()).length, 1);
+});
+
+given('logging in again on the same device does not add one', async (w) => {
+  const a = await w.join('fulano');
+  assert.equal(await w.login(a, 'fulano'), 'ready');
+  assert.equal((await a.devices()).length, 1);
+  await a.logOut();
+  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM devices').n, 0);
 });
 
 // --- keys already checked are remembered
-const reopened = async (w, client, store = client.store, more) => { client.stop(); const again = w.device(client.keys, store, more); await again.start(); return again; };
-const elsewhere = async (w, client, handle, more) => { const phone = w.device(client.keys, memory(), more); await phone.start(); await w.login(phone, handle); await phone.open(); return phone; };
-const startOver = async (w, client, handle) => { const fresh = w.device(client.keys); await fresh.start(); await w.login(fresh, handle); await fresh.startOver(); await fresh.lock('passkey'); return fresh; };
+const reopened = async (w, client, store = client.store, more) => { client.stop(); const again = Object.assign(w.device(client.keys, store, more), { keys: client.keys }); await again.start(); return again; };
+const elsewhere = async (w, client, handle, more) => { const phone = w.device(client.keys, memory(), more); await phone.start(); await w.login(phone, handle); await phone.open(); await phone.chats(); return phone; };
+const startOver = async (w, client, handle) => { const fresh = w.device(client.keys); await fresh.start(); await w.login(fresh, handle); await fresh.startOver(); await fresh.lock('passkey'); await fresh.chats(); return fresh; };
 
 given('messages open and go out while RemiliaNET does not answer', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const { sub } = (await a.find('mengana')).person;
   await a.send(sub, 'one');
-  const phone = await elsewhere(w, a, 'fulano');      // never saw mengana's key
+  const phone = w.device(a.keys);      // never saw mengana's key
+  await phone.start();
+  await w.login(phone, 'fulano');
+  await phone.open();
   w.remilia.down = true;
+  assert.deepEqual(texts(await phone.history(sub)), ['(unchecked)']);
+  assert.deepEqual([(await phone.chats())[0].last.unchecked, (await phone.chats())[0].last.when], [true, 0]);
   const again = await reopened(w, a);
   await again.send(sub, 'two');
   assert.deepEqual(texts(await again.history(sub)), ['one', 'two']);
-  assert.deepEqual(texts(await phone.history(sub)), ['(unchecked)', '(unchecked)']);
   await assert.rejects(phone.send(sub, 'x'), /Could not check ~mengana’s key/);
   await assert.rejects(phone.safetyCode(sub), /Could not check/);
   await assert.rejects(again.find('mengana'), /RemiliaNET did not answer/);
   w.remilia.down = false;
   assert.deepEqual(texts(await phone.history(sub)), ['one', 'two']);      // by itself, without opening the app again
+  const third = w.device(a.keys);
+  await third.start();
+  await w.login(third, 'fulano');
+  await third.open();
+  w.remilia.down = true;
+  assert.deepEqual(texts(await third.history(sub)), ['one', 'two']);      // the others had checked it, and left a note
+  w.remilia.down = false;
   await phone.send(sub, 'three');
   assert.deepEqual(texts(await b.history(a.me.sub)), ['one', 'two', 'three']);
 });
@@ -364,7 +613,7 @@ given('RemiliaNET can retire the key it signs with', async (w) => {
   await w.remilia.turn('next');
   const again = await reopened(w, a);
   assert.deepEqual(texts(await again.history(sub)), ['signed before']);
-  assert.deepEqual(texts(await (await elsewhere(w, a, 'fulano')).history(sub)), ['(unchecked)']);
+  assert.deepEqual(texts(await (await elsewhere(w, a, 'fulano')).history(sub)), ['signed before']);      // the other device had checked it
   const phone = await elsewhere(w, a, 'fulano', { REMILIA_KEYS });      // the copy that comes with the app
   assert.deepEqual(texts(await phone.history(sub)), ['signed before']);
   const c = await w.join('zutano', again);
@@ -383,19 +632,22 @@ given('the server cannot bring back a key that was replaced', async (w) => {
   const old = b.me.keyId;
   const fresh = await startOver(w, b, 'mengana');
   await a.send(sub, 'new');
+  await (await reopened(w, a)).chats();
+  await a.start();
   w.sql.exec('UPDATE accounts SET key_id = ? WHERE sub = ?', old, sub);
-  for (const open of [() => a, () => reopened(w, a)]) {
+  await lie(w);
+  for (const open of [() => a, () => reopened(w, a), () => elsewhere(w, a, 'fulano')]) {
     const client = await open();
-    client.people.clear();
     await assert.rejects(client.send(sub, 'secret'), /gave an old key of ~mengana/);
     assert.deepEqual(texts(await client.history(sub)), ['old', 'new']);
     assert.equal((await client.person(sub)).person.keyId, fresh.me.keyId);
   }
-  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM messages').n, 2);
+  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM boxes').n, 2);
   w.sql.exec('UPDATE accounts SET key_id = ? WHERE sub = ?', fresh.me.keyId, sub);
+  await lie(w);
   const again = await reopened(w, a);
   await again.send(sub, 'back to normal');
-  assert.deepEqual(texts(await fresh.history(a.me.sub)), ['(lost)', 'new', 'back to normal']);
+  assert.deepEqual(texts(await fresh.history(a.me.sub)), ['new', 'back to normal']);
 });
 
 given('nor pass off as new an old key that this browser never saw', async (w) => {
@@ -406,15 +658,16 @@ given('nor pass off as new an old key that this browser never saw', async (w) =>
   const row = w.hub.row('SELECT * FROM keys WHERE key_id = ?', old);
   w.sql.exec('DELETE FROM keys WHERE key_id = ?', old);
   const { sub } = (await a.find('mengana')).person;
-  const known = await a.store.get(`person|${sub}`);
+  const known = a.known.get(sub);
+  known.keys.delete(old);
   known.keys.get(known.current).at += 2 * 3600;      // as if starting over had been two hours after the old login
   w.sql.exec('INSERT INTO keys VALUES (?, ?, ?, ?)', row.key_id, row.sub, row.proof, row.at);
   w.sql.exec('UPDATE accounts SET key_id = ? WHERE sub = ?', old, sub);
-  a.people.clear();
+  await lie(w);
   await assert.rejects(a.send(sub, 'secret'), /gave an old key/);
 });
 
-given('starting over twice, the second time from the older login, is not taken for an old key', async (w) => {
+given('whoever starts over puts out every other device, even one that had just logged in', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const { sub } = (await a.find('mengana')).person;
@@ -422,11 +675,12 @@ given('starting over twice, the second time from the older login, is not taken f
   for (const client of [first, second]) { await client.start(); await w.login(client, 'mengana'); }
   await second.startOver();
   await second.lock('passkey');
-  await a.send(sub, 'to the second');
-  await first.startOver();
-  await first.lock('passkey');
-  await a.send(sub, 'to the first');
-  assert.deepEqual(texts(await first.history(a.me.sub)), ['(lost)', 'to the first']);
+  await assert.rejects(first.startOver(), /Log in|connection/);
+  assert.equal(await first.start(), 'login');
+  assert.equal(await b.start(), 'login');
+  assert.equal((await second.devices()).length, 1);
+  await a.send(sub, 'to the only one');
+  assert.deepEqual(texts(await second.history(a.me.sub)), ['to the only one']);
 });
 
 // --- the handle is a label: it can change every day, and only RemiliaNET says what it is
@@ -449,15 +703,20 @@ given('someone who changes handle keeps the conversations, and is found by the n
   await renamed(w, { mengana: 'menganita' }, async () => {
     await a.send(sub, 'she did not log in yet');
     assert.equal(await c.find('menganita'), null);
+    assert.equal((await a.person(sub)).person.handle, 'mengana');
+    const told = w.next(a, 'key');
     assert.equal(await w.login(b, 'menganita'), 'ready');
+    assert.equal((await told).with, sub);      // whoever is there sees it at once
+    await calm();
+    assert.equal((await a.person(sub)).person.handle, 'menganita');
     assert.equal((await c.find('menganita')).person.sub, sub);
-    a.people.clear();
     await a.send(sub, 'after');
     assert.equal((await a.person(sub)).person.handle, 'menganita');
     assert.deepEqual(texts(await b.history(a.me.sub)), ['before', 'she did not log in yet', 'after']);
     // The server says less than it knows: this browser does not go back to the old handle.
     w.sql.exec('DELETE FROM names');
     w.sql.exec(`UPDATE accounts SET handle = 'mengana' WHERE sub = ?`, sub);
+    await lie(w);
     assert.equal((await (await reopened(w, a)).person(sub)).person.handle, 'menganita');
   });
 });
@@ -468,6 +727,7 @@ given('whoever takes a handle that was dropped is found, even if the one before 
   await a.send((await a.find('mengana')).person.sub, 'to the first');
   await renamed(w, { mengana: 'menganita', zutano: 'mengana' }, async () => {
     const c = await w.join('mengana', a);
+    await calm();
     const { person } = await a.find('mengana');
     assert.equal(person.sub, c.me.sub);
     assert.notEqual(person.sub, b.me.sub);
@@ -486,25 +746,19 @@ given('the server cannot dress someone up as another, not even when they write f
     (it) => { const { named, ...person } = it.person; return { ...it, person: { ...person, handle: 'mengana' } }; },
   ];
   await c.send((await c.find('fulano')).person.sub, 'hi, it is mengana');
-  for (const lie of lies) {
-    w.hub.person = (sub) => (sub === c.me.sub ? lie(real(sub)) : real(sub));
+  for (const say of lies) {
+    await lie(w, (sub) => (sub === c.me.sub ? say(real(sub)) : real(sub)));
     const fresh = await elsewhere(w, a, 'fulano');
-    assert.equal((await fresh.chats())[0].person.handle, 'zutano');
+    assert.deepEqual([(await fresh.chats())[0].person.handle, (await fresh.find('mengana')).person.sub], ['zutano', b.me.sub]);
   }
-  w.hub.person = (sub) => (sub === c.me.sub ? { ...real(sub), person: { ...real(sub).person, named: real(b.me.sub).person.named } } : real(sub));
+  await lie(w, (sub) => (sub === c.me.sub ? { ...real(sub), person: { ...real(sub).person, named: real(b.me.sub).person.named } } : real(sub)));
   const fresh = await elsewhere(w, a, 'fulano');
   await assert.rejects(fresh.person(c.me.sub), /not this person/);
   await assert.rejects(fresh.send(c.me.sub, 'secret'), /not this person/);
-  // A browser that remembers this person from before names were kept.
-  const known = await a.store.get(`person|${c.me.sub}`) ?? (await a.person(c.me.sub), await a.store.get(`person|${c.me.sub}`));
-  delete known.name;
-  a.people.clear();
-  w.hub.person = (sub) => (sub === c.me.sub ? lies[1](real(sub)) : real(sub));
-  assert.equal((await a.person(c.me.sub)).person.handle, 'zutano');
 });
 
 given('someone who deletes the account and comes back does not take the other’s messages along', async (w) => {
-  const a = await w.join('fulano');
+  let a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const { sub } = (await a.find('mengana')).person;
   await a.send(sub, 'one');
@@ -512,14 +766,17 @@ given('someone who deletes the account and comes back does not take the other’
   await b.leave();
   const back = w.device(b.keys);
   await back.start();
+  await calm();
+  a = await reopened(w, a);
+  assert.equal((await a.chats())[0].person.gone, true);
   for (const time of [1, 2]) assert.equal(await w.login(back, 'mengana'), 'invite', `login ${time}`);
   await back.request();
   await a.ask('approve', { sub });
   await back.start();
   await back.lock('passkey');
   assert.deepEqual(texts(await (await elsewhere(w, a, 'fulano')).history(sub)), ['one', 'two']);
-  assert.deepEqual(texts(await back.history(a.me.sub)), ['(lost)', '(lost)']);
-  assert.equal(w.hub.rows('SELECT 1 FROM keys WHERE sub = ?', sub).length, 2);      // the one that was never used is not kept
+  assert.deepEqual(await back.chats(), []);
+  assert.equal(w.hub.rows('SELECT 1 FROM keys WHERE sub = ?', sub).length, 1);
 });
 
 given('accounts from before names were kept work as they are, and RemiliaNET is not asked twice about the same thing', async (w) => {
@@ -533,9 +790,37 @@ given('accounts from before names were kept work as they are, and RemiliaNET is 
   const again = await reopened(w, a);
   assert.deepEqual(texts(await again.history(sub)), ['hi']);
   assert.equal(asked(), before);
-  w.sql.exec('DROP TABLE names');
-  w.sql.exec('CREATE TABLE names (sub TEXT PRIMARY KEY, proof TEXT, at INTEGER)');
+  w.sql.exec('DELETE FROM names');
   const fresh = await elsewhere(w, b, 'mengana');
   assert.equal((await fresh.person(a.me.sub)).person.handle, 'fulano');
   assert.equal((await fresh.find('fulano')).person.sub, a.me.sub);
+});
+
+given('whoever was not there when a handle changed sees it when the line comes back', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  await a.send(sub, 'hi');
+  await renamed(w, { mengana: 'menganita' }, async () => {
+    a.stop();
+    await w.login(b, 'menganita');
+    await a.start();
+    assert.equal((await a.chats())[0].person.handle, 'menganita');
+  });
+});
+
+given('an app asks about its own handle again after ten minutes, not before, and does not guess', async (w) => {
+  const a = await w.join('fulano');
+  assert.equal(await a.refreshLooks(), true);
+  await renamed(w, { fulano: 'fulanito' }, async () => {
+    assert.equal(await a.refreshLooks(), null);
+    await a.store.set('looked', Date.now() - 11 * 60_000);
+    assert.equal(await a.refreshLooks(), false);
+    assert.equal(await a.refreshLooks(), false);
+    const { fetch } = a;
+    a.fetch = async () => ({ ok: false, status: 503 });
+    assert.equal(await a.refreshLooks(), null);
+    a.fetch = fetch;
+  });
+  assert.equal(await a.refreshLooks(), true);
 });

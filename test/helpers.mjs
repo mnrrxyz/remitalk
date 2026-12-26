@@ -5,7 +5,7 @@ import { random, toB64 } from '../bytes.js';
 import { attach, makeSql } from '../server/node.mjs';
 import { makeRemilia, people } from './fake-remilia.mjs';
 
-export const memory = () => { const m = new Map(); return { map: m, get: async (k) => m.get(k), set: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); }, clear: async () => m.clear() }; };
+export const memory = () => { const m = new Map(); return { map: m, get: async (k) => structuredClone(m.get(k)), set: async (k, v) => { m.set(k, structuredClone(v)); }, delete: async (k) => { m.delete(k); }, clear: async () => m.clear() }; };
 
 // A keychain, synced among a person's devices.
 export function keychain() {
@@ -31,10 +31,12 @@ export async function world({ file, watch } = {}) {
   hub.onError = (e) => errors.push(e);
   const pushed = [];
   hub.notify = async (address) => { pushed.push(address); return !address.endsWith('gone'); };
+  const lines = [];   // the same, one list for each line to the server: { socket, said: [{ at, up, text }] }
   if (watch) {
     const [open, receive] = [hub.open.bind(hub), hub.receive.bind(hub)];
-    hub.open = (socket) => { const send = socket.send; socket.send = (t) => { log.push(t); send(t); }; open(socket); };
-    hub.receive = (socket, text) => { log.push(text); return receive(socket, text); };
+    const write = (line, up, text) => { log.push(text); line.said.push({ at: Date.now(), up, text }); };
+    hub.open = (socket) => { const [send, line] = [socket.send, { socket, said: [] }]; lines.push(line); socket.send = (t) => { write(line, false, t); send(t); }; open(socket); };
+    hub.receive = (socket, text) => { write(lines.find((l) => l.socket === socket), true, text); return receive(socket, text); };
   }
   await new Promise((ok) => server.listen(0, 'localhost', ok));
   const config = { SERVER: `ws://localhost:${server.address().port}/socket`, ISSUER: remilia.issuer, CLIENT_ID: 'app' };
@@ -50,8 +52,9 @@ export async function world({ file, watch } = {}) {
     await client.start();
     if (await login(client, handle) !== 'lock') { await client.request(); await owner.ask('approve', { sub: client.me.sub }); await client.start(); }
     await client.lock('passkey');
+    await client.chats();
     return Object.assign(client, { keys });
   };
   const next = (client, type) => new Promise((ok, fail) => { const t = setTimeout(() => fail(new Error(`no ${type}`)), 2000); client.addEventListener(type, (e) => { clearTimeout(t); ok(e.detail); }, { once: true }); });
-  return { remilia, hub, sql, log, errors, pushed, device, login, join, next, end: () => { clients.forEach((c) => c.stop()); server.close(); server.closeAllConnections(); } };
+  return { remilia, hub, sql, log, lines, errors, pushed, device, login, join, next, end: () => { clients.forEach((c) => c.stop()); [...hub.sockets.keys()].forEach((socket) => socket.close()); server.close(); server.closeAllConnections(); } };
 }

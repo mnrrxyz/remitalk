@@ -1,9 +1,13 @@
 // node --test test/unit.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { random, toB64, utf8 } from '../bytes.js';
+import { readFile } from 'node:fs/promises';
+import { random, sha256, toB64, utf8 } from '../bytes.js';
+import { bellOf, lockAddress, openAddress, slotOf } from '../bells.js';
+import { arrange, next } from '../order.js';
+import { checkPermit, cover, makeSeal, signCovered, uncover } from '../permits.js';
 import { checkProof, commitment, handleOf, keyId } from '../proof.js';
-import { checkEntry, holdAccountKey, lockMessage, makeAccountKey, makeDeviceKey, openMessage, sharedKey, signEntry } from '../keys.js';
+import { checkEntry, holdAccountKey, lockMessage, lockSlip, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry } from '../keys.js';
 import { backupSecret, makeBackupKey, makeBox, makeVault, openBox, openVault } from '../vault.js';
 import { makeIssuer } from './issuer.mjs';
 
@@ -65,39 +69,153 @@ async function pair() {
   const ids = [await keyId(a.publicKey), await keyId(b.publicKey)];
   return {
     ids, a, b,
-    fromA: await sharedKey(await holdAccountKey(a.privateJwk), b.publicKey, ids),
-    fromB: await sharedKey(await holdAccountKey(b.privateJwk), a.publicKey, [ids[1], ids[0]]),
-    envelope: { id: 'm1', from: 'A', to: 'B', fromKey: ids[0], toKey: ids[1] },
+    fromA: await pairOf(await holdAccountKey(a.privateJwk), b.publicKey, ids),
+    fromB: await pairOf(await holdAccountKey(b.privateJwk), a.publicKey, [ids[1], ids[0]]),
+    said: (text, more) => ({ type: 'text', text, from: ids[0], at: Date.now(), n: 1, k: 1, ...more }),
   };
 }
-test('what one locks, the other opens', async () => {
-  const { fromA, fromB, envelope } = await pair();
-  assert.deepEqual(await openMessage(fromB, await lockMessage(fromA, envelope, { type: 'text', text: 'hola 私信' })), { type: 'text', text: 'hola 私信' });
+const locked = async ({ key, box }, content, id = 'm1') => ({ box, id, data: await lockMessage(key, { box, id }, content) });
+test('what one locks, the other opens, and both find the same box', async () => {
+  const { fromA, fromB, said } = await pair();
+  assert.equal(fromA.box, fromB.box);
+  assert.deepEqual(await openMessage(fromB.key, await locked(fromA, said('hola 私信', { at: 5 }))), said('hola 私信', { at: 5 }));
 });
-test('nobody else opens it', async () => {
-  const { fromA, envelope } = await pair();
-  const other = await pair();
-  await assert.rejects(openMessage(other.fromB, await lockMessage(fromA, envelope, { type: 'text', text: 'x' })), /does not open/);
+test('nobody else opens it, or finds the box', async () => {
+  const [{ fromA, said }, other] = [await pair(), await pair()];
+  await assert.rejects(openMessage(other.fromB.key, await locked(fromA, said('x'))), /does not open/);
+  assert.notEqual(fromA.box, other.fromA.box);
 });
-test('the server cannot change who wrote, to whom, which message it is, or what it says', async () => {
-  const { fromA, fromB, envelope } = await pair();
-  const message = await lockMessage(fromA, envelope, { type: 'text', text: 'x' });
-  for (const change of [{ from: 'B', to: 'A' }, { from: 'C' }, { id: 'm2' }, { fromKey: 'k' }, { toKey: 'k' }]) await assert.rejects(openMessage(fromB, { ...message, ...change }), /does not open/);
-  const bytes = Buffer.from(message.box, 'base64url');
-  bytes[3] ^= 1;
-  await assert.rejects(openMessage(fromB, { ...message, box: toB64(bytes) }), /does not open/);
+test('the box, the lock and the bells of two people say nothing about each other or about their keys', async () => {
+  const { fromA, fromB, ids } = await pair();
+  const codes = [fromA.box, await fromA.bell(ids[0]), await fromA.bell(ids[1])];
+  assert.equal(new Set(codes).size, 3);
+  assert.deepEqual([await fromB.bell(ids[0]), await fromB.bell(ids[1])], codes.slice(1));
+  for (const code of codes) assert.match(code, /^[\w-]{22}$/);
+  for (const list of [ids, [...ids].reverse()]) for (const name of ['', 'box|', 'message|', 'remitalk/v2/box|', 'remitalk/v1/box|']) assert.ok(!codes.includes((await sha256(name + list.join('|'))).slice(0, 22)));
 });
-test('the box does not show the text, its type or its length', async () => {
-  const { fromA, envelope } = await pair();
-  const [short, long] = [await lockMessage(fromA, envelope, { type: 'text', text: 'ok' }), await lockMessage(fromA, envelope, { type: 'text', text: 'a much longer message '.repeat(8) })];
-  assert.equal(short.box.length, long.box.length);
-  assert.doesNotMatch(JSON.stringify(long), /text|longer/);
+test('the server cannot move a message to another box, give it another name, or change what it says', async () => {
+  const { fromA, fromB, said } = await pair();
+  const message = await locked(fromA, said('x'));
+  for (const change of [{ id: 'm2' }, { box: 'other' }]) await assert.rejects(openMessage(fromB.key, { ...message, ...change }), /does not open/);
+  for (const at of [3, 40]) {
+    const bytes = Buffer.from(message.data, 'base64url');
+    bytes[at] ^= 1;
+    await assert.rejects(openMessage(fromB.key, { ...message, data: toB64(bytes) }), /does not open/);
+  }
+});
+test('a message without a writer, a time or a place is not a message', async () => {
+  const { fromA, fromB, said } = await pair();
+  for (const wrong of [{ from: undefined }, { at: undefined }, { n: 0 }, { k: -1 }, { n: 1.5 }, { at: 'yesterday' }, { n: 1e300 }]) await assert.rejects(openMessage(fromB.key, await locked(fromA, said('x', wrong))), /unknown message/);
+});
+test('the box does not show the text, who wrote it, when, or its length', async () => {
+  const { fromA, said } = await pair();
+  const [short, long] = [await locked(fromA, said('ok')), await locked(fromA, said('a longer message '.repeat(4)))];
+  assert.equal(short.data.length, long.data.length);
+  assert.deepEqual(Object.keys(long), ['box', 'id', 'data']);
 });
 test('the same text never looks the same twice', async () => {
-  const { fromA, envelope } = await pair();
-  const content = { type: 'text', text: 'x' };
-  assert.notEqual((await lockMessage(fromA, envelope, content)).box, (await lockMessage(fromA, envelope, content)).box);
+  const { fromA, said } = await pair();
+  assert.notEqual((await locked(fromA, said('x'))).data, (await locked(fromA, said('x'))).data);
 });
+test('a slip opens only with its own key, at its own address, as the version it is', async () => {
+  const { a, b, fromA } = await pair();
+  const [own, again, other] = [await ownOf(await holdAccountKey(a.privateJwk), a.publicKey), await ownOf(await holdAccountKey(a.privateJwk), a.publicKey), await ownOf(await holdAccountKey(b.privateJwk), b.publicKey)];
+  const address = await own.address('book');
+  assert.equal(address, await again.address('book'));
+  assert.notEqual(address, await other.address('book'));
+  const slip = { address, version: 4, data: await lockSlip(own.key, { address, version: 4 }, { hello: 1 }, 4096) };
+  assert.deepEqual(await openSlip(again.key, slip), { hello: 1 });
+  for (const change of [{ version: 5 }, { address: 'x' }]) await assert.rejects(openSlip(own.key, { ...slip, ...change }), /does not open/);
+  for (const key of [other.key, fromA.key]) await assert.rejects(openSlip(key, slip), /does not open/);
+});
+
+// --- order and time
+const said = (seq, from, n, k, at, more) => ({ seq, id: `m${seq}`, from, n, k, at, ...more });
+const ids = (list) => list.map((m) => m.id).join(' ');
+test('the order comes from the messages, whatever the server or a clock says', () => {
+  const real = [said(1, 'a', 1, 1, 100), said(2, 'b', 2, 1, 200), said(3, 'a', 3, 2, 300)];
+  const mixed = [{ ...real[2], seq: 1 }, { ...real[0], seq: 2 }, { ...real[1], seq: 3 }];
+  for (const list of [real, mixed]) assert.equal(ids(arrange(list)), 'm1 m2 m3');
+  assert.equal(ids(arrange([said(1, 'a', 1, 1, 9000), said(2, 'b', 2, 1, 5)], { now: 10_000 })), 'm1 m2');
+  const tie = [said(1, 'a', 1, 1, 100), said(2, 'b', 1, 1, 90)];
+  assert.equal(ids(arrange(tie)), ids(arrange([...tie].reverse())));
+});
+test('a clock that is wrong never shows a time to come, or one earlier than the message above', () => {
+  const now = 1_000_000;
+  const at = (...times) => arrange(times.map((t, i) => said(i + 1, i % 2 ? 'b' : 'a', i + 1, Math.floor(i / 2) + 1, t)), { now }).map((m) => m.when);
+  assert.deepEqual(at(500_000, 600_000), [500_000, 600_000]);
+  assert.deepEqual(at(500_000, 9_000_000, 600_000), [500_000, 500_000, 600_000]);      // years ahead
+  assert.deepEqual(at(500_000, 3, 600_000), [500_000, 500_000, 600_000]);              // years behind
+  assert.deepEqual(at(9_000_000), [now]);
+  assert.deepEqual(at(now + 30_000), [now + 30_000]);                                 // a few seconds are nothing
+});
+test('a message that did not come is noticed, and nothing is made up when it cannot be known', () => {
+  const missing = (list, options) => arrange(list, options).filter((m) => m.missing).map((m) => m.id);
+  const all = [said(1, 'a', 1, 1, 1), said(2, 'b', 2, 1, 2), said(3, 'a', 3, 2, 3), said(4, 'a', 4, 3, 4)];
+  assert.deepEqual(missing(all, { whole: true }), []);
+  assert.deepEqual(missing(all.toSpliced(2, 1), { whole: true }), ['m4']);
+  assert.deepEqual(missing(all.slice(1), { whole: true }), ['m3']);
+  assert.deepEqual(missing(all.slice(1)), []);                                        // there are older ones to bring
+  assert.deepEqual(missing([all[0], all[1], { seq: 3, id: 'm3', broken: true }, all[3]], { whole: true }), []);      // that is the one
+  assert.deepEqual(missing([all[0], said(2, 'a', 2, 2, 2), said(3, 'a', 2, 2, 2), said(4, 'a', 3, 3, 3)], { whole: true }), []);      // two devices at once
+});
+test('one that does not open stays where the server put it', () => {
+  assert.equal(ids(arrange([said(1, 'a', 1, 1, 1), { seq: 2, id: 'm2', broken: true }, { seq: 3, id: 'm3', broken: true }, said(4, 'b', 2, 1, 4)])), 'm1 m2 m3 m4');
+  assert.deepEqual(arrange([{ seq: 1, id: 'm1', broken: true }]).map((m) => m.when), [0]);
+});
+test('whoever writes goes after everything they saw', () => {
+  assert.deepEqual(next([], 'a', 5), { at: 5, n: 1, k: 1 });
+  assert.deepEqual(next([said(1, 'a', 1, 1, 1), said(2, 'b', 7, 3, 1), { seq: 3, id: 'x', broken: true }], 'a', 5), { at: 5, n: 8, k: 2 });
+});
+
+// --- permits
+const seal = await makeSeal();
+test('a permit signed without being seen is good, and only that one', async () => {
+  const covered = await cover(seal.n);
+  const permit = await uncover(seal.n, covered, signCovered(seal.jwk, covered.covered));
+  assert.equal(await checkPermit(seal.n, permit), true);
+  assert.equal(await checkPermit(seal.n, { ...permit, token: toB64(random()) }), false);
+  assert.equal(await checkPermit((await makeSeal()).n, permit), false);
+  await assert.rejects(uncover(seal.n, covered, covered.covered), /did not sign/);
+});
+test('what the server signed does not lead to the permit: any of the numbers it saw could be any permit', async () => {
+  const [mine, other] = [await cover(seal.n), await cover(seal.n)];
+  const permit = await uncover(seal.n, mine, signCovered(seal.jwk, mine.covered));
+  for (const seen of [mine.covered, other.covered, signCovered(seal.jwk, mine.covered)]) assert.notEqual(seen, permit.signature);
+  // With the right cover, someone else's number gives this same permit. So the number alone proves nothing.
+  const N = BigInt(`0x${Buffer.from(seal.n, 'base64url').toString('hex')}`);
+  const big = (b64) => BigInt(`0x${Buffer.from(b64, 'base64url').toString('hex')}`);
+  const reach = (from, to) => { let [r, s, a, b] = [N, from % N, 0n, 1n]; while (s) { const q = r / s; [r, s, a, b] = [s, r - q * s, b, a - q * b]; } return ((to * a) % N + N) % N; };
+  const signed = signCovered(seal.jwk, other.covered);
+  const under = reach(big(signed), big(permit.signature));
+  assert.deepEqual(await uncover(seal.n, { token: permit.token, under: Buffer.from(under.toString(16).padStart(512, '0'), 'hex').toString('base64url') }, signed), permit);
+});
+test('permits give the same numbers as the standard: RFC 9474, appendix A.3', async () => {
+  const v = JSON.parse(await readFile(new URL('./rfc9474.json', import.meta.url), 'utf8'));
+  const b64 = (hex) => Buffer.from(hex, 'hex').toString('base64url');
+  const int = (hex) => BigInt(`0x${hex}`);
+  const hex = (n) => n.toString(16).padStart(v.p.length, '0');
+  const inverse = (a, n) => { let [r, s, x, y] = [n, a % n, 0n, 1n]; while (s) { const q = r / s; [r, s, x, y] = [s, r - q * s, y, x - q * y]; } return (x % n + n) % n; };
+  const n = b64(v.n);
+  const jwk = { n, d: b64(v.d), p: b64(v.p), q: b64(v.q), dp: b64(hex(int(v.d) % (int(v.p) - 1n))), dq: b64(hex(int(v.d) % (int(v.q) - 1n))), qi: b64(hex(inverse(int(v.q), int(v.p)))) };
+  const made = await cover(n, Buffer.from(v.msg, 'hex'), { salt: Buffer.from(v.salt, 'hex'), r: inverse(int(v.inv), int(v.n)) });
+  assert.equal(made.covered, b64(v.blinded_msg));
+  assert.equal(signCovered(jwk, made.covered), b64(v.blind_sig));
+  assert.equal((await uncover(n, made, b64(v.blind_sig))).signature, b64(v.sig));
+});
+
+// --- bells
+test('a bell opens with its code, and does not show where it rings', async () => {
+  const [code, address] = [toB64(random(16)), 'https://web.push.apple.com/QFoo'];
+  const bell = await lockAddress(code, address);
+  assert.equal(await openAddress(code, bell), address);
+  await assert.rejects(openAddress(toB64(random(16)), bell));
+  assert.equal(bell.length, (await lockAddress(code, `${address}${'x'.repeat(300)}`)).length);
+  assert.notEqual(await bellOf(code), code);
+  assert.notEqual(await slotOf('one', 'bell'), await slotOf('two', 'bell'));
+});
+
+// --- the account key
 test('once held, the account key cannot be read back', async () => {
   await assert.rejects(crypto.subtle.exportKey('jwk', await holdAccountKey(account.privateJwk)));
 });

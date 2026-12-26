@@ -225,7 +225,8 @@ try {
   step('a new device opens the same messages with the backup key');
 
   await fulano.tap('Settings');
-  await fulano.sees('What the server sees');
+  await fulano.sees('What the server keeps');
+  await fulano.sees('This one');
   await fulano.shot('12-settings');
   await fulano.tap('Remove');
   await fulano.tap('Tap again');
@@ -237,16 +238,17 @@ try {
   await lost.tap('Start over');
   await lost.tap('Tap again to start over');
   await lost.tap('Create passkey');
-  await lost.sees('Locked with an old key');
+  await lost.sees('No messages yet');
+  await mengana.sees('Log in with RemiliaNET');      // the device from before is out
   await fulano.visit();
   await fulano.tapRow('Mengana');
   await fulano.sees('Mengana started over with a new key');
   await fulano.say('new phone?');
   await lost.tapRow('Fulano');
   await lost.sees('new phone?');
-  await lost.sees('locked with a key you no longer have');
+  assert.deepEqual(await lost.said(), ['< new phone?']);
   await fulano.shot('13-started-over');
-  step('starting over: the friend is told, old messages stay locked, new ones arrive');
+  step('starting over: an empty list and the other devices out; the friend is told and keeps everything');
 
   // RemiliaNET stops showing the keys it signs with.
   await fulano.call('Network.enable');
@@ -256,26 +258,85 @@ try {
   await fulano.sees('new phone?');
   await fulano.say('still here');
   await lost.sees('still here');
-  await fulano.js(`new Promise((ok) => { const open = indexedDB.open('remitalk'); open.onsuccess = () => { const tx = open.result.transaction('all', 'readwrite'); const all = tx.objectStore('all'); all.getAllKeys().onsuccess = (e) => e.target.result.filter((k) => k.startsWith('person|')).forEach((k) => all.delete(k)); tx.oncomplete = () => { open.result.close(); ok(); }; }; })`);
+  const zutano = await person('zutano');
+  await zutano.tap('Log in with RemiliaNET');
+  await zutano.tap('Request access');
+  await zutano.sees('Thank you for your patience');
+  await fulano.tap('Back');
+  await fulano.tap('Settings');
+  await fulano.tap('See');
+  await fulano.tap('Approve');
+  await zutano.tap('Create passkey');
+  await zutano.tap('Find a friend');
+  await zutano.type('fulano');
+  await zutano.tapRow('Fulano');
+  await zutano.say('hi, it is zutano');
   await fulano.visit();
   await fulano.sees('This could not be checked yet');
   await fulano.shot('15-unchecked-list');
-  await fulano.tapRow('Mengana');
+  await fulano.tapRow('Zutano');
   await fulano.sees('This could not be checked yet');
   await fulano.say('hello?');
-  await fulano.sees('Could not check ~mengana’s key with RemiliaNET. Try again later.');
-  assert.doesNotMatch(await fulano.text(), /started over|Do not trust/);
+  await fulano.sees('Could not check ~zutano’s key with RemiliaNET. Try again later.');
+  assert.doesNotMatch(await fulano.text(), /started over|Do not trust|missing/);
   await fulano.shot('16-unchecked');
   await fulano.call('Network.setBlockedURLs', { urls: [] });
   await fulano.tap('not sent · retry');
-  await lost.sees('hello?');
+  await zutano.sees('hello?');
+  await fulano.sees('hi, it is zutano');
   await fulano.visit();
   await fulano.tapRow('Mengana');
   await fulano.sees('new phone?');
   await fulano.sees('started over with a new key');
   step('when RemiliaNET does not answer, checked keys keep working, and the rest says so and opens later');
 
-  for (const p of [fulano, lost, laptop]) {
+  // Blocking, and a chat deleted only for one.
+  await fulano.js(`document.querySelector('.bar .who').click()`);
+  await fulano.tap('Block');
+  await fulano.sees('Unblock ~mengana');
+  await fulano.tap('Back');
+  await fulano.sees('You blocked this person.');
+  await fulano.shot('18-blocked');
+  await lost.say('are you there?');
+  await lost.sees('are you there?');
+  await fulano.tap('Back');
+  await fulano.tap('Settings');
+  await fulano.sees('Blocked');
+  await fulano.shot('12b-settings-blocked');
+  await fulano.tap('Unblock');
+  await fulano.tap('Back');
+  await fulano.tapRow('Mengana');
+  await lost.say('now?');
+  await fulano.sees('now?');
+  assert.doesNotMatch(await fulano.text(), /are you there|missing/);
+  await fulano.say('now');
+  await lost.sees('now');
+  await lost.js(`document.querySelector('.bar .who').click()`);
+  await lost.tap('Delete');
+  await lost.tap('Tap again');
+  await lost.sees('No messages yet');
+  await fulano.say('and one more');
+  await lost.sees('and one more');
+  await lost.tapRow('Fulano');
+  assert.deepEqual(await lost.said(), ['< and one more']);
+  await lost.tap('Back');
+  step('blocking stops what comes, and only that; a chat deleted for one starts again with the next message');
+
+  // The handle changes on RemiliaNET while the app is open, with something half written.
+  await fulano.type('half writ');
+  await fulano.js(`(() => { const [now, ask] = [Date.now, window.fetch]; Date.now = () => now() + 11 * 60_000; window.fetch = (a, o) => (String(a).endsWith('/users/fulano') ? Promise.resolve(new Response('{}', { status: 404 })) : ask(a, o)); window.undo = () => { window.fetch = ask; }; document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); })()`);
+  await fulano.until(`document.body.textContent.includes('Your handle changed on RemiliaNET')`, 'told about the handle');
+  assert.equal(await fulano.js(`document.querySelector('textarea.field').value`), 'half writ');
+  await fulano.tap('Back');
+  await fulano.sees('Your handle changed on RemiliaNET');
+  await fulano.shot('17-renamed');
+  await fulano.js(`(() => { undo(); document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); })()`);
+  await fulano.until(`!document.body.textContent.includes('Your handle changed on RemiliaNET')`, 'the handle came back');
+  await fulano.tapRow('Mengana');
+  await fulano.sees('new phone?');
+  step('coming back to the app, it notices that the handle changed, and what was being written stays');
+
+  for (const p of [fulano, lost, laptop, zutano]) {
     assert.doesNotMatch(await p.text(), /\b(false|undefined|null|NaN|\[object)\b| 0\n/);
     assert.deepEqual(await p.js(`[...document.querySelectorAll('.chip')].filter((c) => c.scrollWidth > c.clientWidth + 1).map((c) => c.textContent)`), []);
   }

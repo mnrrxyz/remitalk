@@ -1,11 +1,11 @@
 // Gives the hub what Cloudflare would: SQLite and WebSockets, on this computer. Only for development.
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { Hub } from './hub.js';
+import { Hub, LONGEST } from './hub.js';
 
 export function makeSql(file = ':memory:') {
   const db = new DatabaseSync(file);
-  return { db, exec: (query, ...values) => (/^\s*(SELECT|DELETE.*RETURNING|UPDATE.*RETURNING)/is.test(query) ? db.prepare(query).all(...values) : (db.prepare(query).run(...values), [])) };
+  return { db, exec: (query, ...values) => (/^\s*(SELECT|(DELETE|UPDATE|INSERT).*RETURNING)/is.test(query) ? db.prepare(query).all(...values) : (db.prepare(query).run(...values), [])) };
 }
 
 export function attach(server, { sql, env, origins }) {
@@ -28,8 +28,8 @@ export function attach(server, { sql, env, origins }) {
       for (;;) {
         if (buffer.length < 6) return;
         let [size, at] = [buffer[1] & 127, 2];
-        if (size === 126) { size = buffer.readUInt16BE(2); at = 4; } else if (size === 127) return stream.destroy();
-        if (size > 32_768 || !(buffer[1] & 128) || !(buffer[0] & 128)) return stream.destroy();   // too big, unmasked or in pieces
+        if (size === 126) { size = buffer.readUInt16BE(2); at = 4; } else if (size === 127) { if (buffer.length < 10) return; size = Number(buffer.readBigUInt64BE(2)); at = 10; }
+        if (size > LONGEST || !(buffer[1] & 128) || !(buffer[0] & 128)) return stream.destroy();   // too big, unmasked or in pieces
         if (buffer.length < at + 4 + size) return;
         const mask = buffer.subarray(at, at + 4);
         const data = Buffer.from(buffer.subarray(at + 4, at + 4 + size).map((byte, i) => byte ^ mask[i & 3]));

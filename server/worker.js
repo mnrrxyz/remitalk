@@ -1,7 +1,7 @@
 // RemiTalk's server on Cloudflare: one Durable Object, with its own SQLite, that holds everyone's line.
 import { DurableObject } from 'cloudflare:workers';
 import { random, toB64 } from '../bytes.js';
-import { Hub } from './hub.js';
+import { Hub, LONGEST } from './hub.js';
 import { push } from './push.js';
 
 export default {
@@ -32,7 +32,7 @@ export class Talk extends DurableObject {
         queue: Promise.resolve(),
         send: (text) => { try { socket.send(text); } catch { /* it closed meanwhile */ } },
         close: () => { try { socket.close(1000); } catch { /* it was closed */ } },
-        keep: ({ challenge, sub, device, away }) => socket.serializeAttachment({ id, session: { challenge, sub, device, away } }),
+        keep: (session) => socket.serializeAttachment({ id, session }),      // up to 16 KB: hub.js says how many addresses
       };
       this.lines.set(id, line);
     }
@@ -46,7 +46,7 @@ export class Talk extends DurableObject {
   }
   webSocketMessage(socket, text) {
     const line = this.line(socket);
-    if (typeof text !== 'string' || text.length > 32_768) return line.close();
+    if (typeof text !== 'string' || text.length > LONGEST) return line.close();
     line.queue = line.queue.then(() => this.hub.receive(line, text));     // one at a time, in order
     return line.queue;
   }

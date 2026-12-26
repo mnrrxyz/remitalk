@@ -1,34 +1,49 @@
-// The server: keeps locked messages, puts them in order and hands them out. It has no way to open one.
+// The server: keeps locked messages and hands them out. It has no way to open one, and it is not told whose they are.
+//
+// People come in on two lines. On one they say who they are: there the server knows their account, their vault and how many
+// devices they have. On the other they say nothing, and show a permit (permits.js): there it keeps boxes of messages, slips and
+// bells, each at an address that means nothing to it. No line can be both, and nothing said on one is written down with the
+// other. No table with messages, slips or bells has a person or a time in it.
 //
 // Runs in a Cloudflare Durable Object (server/worker.js) or on a computer (server/node.mjs). It needs `sql.exec(query,
 // ...values)`, which returns rows, and sockets with `send`, `close` and `keep`: a session has to outlive this object,
 // because Cloudflare puts it to sleep when nobody is writing. It writes no logs.
 
 import { must, random, sha256, toB64, utf8 } from '../bytes.js';
+import { bellOf, openAddress, slotOf } from '../bells.js';
 import { checkEntry } from '../keys.js';
+import { checkPermit, makeSeal, signCovered } from '../permits.js';
 import { checkProof, handleOf, keyId } from '../proof.js';
 
+// WITHOUT ROWID: otherwise SQLite numbers the rows as they come, and the numbers would say what happened before what.
 const TABLES = `
-  CREATE TABLE IF NOT EXISTS accounts (sub TEXT PRIMARY KEY, user_id INTEGER UNIQUE, handle TEXT, status TEXT, asked_at INTEGER, key_id TEXT, vault TEXT, profile TEXT);
+  CREATE TABLE IF NOT EXISTS accounts (sub TEXT PRIMARY KEY, user_id INTEGER UNIQUE, handle TEXT, status TEXT, asked_at INTEGER, key_id TEXT, vault TEXT, profile TEXT, turn INTEGER DEFAULT 0);
   CREATE TABLE IF NOT EXISTS keys (key_id TEXT PRIMARY KEY, sub TEXT, proof TEXT, at INTEGER);
   CREATE TABLE IF NOT EXISTS names (sub TEXT PRIMARY KEY, proof TEXT, at INTEGER);
-  CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, sub TEXT, public_key TEXT, name TEXT, seen_at INTEGER);
+  CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, sub TEXT, public_key TEXT);
   CREATE TABLE IF NOT EXISTS offers (device TEXT PRIMARY KEY, key_id TEXT, proof TEXT, until INTEGER);
-  CREATE TABLE IF NOT EXISTS notices (device TEXT PRIMARY KEY, sub TEXT, address TEXT, at INTEGER DEFAULT 0);
   CREATE TABLE IF NOT EXISTS tickets (ticket TEXT PRIMARY KEY, until INTEGER);
-  CREATE TABLE IF NOT EXISTS messages (chat TEXT, seq INTEGER, id TEXT, sender TEXT, at INTEGER, envelope TEXT, PRIMARY KEY (chat, seq), UNIQUE (chat, id));
-  CREATE TABLE IF NOT EXISTS sides (chat TEXT, sub TEXT, other TEXT, seen INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0, blocked INTEGER DEFAULT 0, PRIMARY KEY (chat, sub));
-  CREATE TABLE IF NOT EXISTS unwanted (chat TEXT, seq INTEGER, PRIMARY KEY (chat, seq));
+  CREATE TABLE IF NOT EXISTS state (name TEXT PRIMARY KEY, value INTEGER);
+  CREATE TABLE IF NOT EXISTS seals (kind TEXT PRIMARY KEY, id TEXT, jwk TEXT);
+  CREATE TABLE IF NOT EXISTS spent (permit TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS boxes (box TEXT, seq INTEGER, id TEXT, data TEXT, eraser TEXT, PRIMARY KEY (box, seq), UNIQUE (box, id)) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS slips (address TEXT PRIMARY KEY, version INTEGER, data TEXT) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS bells (bell TEXT, slot TEXT, data TEXT, PRIMARY KEY (bell, slot)) WITHOUT ROWID;
 `;
 const TICKET_LIFE = 10 * 60_000;
-const PAGE = 60;
+const [PAGE, CROWD, EARS] = [100, 20, 500];      // messages at a time, people at a time, addresses a line can listen to
+export const LONGEST = 262_144;       // of what one line says at once
 const isText = (s, max) => typeof s === 'string' && s.length > 0 && s.length <= max;
+const isCode = (s) => typeof s === 'string' && /^[\w-]{22}$/.test(s);
+const listOf = (list, max, fits) => (Array.isArray(list) && list.length <= max && list.every(fits) ? list : refuse('That does not fit.'));
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+// Who the others can find: people let in who finished getting in, or who are starting over right now.
+const HERE = `status = 'in' AND (vault IS NOT NULL OR (SELECT COUNT(*) FROM keys WHERE keys.sub = accounts.sub) > 1)`;
 
 // What a person may be told when something fails. Anything else is reported as "Something went wrong."
 class Refusal extends Error {}
-const refuse = (reason) => { throw new Refusal(reason); };
-const need = (ok, reason) => { if (!ok) refuse(reason); };
+const refuse = (reason, code) => { throw Object.assign(new Refusal(reason), { code }); };
+const need = (ok, reason, code) => { if (!ok) refuse(reason, code); };
 
 export class Hub {
   // env: { issuer, api, clientId, owner, invited } — owner is the userId of whoever lets people in; invited, a list of
@@ -36,8 +51,20 @@ export class Hub {
   // notify(address): sends an empty push, and says whether the address still exists.
   constructor({ sql, env, fetch = (...a) => globalThis.fetch(...a), now = Date.now, onError, notify = async () => true }) {
     Object.assign(this, { sql, env, fetch, now, onError, notify });
-    this.sockets = new Map();       // socket -> { challenge, sub, device, away }
+    this.sockets = new Map();       // socket -> { challenge, sub, device }, or { challenge, permit, hears, ear, away }
+    this.making = new Map();        // seals on their way
+    this.rung = new Map();          // slot -> when. Only here, and only to not ring twice in a row
     for (const table of TABLES.trim().split(/;\s*/).filter(Boolean)) sql.exec(table);
+    this.leaveBehind();
+  }
+  // Until December 26, 2026, the server kept who talked to whom, when, and the name of each device. This takes it away.
+  leaveBehind() {
+    for (const table of ['messages', 'sides', 'unwanted', 'notices']) this.sql.exec(`DROP TABLE IF EXISTS ${table}`);
+    const has = (table, column) => this.row(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`, table).sql.includes(column);
+    if (has('devices', 'seen_at')) for (const column of ['name', 'seen_at']) this.sql.exec(`ALTER TABLE devices DROP COLUMN ${column}`);
+    if (has('accounts', 'turn')) return;
+    this.sql.exec('ALTER TABLE accounts ADD COLUMN turn INTEGER DEFAULT 0');
+    for (const { sub, status } of this.rows('SELECT sub, status FROM accounts')) { if (status === 'gone') this.erase(sub); else this.changed(sub); }
   }
   rows(query, ...values) { return [...this.sql.exec(query, ...values)]; }
   row(query, ...values) { return this.rows(query, ...values)[0]; }
@@ -47,7 +74,7 @@ export class Hub {
     const session = { challenge: toB64(random()) };
     this.sockets.set(socket, session);
     socket.keep?.(session);
-    socket.send(JSON.stringify({ hello: session.challenge }));
+    socket.send(JSON.stringify({ hello: session.challenge, now: this.now() }));
   }
   back(socket, session) { this.sockets.set(socket, session); }
   closed(socket) { this.sockets.delete(socket); }
@@ -60,12 +87,14 @@ export class Hub {
     const reply = (answer) => socket.send(JSON.stringify({ n, ...answer }));
     try {
       const [who, run] = Object.hasOwn(ASKS, ask) ? ASKS[ask] : refuse('Unknown request.');
-      if (who !== 'anyone') {
-        need(session.sub, 'Log in first.');
-        const account = this.account(session.sub);
+      if (who === 'holder' || who === 'writer') {
+        need(session.permit, 'This line needs a permit.', 'permit');
+        need(who === 'holder' || session.permit === 'talk', 'This trial is by invitation.');
+      } else if (who !== 'anyone') {
+        const account = session.sub && this.account(session.sub);
         need(account, 'Log in first.');
         if (who === 'talker') need(account.status === 'in' && account.vault, 'This trial is by invitation.');
-        if (who === 'reader') need(['in', 'removed'].includes(account.status), 'This trial is by invitation.');
+        if (who === 'reader') need(['in', 'removed'].includes(account.status) && account.vault, 'This trial is by invitation.');
         if (who === 'owner') need(this.isOwner(account), 'Unknown request.');
       }
       const answer = await run.call(this, session, data, socket);
@@ -78,18 +107,47 @@ export class Hub {
   }
   // What nobody has to wait for. Cloudflare needs to know about it to stay awake.
   later(work) { (this.env.waitUntil ?? (() => {}))(work); }
-  tell(sub, event, except) {
-    for (const [socket, session] of this.sockets) if (session.sub === sub && socket !== except) socket.send(JSON.stringify(event));
+  say(event, to, except) { for (const [socket, session] of this.sockets) if (socket !== except && to(session)) socket.send(JSON.stringify(event)); }
+  tell(sub, event) { this.say(event, (s) => s.sub === sub); }
+  hear(address, event, except) { this.say(event, (s) => s.permit && s.hears?.includes(address), except); }
+
+  // --- permits. There are two kinds: to talk, and only to read, for whoever was taken off the list.
+  async seal(kind) {
+    const seal = this.row('SELECT * FROM seals WHERE kind = ?', kind);
+    if (seal) return { id: seal.id, jwk: JSON.parse(seal.jwk) };
+    if (!this.making.has(kind)) this.making.set(kind, makeSeal());
+    const made = await this.making.get(kind);
+    this.making.delete(kind);
+    this.sql.exec('INSERT OR IGNORE INTO seals VALUES (?, ?, ?)', kind, made.id, JSON.stringify(made.jwk));
+    return this.seal(kind);
+  }
+  // When someone has to stop getting in, the server cannot tell which line is theirs. So every permit is void from now on, and
+  // everyone has to bring a new one, which needs a line with a name.
+  renew() {
+    this.making.clear();
+    this.sql.exec('DELETE FROM seals');
+    this.sql.exec('DELETE FROM spent');
+    for (const [socket, session] of this.sockets) {
+      if (!session.permit) continue;
+      session.permit = null;
+      socket.keep?.(session);
+      socket.send(JSON.stringify({ event: 'renew' }));
+    }
   }
 
-  // A push for each of a person's devices that is not looking. It says nothing: only that something arrived.
-  async wake(sub) {
-    const looking = new Set([...this.sockets.values()].filter((s) => s.sub === sub && !s.away).map((s) => s.device));
-    const devices = this.rows('SELECT * FROM notices WHERE sub = ? AND at < ?', sub, this.now() - 3000).filter((d) => !looking.has(d.device));
-    await Promise.all(devices.map(async ({ device, address }) => {
-      this.sql.exec('UPDATE notices SET at = ? WHERE device = ?', this.now(), device);
-      const exists = await this.notify(address).catch((error) => { this.onError?.(error); return true; });
-      if (!exists) this.sql.exec('DELETE FROM notices WHERE device = ?', device);
+  // Rings a bell: a push for each device it leads to that is not looking. It says nothing, only that something arrived.
+  async ring(code) {
+    const bell = await bellOf(code);
+    const slots = this.rows('SELECT * FROM bells WHERE bell = ?', bell);
+    if (!slots.length) return;
+    const looking = new Set(await Promise.all([...this.sockets.values()].filter((s) => s.permit && s.ear && !s.away).map((s) => slotOf(s.ear, bell))));
+    if (this.rung.size > 1000) this.rung.clear();
+    await Promise.all(slots.map(async ({ slot, data }) => {
+      if (looking.has(slot) || this.now() - (this.rung.get(slot) ?? 0) < 3000) return;
+      this.rung.set(slot, this.now());
+      const address = await openAddress(code, data).catch(() => '');
+      const exists = isPushService(address) && await this.notify(address).catch((error) => { this.onError?.(error); return true; });
+      if (!exists) this.sql.exec('DELETE FROM bells WHERE bell = ? AND slot = ?', bell, slot);
     }));
   }
 
@@ -97,7 +155,7 @@ export class Hub {
   account(sub) { return this.row('SELECT * FROM accounts WHERE sub = ?', sub); }
   isOwner(account) { return account.user_id === this.env.owner; }
   me(account) {
-    return { sub: account.sub, handle: account.handle, status: account.status, owner: this.isOwner(account), keyId: account.key_id, hasVault: !!account.vault, profile: JSON.parse(account.profile) };
+    return { sub: account.sub, handle: account.handle, status: account.status, owner: this.isOwner(account), keyId: account.key_id, publicKey: JSON.parse(this.row('SELECT proof FROM keys WHERE key_id = ?', account.key_id).proof).accountKey, hasVault: !!account.vault, profile: JSON.parse(account.profile) };
   }
   async remilia(path, headers) {
     const response = await this.fetch(path, { headers });
@@ -121,35 +179,39 @@ export class Hub {
   // proof from the last login: it says the person's handle since then, whatever it was when the keys were made.
   person(sub) {
     const account = this.account(sub);
-    need(account, 'That person is not here.');
-    const profile = account.status === 'gone' ? null : JSON.parse(account.profile);
     const keys = this.rows('SELECT key_id, proof FROM keys WHERE sub = ? ORDER BY at', sub).map((k) => ({ keyId: k.key_id, proof: JSON.parse(k.proof) }));
     const last = this.row('SELECT proof FROM names WHERE sub = ?', sub);
-    return { person: { sub, userId: account.user_id, handle: account.handle, keyId: account.key_id, gone: account.status === 'gone', keys, ...(last && { named: JSON.parse(last.proof) }) }, profile };
+    return { person: { sub, userId: account.user_id, handle: account.handle, keyId: account.key_id, keys, ...(last && { named: JSON.parse(last.proof) }) }, profile: JSON.parse(account.profile) };
   }
   adopt(sub, { id, proof }) {
     this.sql.exec('INSERT OR REPLACE INTO keys VALUES (?, ?, ?, ?)', id, sub, JSON.stringify(proof), this.now());
     this.sql.exec('UPDATE accounts SET key_id = ?, vault = NULL WHERE sub = ?', id, sub);
   }
-  others(sub) { return this.rows('SELECT DISTINCT other FROM sides WHERE sub = ?', sub).map((s) => s.other); }
-
-  // --- messages
-  async chat(a, b) { return (await sha256(`chat|${[a, b].sort().join('|')}`)).slice(0, 22); }
-  async sides(me, other) {
-    const chat = await this.chat(me, other);
-    this.sql.exec('INSERT OR IGNORE INTO sides (chat, sub, other) VALUES (?, ?, ?)', chat, me, other);
-    this.sql.exec('INSERT OR IGNORE INTO sides (chat, sub, other) VALUES (?, ?, ?)', chat, other, me);
-    return { chat, mine: this.row('SELECT * FROM sides WHERE chat = ? AND sub = ?', chat, me), theirs: this.row('SELECT * FROM sides WHERE chat = ? AND sub = ?', chat, other) };
+  // Everyone's app keeps the whole list of people, so that it never has to ask about one of them. `turn` counts its changes.
+  turn() { return this.row(`SELECT value FROM state WHERE name = 'turn'`)?.value ?? 0; }
+  changed(sub) {
+    const turn = this.turn() + 1;
+    this.sql.exec(`INSERT OR REPLACE INTO state VALUES ('turn', ?)`, turn);
+    if (sub) this.sql.exec('UPDATE accounts SET turn = ? WHERE sub = ?', turn, sub);
+    this.say({ event: 'people', turn }, (s) => s.sub);
   }
-  // What `sub` may see of a chat: not what they hid, nor what was sent while they had the other person blocked.
-  visible(chat, sub, hidden, { before = Number.MAX_SAFE_INTEGER, limit = PAGE } = {}) {
-    return this.rows(`SELECT m.* FROM messages m LEFT JOIN unwanted u ON u.chat = m.chat AND u.seq = m.seq
-      WHERE m.chat = ? AND m.seq > ? AND m.seq < ? AND (u.seq IS NULL OR m.sender = ?) ORDER BY m.seq DESC LIMIT ?`, chat, hidden, before, sub, limit).reverse().map(asMessage);
+  isHere(sub) { return !!this.row(`SELECT 1 FROM accounts WHERE sub = ? AND ${HERE}`, sub); }
+  // Closes the lines of a person's devices, and forgets them. Not the one asking.
+  shut(sub, session, device) {
+    const those = this.rows('SELECT id FROM devices WHERE sub = ?', sub).map((d) => d.id).filter((id) => id !== session.device && (!device || id === device));
+    for (const id of those) for (const table of ['devices WHERE id', 'offers WHERE device']) this.sql.exec(`DELETE FROM ${table} = ?`, id);
+    for (const [socket, other] of this.sockets) if (those.includes(other.device)) { this.sockets.delete(socket); socket.close(); }
+    return those.length > 0;
+  }
+  erase(sub) {
+    this.sql.exec('DELETE FROM offers WHERE device IN (SELECT id FROM devices WHERE sub = ?)', sub);
+    for (const table of ['accounts', 'keys', 'names', 'devices']) this.sql.exec(`DELETE FROM ${table} WHERE sub = ?`, sub);
   }
 }
-const asMessage = (m) => ({ seq: m.seq, id: m.id, from: m.sender, at: m.at, ...(m.envelope ? { envelope: JSON.parse(m.envelope) } : { deleted: true }) });
+const asMessage = ({ seq, id, data }) => ({ seq, id, data });
 
-// Who may ask, and what happens. anyone; someone (logged in); reader; talker; owner.
+// Who may ask, and what happens. On the line with a name: anyone; someone (logged in); reader; talker; owner. On the line
+// without one: holder (of any permit); writer (of a permit to talk).
 const ASKS = {
   // --- getting in
   ticket: ['anyone', function () {
@@ -161,13 +223,14 @@ const ASKS = {
   }],
   enter: ['anyone', async function (session, { device, signature }) {
     const known = this.row('SELECT * FROM devices WHERE id = ?', String(device));
+    need(!session.permit, 'One line cannot be both.');
     need(known && isText(signature, 200) && await checkEntry(JSON.parse(known.public_key), session.challenge, signature), 'Log in again.');
-    this.sql.exec('UPDATE devices SET seen_at = ? WHERE id = ?', this.now(), known.id);
     Object.assign(session, { sub: known.sub, device: known.id });
     this.welcome(known.sub);
     return this.me(this.account(known.sub));
   }],
-  login: ['anyone', async function (session, { proof, accessToken, name }) {
+  login: ['anyone', async function (session, { proof, accessToken }) {
+    need(!session.permit, 'One line cannot be both.');
     need(proof && [proof.idToken, accessToken].every((t) => isText(t, 8000)) && isText(proof.ticket, 60) && isText(proof.salt, 60), 'Log in again.');
     const fresh = this.row('DELETE FROM tickets WHERE ticket = ? AND until >= ? RETURNING ticket', proof.ticket, this.now());
     need(fresh, 'That login took too long. Try again.');
@@ -180,13 +243,13 @@ const ASKS = {
     need(handle && same(handle, user.username), 'Login refused: the handles do not match.');
 
     const { sub } = claims;
-    const returns = this.account(sub)?.status === 'gone';
     const profile = { userId: user.userId, handle: user.username, ...this.looks(user) };
     this.sql.exec(`INSERT INTO accounts (sub, user_id, handle, status, profile) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT (sub) DO UPDATE SET handle = excluded.handle, profile = excluded.profile, status = CASE status WHEN 'gone' THEN 'out' ELSE status END`, sub, user.userId, user.username, user.userId === this.env.owner ? 'in' : 'out', JSON.stringify(profile));
+      ON CONFLICT (sub) DO UPDATE SET handle = excluded.handle, profile = excluded.profile`, sub, user.userId, user.username, user.userId === this.env.owner ? 'in' : 'out', JSON.stringify(profile));
     this.welcome(sub);
     const device = await keyId(proof.deviceKey);
-    this.sql.exec('INSERT OR REPLACE INTO devices VALUES (?, ?, ?, ?, ?)', device, sub, JSON.stringify(proof.deviceKey), String(name ?? '').slice(0, 40), this.now());
+    if (session.sub === sub) this.sql.exec('DELETE FROM devices WHERE id = ?', session.device);      // it was here with another key
+    this.sql.exec('INSERT OR REPLACE INTO devices VALUES (?, ?, ?)', device, sub, JSON.stringify(proof.deviceKey));
     Object.assign(session, { sub, device });
     const offered = { id: await keyId(proof.accountKey), proof: { idToken: proof.idToken, ticket: proof.ticket, salt: proof.salt, deviceKey: proof.deviceKey, accountKey: proof.accountKey } };
     const account = this.account(sub);
@@ -194,24 +257,32 @@ const ASKS = {
     // Only used if the person decides to start over.
     if (account.vault) this.sql.exec('INSERT OR REPLACE INTO offers VALUES (?, ?, ?, ?)', device, offered.id, JSON.stringify(offered.proof), this.now() + 60 * 60_000);
     else {
-      // Without a vault, the current key never locked a message, and nobody will miss it. Unless there was a vault, and it
-      // went with a deleted account: the people who kept those conversations still need that key.
-      if (!returns) this.sql.exec('DELETE FROM keys WHERE key_id = ?', account.key_id);
+      // Without a vault, the current key never locked a message, and nobody will miss it.
+      this.sql.exec('DELETE FROM keys WHERE key_id = ?', account.key_id);
       this.adopt(sub, offered);
     }
+    if (this.isHere(sub)) this.changed(sub);
     return { me: this.me(this.account(sub)), device };
   }],
   // The person's own app brings today's looks. The handle and the userId only change by logging in.
   looks: ['someone', function (session, { user }) {
     const { sub, profile, handle } = this.account(session.sub);
-    this.sql.exec('UPDATE accounts SET profile = ? WHERE sub = ?', JSON.stringify({ ...JSON.parse(profile), ...this.looks({ ...user, username: handle }) }), sub);
+    const today = JSON.stringify({ ...JSON.parse(profile), ...this.looks({ ...user, username: handle }) });
+    // Only when something changed. Otherwise this would say who opened the app last.
+    if (today !== profile) {
+      this.sql.exec('UPDATE accounts SET profile = ? WHERE sub = ?', today, sub);
+      if (this.isHere(sub)) this.changed(sub);
+    }
     return this.me(this.account(sub));
   }],
+  // Whoever starts over lost something: a passkey, or a phone. Their other devices have to log in again.
   startOver: ['someone', function (session) {
     const offer = this.row('DELETE FROM offers WHERE device = ? AND until >= ? RETURNING *', session.device, this.now());
     need(offer, 'Log in again to start over.');
     this.adopt(session.sub, { id: offer.key_id, proof: JSON.parse(offer.proof) });
-    for (const other of this.others(session.sub)) this.tell(other, { event: 'key', sub: session.sub });
+    this.shut(session.sub, session);
+    this.renew();
+    this.changed(session.sub);
     return this.me(this.account(session.sub));
   }],
 
@@ -227,20 +298,25 @@ const ASKS = {
   requests: ['owner', function () { return this.rows(`SELECT sub, handle, status, asked_at AS at FROM accounts WHERE status IN ('asked', 'in', 'removed') AND user_id != ? ORDER BY status = 'asked' DESC, asked_at DESC`, this.env.owner); }],
   approve: ['owner', function (session, { sub }) {
     this.sql.exec(`UPDATE accounts SET status = 'in' WHERE sub = ? AND status IN ('asked', 'removed')`, String(sub));
+    if (this.isHere(sub)) this.changed(sub);
     this.tell(sub, { event: 'status' });
   }],
   remove: ['owner', function (session, { sub }) {
     this.sql.exec(`UPDATE accounts SET status = 'removed' WHERE sub = ? AND status = 'in' AND user_id != ?`, String(sub), this.env.owner);
+    this.renew();
+    this.changed();
     this.tell(sub, { event: 'status' });
   }],
 
   // --- vault
   vault: ['someone', function (session) { return JSON.parse(this.account(session.sub).vault); }],
-  lock: ['someone', function (session, { vault }) {
+  lock: ['someone', function (session, { vault, keyId: id }) {
     need(this.account(session.sub).status === 'in' && !this.account(session.sub).vault, 'This account already has a vault.');
+    need(id === this.account(session.sub).key_id, 'Log in again.');
     const text = JSON.stringify(vault);
     need(vault?.sealed && vault.boxes?.length === 1 && text.length < 4000, 'That is not a vault.');
     this.sql.exec('UPDATE accounts SET vault = ? WHERE sub = ?', text, session.sub);
+    this.changed(session.sub);
     return this.me(this.account(session.sub));
   }],
   addBox: ['someone', function (session, { box }) {
@@ -250,113 +326,109 @@ const ASKS = {
     this.sql.exec('UPDATE accounts SET vault = ? WHERE sub = ?', JSON.stringify(vault), session.sub);
   }],
 
-  // --- people
-  // Two accounts can have the same handle here, if one dropped it, the other took it, and the first has not logged in since.
-  find: ['talker', function (session, { handle }) {
-    need(isText(handle, 60), 'Write a ~handle.');
-    const account = this.row(`SELECT sub FROM accounts LEFT JOIN names USING (sub) WHERE handle = ? COLLATE NOCASE AND status = 'in' AND vault IS NOT NULL ORDER BY names.at DESC LIMIT 1`, handle.trim().replace(/^~/, ''));
-    return account ? this.person(account.sub) : null;
+  // --- people. Always the whole list, or what changed in it: never one person, which would say who someone is looking for.
+  people: ['talker', function (session, { since }) {
+    const turn = this.turn();
+    const from = Number.isSafeInteger(since) && since <= turn ? since : 0;
+    const subs = this.rows(`SELECT sub, turn FROM accounts WHERE ${HERE} AND turn > ? ORDER BY turn LIMIT ?`, from, CROWD);
+    const more = subs.length === CROWD;
+    return { people: subs.map(({ sub }) => this.person(sub)), again: from !== since, more, turn: more ? subs.at(-1).turn : turn, here: this.rows(`SELECT sub FROM accounts WHERE ${HERE}`).map((a) => a.sub) };
   }],
-  // People already here whose handle, or the name they show, contains what was typed.
-  search: ['talker', function (session, { text }) {
-    const typed = String(text ?? '').trim().replace(/^~/, '').toLowerCase();
-    if (typed.length < 2 || typed.length > 60) return [];
-    return this.rows(`SELECT sub, handle, profile FROM accounts WHERE status = 'in' AND vault IS NOT NULL AND sub != ?
-      AND (instr(lower(handle), ?) > 0 OR instr(lower(json_extract(profile, '$.name')), ?) > 0) ORDER BY length(handle), handle LIMIT 20`, session.sub, typed, typed)
-      .map(({ sub, handle, profile }) => ({ person: { sub, handle }, profile: JSON.parse(profile) }));
-  }],
-  person: ['reader', function (session, { sub }) {
-    const around = this.account(session.sub).status === 'in' && this.row(`SELECT 1 FROM accounts WHERE sub = ? AND status = 'in'`, String(sub));
-    need(sub === session.sub || around || this.others(session.sub).includes(sub), 'That person is not here.');
-    return this.person(sub);
-  }],
-
-  // --- talking
-  send: ['talker', async function (session, { to, message }) {
-    need(isText(to, 80) && to !== session.sub && isText(message?.id, 40) && isText(message.box, 14_000) && isText(message.iv, 40), 'That message cannot be sent.');
-    const other = this.account(to);
-    need(other?.status === 'in', 'That person is not here any more.');
-    if (message.fromKey !== this.account(session.sub).key_id || message.toKey !== other.key_id) throw Object.assign(new Refusal('The keys changed.'), { code: 'keys' });
-    const { chat, mine, theirs } = await this.sides(session.sub, to);
-    need(!mine.blocked, 'You blocked this person.');
-    const envelope = JSON.stringify({ fromKey: message.fromKey, toKey: message.toKey, iv: message.iv, box: message.box });
-    const twice = this.row('SELECT * FROM messages WHERE chat = ? AND id = ?', chat, message.id);
-    if (twice) return asMessage(twice);   // a retry: it had arrived
-    const { seq } = this.row('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM messages WHERE chat = ?', chat);
-    this.sql.exec('INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?)', chat, seq, message.id, session.sub, this.now(), envelope);
-    // The sender is not told about the block.
-    if (theirs.blocked) this.sql.exec('INSERT INTO unwanted VALUES (?, ?)', chat, seq);
-    const sent = asMessage(this.row('SELECT * FROM messages WHERE chat = ? AND seq = ?', chat, seq));
-    this.sql.exec('UPDATE sides SET seen = ? WHERE chat = ? AND sub = ?', seq, chat, session.sub);
-    this.tell(session.sub, { event: 'message', with: to, message: sent });
-    if (!theirs.blocked) {
-      this.tell(to, { event: 'message', with: session.sub, message: sent });
-      this.later(this.wake(to));
-    }
-    return sent;
-  }],
-  chats: ['reader', async function (session) {
-    const list = [];
-    for (const side of this.rows('SELECT * FROM sides WHERE sub = ?', session.sub)) {
-      const [last] = this.visible(side.chat, session.sub, side.hidden, { limit: 1 });
-      if (!last) continue;
-      const unread = this.visible(side.chat, session.sub, Math.max(side.hidden, side.seen), { limit: 100 }).filter((m) => m.from !== session.sub && !m.deleted).length;
-      list.push({ with: side.other, last, unread, blocked: !!side.blocked });
-    }
-    return list.sort((a, b) => b.last.at - a.last.at);
-  }],
-  history: ['reader', async function (session, { with: other, before }) {
-    const { chat, mine } = await this.sides(session.sub, String(other));
-    const messages = this.visible(chat, session.sub, mine.hidden, { before: Number(before) || undefined });
-    return { messages, seen: mine.seen, blocked: !!mine.blocked, more: messages.length === PAGE };
-  }],
-  seen: ['reader', async function (session, { with: other, seq }, socket) {
-    const { chat } = await this.sides(session.sub, String(other));
-    this.sql.exec('UPDATE sides SET seen = MAX(seen, ?) WHERE chat = ? AND sub = ?', Number(seq) || 0, chat, session.sub);
-    this.tell(session.sub, { event: 'seen', with: other }, socket);
-  }],
-  erase: ['reader', async function (session, { with: other, id }) {
-    const { chat } = await this.sides(session.sub, String(other));
-    const gone = this.row('UPDATE messages SET envelope = NULL WHERE chat = ? AND id = ? AND sender = ? RETURNING seq', chat, String(id), session.sub);
-    need(gone, 'Only whoever wrote a message can delete it.');
-    for (const [sub, about] of [[session.sub, other], [other, session.sub]]) this.tell(sub, { event: 'erased', with: about, seq: gone.seq });
-  }],
-  hide: ['reader', async function (session, { with: other }) {
-    const { chat } = await this.sides(session.sub, String(other));
-    this.sql.exec('UPDATE sides SET hidden = (SELECT COALESCE(MAX(seq), 0) FROM messages WHERE chat = ?) WHERE chat = ? AND sub = ?', chat, chat, session.sub);
-  }],
-  block: ['reader', async function (session, { with: other, on }) {
-    const { chat } = await this.sides(session.sub, String(other));
-    this.sql.exec('UPDATE sides SET blocked = ? WHERE chat = ? AND sub = ?', on ? 1 : 0, chat, session.sub);
-  }],
-  blocked: ['reader', function (session) { return this.rows('SELECT s.other AS sub, a.handle FROM sides s JOIN accounts a ON a.sub = s.other WHERE s.sub = ? AND s.blocked = 1', session.sub); }],
 
   // --- devices and leaving
-  devices: ['someone', function (session) {
-    return this.rows('SELECT id, name, seen_at AS at FROM devices WHERE sub = ? ORDER BY seen_at DESC', session.sub).map((d) => ({ ...d, here: d.id === session.device }));
-  }],
-  // Whether this device is being looked at, and where to send it a push when it is not.
-  away: ['someone', function (session, { on }) { session.away = !!on; }],
-  notify: ['someone', function (session, { address }) {
-    this.sql.exec('DELETE FROM notices WHERE device = ?', session.device);
-    if (address === null) return;
-    need(isText(address, 1000) && isPushService(address), 'That is not a notification address.');
-    this.sql.exec('INSERT INTO notices (device, sub, address) VALUES (?, ?, ?)', session.device, session.sub, address);
-  }],
+  devices: ['someone', function (session) { return this.rows('SELECT id FROM devices WHERE sub = ?', session.sub).map(({ id }) => ({ id, here: id === session.device })); }],
+  // A device that was thrown out still knows where the messages are. Without a permit, that is no use to it.
   forget: ['someone', function (session, { device }) {
-    this.sql.exec('DELETE FROM notices WHERE device = ? AND sub = ?', String(device), session.sub);
-    this.sql.exec('DELETE FROM devices WHERE id = ? AND sub = ?', String(device), session.sub);
-    for (const [socket, other] of this.sockets) if (other.sub === session.sub && other.device === device && other !== session) { this.sockets.delete(socket); socket.close(); }
+    if (device === session.device) this.sql.exec('DELETE FROM devices WHERE id = ?', device);
+    else if (this.shut(session.sub, session, String(device))) this.renew();
   }],
   leave: ['someone', function (session) {
-    // The other person keeps the conversation, so the messages, the handle and the public keys stay.
-    this.sql.exec('DELETE FROM devices WHERE sub = ?', session.sub);
-    this.sql.exec('DELETE FROM notices WHERE sub = ?', session.sub);
-    this.sql.exec(`UPDATE accounts SET status = 'gone', vault = NULL, asked_at = NULL, profile = NULL WHERE sub = ?`, session.sub);
-    for (const other of this.others(session.sub)) this.tell(other, { event: 'key', sub: session.sub });
-    for (const [socket, other] of this.sockets) if (other.sub === session.sub && other !== session) { this.sockets.delete(socket); socket.close(); }
+    this.shut(session.sub, session);
+    this.erase(session.sub);
     session.sub = null;
+    this.renew();
+    this.changed();
   }],
+
+  // --- permits
+  permits: ['reader', async function (session, { id, covered }) {
+    const kind = this.account(session.sub).status === 'in' ? 'talk' : 'read';
+    const { id: today, jwk } = await this.seal(kind);
+    if (!covered) return { kind, id: today, n: jwk.n };
+    need(id === today, 'That permit is from before.', 'permit');
+    return { signed: listOf(covered, 10, (c) => isText(c, 400)).map((c) => signCovered(jwk, c)) };
+  }],
+  // Asked without saying who one is, so that the server cannot use a different one for each person.
+  seals: ['anyone', async function () { return { talk: (await this.seal('talk')).id, read: (await this.seal('read')).id }; }],
+  permit: ['anyone', async function (session, { kind, token, signature }) {
+    need(!session.sub, 'One line cannot be both.');
+    need(['talk', 'read'].includes(kind) && isText(token, 60) && isText(signature, 400), 'That is not a permit.');
+    const { id, jwk } = await this.seal(kind);
+    need(await checkPermit(jwk.n, { token, signature }).catch(() => false), 'That permit is not good.', 'permit');
+    const permit = await sha256(token);
+    need((await this.seal(kind)).id === id && !this.row('SELECT 1 FROM spent WHERE permit = ?', permit), 'That permit was used.', 'permit');
+    this.sql.exec('INSERT INTO spent VALUES (?)', permit);
+    session.permit = kind;
+  }],
+
+  // --- without a name from here on. Listening to an address: a box, or a slip.
+  listen: ['holder', function (session, { to, ear }) {
+    listOf(to, EARS, isCode);
+    session.hears = listOf([...new Set([...(session.hears ?? []), ...to])], EARS, isCode);
+    if (isCode(ear)) session.ear = ear;
+    const boxes = Object.fromEntries(to.map((box) => [box, this.row('SELECT MAX(seq) AS top FROM boxes WHERE box = ?', box).top]).filter(([, top]) => top));
+    const slips = Object.fromEntries(to.map((address) => [address, this.row('SELECT version, data FROM slips WHERE address = ?', address)]).filter(([, slip]) => slip));
+    return { boxes, slips };
+  }],
+  // Whether this line's device is being looked at. If it is, there is no need to ring.
+  look: ['holder', function (session, { away }) { session.away = !!away; }],
+
+  read: ['holder', function (session, { box, before, limit }) {
+    need(isCode(box), 'That box is not here.');
+    const size = Math.min(Math.max(1, Number(limit) || 1), PAGE);
+    const messages = this.rows('SELECT * FROM boxes WHERE box = ? AND seq < ? ORDER BY seq DESC LIMIT ?', box, Number(before) || Number.MAX_SAFE_INTEGER, size).reverse().map(asMessage);
+    return { messages, more: messages.length > 0 && messages[0].seq > 1 };
+  }],
+  // `turn`: which list of people the writer has. If it is not today's, the message may be locked with a key that is no longer
+  // in use, and the server has no way to tell whose. The writer's app gets the list and tries again.
+  post: ['writer', function (session, { box, message, bell, turn }, socket) {
+    need(isCode(box) && isText(message?.id, 40) && isText(message.data, 40_000) && isText(message.eraser, 60), 'That message cannot be sent.');
+    need(turn === this.turn(), 'The list of people changed.', 'behind');
+    const twice = this.row('SELECT * FROM boxes WHERE box = ? AND id = ?', box, message.id);
+    if (twice) return asMessage(twice);   // a retry: it had arrived
+    const seq = (this.row('SELECT MAX(seq) AS top FROM boxes WHERE box = ?', box).top ?? 0) + 1;
+    this.sql.exec('INSERT INTO boxes VALUES (?, ?, ?, ?, ?)', box, seq, message.id, message.data, message.eraser);
+    const sent = { seq, id: message.id, data: message.data };
+    this.hear(box, { event: 'message', box, message: sent }, socket);
+    if (isCode(bell)) this.later(this.ring(bell));
+    return sent;
+  }],
+  // Whoever wrote a message keeps a code that erases it; here there is a hash. What takes its place is locked too, and says to the
+  // other person that it was erased by whoever wrote it.
+  erase: ['writer', async function (session, { box, id, code, data }, socket) {
+    const mark = isText(code, 60) && await sha256(code);
+    const erased = isText(data, 1000) && this.row('UPDATE boxes SET data = ? WHERE box = ? AND id = ? AND eraser = ? RETURNING seq, id, data', data, String(box), String(id), mark);
+    need(erased, 'Only whoever wrote a message can delete it.');
+    this.hear(box, { event: 'message', box, message: erased }, socket);
+    return erased;
+  }],
+
+  // Locked notes from a person to their own devices. Two of them may write at once: whoever has not seen the last version gets it,
+  // and tries again with both changes.
+  slip: ['writer', function (session, { address, was, version, data }, socket) {
+    need(isCode(address) && Number.isSafeInteger(version) && version > was && isText(data, 200_000), 'That does not fit.');
+    const now = this.row('SELECT version, data FROM slips WHERE address = ?', address);
+    if ((now?.version ?? 0) !== was) return { now: now ?? { version: 0 } };
+    this.sql.exec('INSERT OR REPLACE INTO slips VALUES (?, ?, ?)', address, version, data);
+    this.hear(address, { event: 'slip', address, slip: { version, data } }, socket);
+    return {};
+  }],
+  drop: ['holder', function (session, { addresses }) { for (const address of listOf(addresses, EARS, isCode)) this.sql.exec('DELETE FROM slips WHERE address = ?', address); }],
+
+  bells: ['writer', function (session, { bells }) {
+    for (const { bell, slot, data } of listOf(bells, 50, (b) => isCode(b?.bell) && isCode(b.slot) && isText(b.data, 2000))) this.sql.exec('INSERT OR REPLACE INTO bells VALUES (?, ?, ?)', bell, slot, data);
+  }],
+  unhook: ['holder', function (session, { bells }) { for (const { bell, slot } of listOf(bells, 200, (b) => isCode(b?.bell) && isCode(b.slot))) this.sql.exec('DELETE FROM bells WHERE bell = ? AND slot = ?', bell, slot); }],
 };
 
 // The server only ever calls the push services of browsers, whatever address it is given.
