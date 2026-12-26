@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://www.remilia.net; base-uri 'none'; form-action 'none'">
-<meta name="theme-color" content="#d8d8d8">
-<meta name="description" content="Unofficial trial. A test page for phones.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://pfp.remilia.net https://www.remilia.net; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://www.remilia.net wss://remitalk-server.mnrr.xyz; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#eaeaea">
+<meta name="description" content="Private messages for friends on RemiliaNET. Unofficial trial.">
 <title>RemiTalk</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png">
@@ -14,75 +14,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<main>
-  <section class="win">
-    <h1><i lang="zh">私信</i> RemiTalk</h1>
-    <div class="in">
-      <p>This page only tests whether RemiTalk can work on your phone. There are no messages yet.</p>
-      <p class="small">Unofficial trial. You log in on remilia.net.</p>
-    </div>
-  </section>
-
-  <section class="win" id="pretending" hidden>
-    <h2><i lang="zh">注意</i> Not a phone</h2>
-    <div class="in">
-      <p>This is a computer imitating a phone. Open this page on the phone itself: passkeys and notifications work differently there.</p>
-    </div>
-  </section>
-
-  <section class="win" id="install" hidden>
-    <h2><i lang="zh">安装</i> Install</h2>
-    <div class="in">
-      <p>On iPhone, you get notified only if this lives on your Home Screen.</p>
-      <ol><li>Tap Share</li><li>Tap Add to Home Screen</li><li>Open it from there</li></ol>
-    </div>
-  </section>
-
-  <section class="win" id="login">
-    <h2><i lang="zh">登录</i> 1. Log in</h2>
-    <div class="in">
-      <p class="state" aria-live="polite">Not logged in.</p>
-      <button type="button" data-do="login">Log in with RemiliaNET</button>
-    </div>
-  </section>
-
-  <section class="win" id="passkey">
-    <h2><i lang="zh">密钥</i> 2. Passkey</h2>
-    <div class="in">
-      <p class="state" aria-live="polite">A passkey locks a test value, and only that passkey opens it again.</p>
-      <button type="button" data-do="create">Create passkey</button>
-      <button type="button" data-do="open" hidden>Open with passkey</button>
-      <button type="button" data-do="link" class="plain" hidden>Copy link for another device</button>
-    </div>
-  </section>
-
-  <section class="win" id="notices">
-    <h2><i lang="zh">通知</i> 3. Notifications</h2>
-    <div class="in">
-      <p class="state" aria-live="polite">Off.</p>
-      <button type="button" data-do="subscribe">Turn on notifications</button>
-      <button type="button" data-do="address" class="plain" hidden>Copy notification address</button>
-    </div>
-  </section>
-
-  <section class="win" id="session">
-    <h2><i lang="zh">会话</i> 4. Session</h2>
-    <div class="in">
-      <p class="state" aria-live="polite">Checks whether the login renews itself, and whether someone holding your proof could log you out of RemiliaNET. It may log you out. Run it last.</p>
-      <button type="button" data-do="session" disabled>Run the test</button>
-    </div>
-  </section>
-
-  <section class="win" id="report">
-    <h2><i lang="zh">报告</i> Report</h2>
-    <div class="in">
-      <p class="small">No names, tokens or keys. Only what worked.</p>
-      <pre id="summary"></pre>
-      <button type="button" data-do="report">Copy report</button>
-      <button type="button" data-do="reset" class="plain">Start over</button>
-    </div>
-  </section>
-</main>
+<div id="app"></div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

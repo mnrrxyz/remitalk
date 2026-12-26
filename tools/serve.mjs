@@ -1,20 +1,26 @@
-// Serves the page at http://localhost:3000. With --fake, logs in against test/fake-remilia.mjs instead of RemiliaNET.
+// RemiTalk on this computer, with made-up people. Everyone has an address of their own:
+//   http://fulano.localhost:3000  (lets people in)   http://mengana.localhost:3000   zutano, perengano, sultana
+// Messages last until this stops, unless a file is given: node tools/serve.mjs messages.db
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { start, people } from '../test/fake-remilia.mjs';
+import { attach, makeSql } from '../server/node.mjs';
 
-const fake = process.argv.includes('--fake');
-const REMILIA = 'https://www.remilia.net';
-const FAKE = 'http://localhost:3001';
-if (fake) await (await import('../test/fake-remilia.mjs')).start(3001);
-
+const remilia = await start(3001);
 const types = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css', png: 'image/png', webmanifest: 'application/manifest+json' };
-const files = new Set(['index.html', 'callback.html', 'callback.js', 'app.js', 'bytes.js', 'config.js', 'identity.js', 'vault.js', 'sw.js', 'style.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png']);
+const files = new Set(['index.html', 'callback.html', 'callback.js', 'app.js', 'bytes.js', 'client.js', 'config.js', 'keys.js', 'proof.js', 'store.js', 'vault.js', 'sw.js', 'style.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png']);
+const ours = (host = '') => /^([a-z]+\.)?localhost(:3000)?$/.test(host);
 
-createServer(async (req, res) => {
-  const path = new URL(req.url, 'http://localhost').pathname;
-  const name = { '/': 'index.html', '/callback': 'callback.html' }[path] ?? path.slice(1);   // GitHub Pages does the same
-  if (!files.has(name)) return res.writeHead(404).end();
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://x').pathname;
+  const name = { '/': 'index.html', '/callback': 'callback.html' }[path] ?? path.slice(1);
+  if (!files.has(name) || !ours(req.headers.host)) return res.writeHead(404).end();
   let body = await readFile(new URL(`../${name}`, import.meta.url));
-  if (fake && /\.(html|js)$/.test(name)) body = body.toString().replaceAll(REMILIA, FAKE);
+  if (/\.(html|js)$/.test(name)) {
+    body = body.toString().replaceAll('https://pfp.remilia.net', 'http://localhost:3001').replaceAll('https://www.remilia.net/~', '#~').replaceAll('https://www.remilia.net', 'http://localhost:3001').replaceAll('wss://remitalk-server.mnrr.xyz', `ws://${req.headers.host}`);
+  }
   res.writeHead(200, { 'Content-Type': types[name.split('.').pop()], 'Cache-Control': 'no-store' }).end(body);
-}).listen(3000, 'localhost', () => console.log(`http://localhost:3000${fake ? '  (fake login)' : ''}`));
+});
+const hub = attach(server, { sql: makeSql(process.argv[2]), env: { issuer: remilia.issuer, api: remilia.api, clientId: 'tpa-dm-login-test', owner: people.fulano.userId }, origins: (origin) => ours(origin?.replace('http://', '')) });
+hub.onError = (error) => console.error('server:', error.stack.split('\n').slice(0, 3).join(' | '));
+server.listen(3000, 'localhost', () => console.log('http://fulano.localhost:3000'));

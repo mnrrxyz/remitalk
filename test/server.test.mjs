@@ -125,6 +125,21 @@ given('a retry does not send twice', async (w) => {
   assert.deepEqual(texts(await b.history(a.me.sub)), ['once']);
 });
 
+given('when the line drops, it comes back by itself and nothing is lost', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  const [down, up] = [w.next(b, 'line'), new Promise((ok) => b.addEventListener('line', (e) => e.detail.up && ok()))];
+  for (const [socket, session] of w.hub.sockets) if (session.sub === sub) socket.close();
+  assert.equal((await down).up, false);
+  await a.send(sub, 'while you were away');
+  await up;
+  assert.deepEqual(texts(await b.history(a.me.sub)), ['while you were away']);
+  const arrives = w.next(b, 'message');
+  await a.send(sub, 'and back');
+  assert.equal((await arrives).message.content.text, 'and back');
+});
+
 given('a removed device stays out', async (w) => {
   const a = await w.join('fulano');
   const phone = w.device(a.keys);

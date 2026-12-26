@@ -1,72 +1,78 @@
 # RemiTalk
 
-Private messages between [RemiliaNET](https://www.remilia.net) accounts, encrypted in the browser. This repository
-holds stage 0: one static page, at [remitalk.mnrr.xyz](https://remitalk.mnrr.xyz), that checks on real phones the
-three things the rest depends on. There are no messages yet, and no server.
+Private messages between [RemiliaNET](https://www.remilia.net) accounts, encrypted in the browser. A static page and a
+small server, in JavaScript, with no dependencies.
 
 RemiTalk is an unofficial trial. It is not made, run or endorsed by Remilia Corporation.
 
 ## State
 
-- **Login.** The page logs in with RemiliaNET through OpenID Connect with PKCE, as a public client without a secret.
-  A hash of a key made in the browser travels in the `nonce`, so the signed `id_token` states that the key belongs to
-  the account ([identity.js](identity.js)). It has worked with RemiliaNET's own login from a desktop browser. Coming
-  back to a page installed on a phone is what this stage has to find out.
-- **Passkey.** A passkey locks a random test value and opens it again, through the WebAuthn PRF extension
-  ([vault.js](vault.js)). It works in Chrome with a virtual passkey. No phone has been tried yet.
-- **Notifications.** Pushes are sent empty, so the push services learn only that something arrived
-  ([sw.js](sw.js)). No phone has been tried yet.
+- **Stage 0, done on an iPhone.** Login, a passkey that locks and opens, and empty notifications work from a page added
+  to the Home Screen. Android has not been tried.
+- **Stage 1, this tree.** Two people write to each other on one computer, against a stand-in for RemiliaNET's login.
+  Text only. Invitations, the vault, several devices, starting over, blocking, deleting and exporting work.
+- **Not yet.** It has not run with RemiliaNET's own login, nor on Cloudflare. Notifications are not connected to
+  messages.
 
 ## The rule
 
-Whoever runs RemiTalk must not be able to read anyone's messages. The design is held to that before anything else:
-keys are made and kept in the browser, what would reach a server is already locked, and each browser checks other
-people's keys against RemiliaNET's signature by itself.
+Whoever runs RemiTalk must not be able to read anyone's messages. The design is held to that before anything else.
+
+- The server receives messages already locked, and never the keys. [test/rule.test.mjs](test/rule.test.mjs) has people
+  write marked words, then searches for them, plain and encoded, in the database file, in every byte that crossed the
+  network and in whatever was printed.
+- The server cannot pass its own key for someone else's. Each browser checks people's keys against RemiliaNET's
+  signature, with public keys asked from RemiliaNET itself ([proof.js](proof.js)).
+- There is no PIN and no password to guess. A vault opens with a passkey or with a backup key of 160 random bits
+  ([vault.js](vault.js)).
 
 **What the rule does not cover.** A web app downloads its code on every visit, so whoever publishes it could publish a
 version that copies messages. Nothing in a browser prevents that today. This is why the page is served straight from
 this repository: everyone gets the same files, and every change to them is public.
 
-**What is not claimed.** The cryptography has not been reviewed by anyone outside the project.
+**What the server does see.** Who is here, who talks to whom, when, and how much, in steps of 256 bytes. It can also
+hold messages back, and nobody would notice.
+
+**What is not claimed.** The cryptography has not been reviewed by anyone outside the project. Whoever gets a person's
+account key can read all of that person's messages, old ones included.
 
 ## Architecture
 
-- The signing key is ECDSA P-256, generated as non-exportable and kept in IndexedDB. The proof that ties it to an
-  account is checked against a closed list of algorithms, the issuer, the audience, the dates and the `nonce`
-  (`checkProof` in [identity.js](identity.js)).
-- The handle comes from `rich_data.userHandle`, never from the display name, which anyone can set to someone else's
-  handle (`handleOf` in [identity.js](identity.js)).
-- The passkey's PRF output goes through HKDF-SHA-256 into an AES-256-GCM key that locks the vault. The passkey is tied
-  to the exact host name, so no other page of the same domain can ask for it ([vault.js](vault.js)).
-- A vault moves to another device in the fragment of a link, the part after `#`, which browsers do not send to
-  servers. It is locked all the way.
-- Access and refresh tokens stay in memory and are gone on reload. The page connects only to its own host and to
-  `www.remilia.net`, and loads nothing from anyone else (the policy in [index.html](index.html)).
+- Each account has an ECDH P-256 key, the same on all of that person's devices. Two people's keys give both the same
+  secret, which goes through HKDF-SHA-256 into an AES-256-GCM key for their conversation ([keys.js](keys.js)).
+- Messages are not signed. The reader knows who wrote, and cannot prove it to anyone else, since the reader could have
+  locked the same message.
+- The account key travels between devices inside a vault that the server keeps and cannot open. The vault's key is kept
+  in boxes, one for each way of opening ([vault.js](vault.js)).
+- Each device enters the server with an ECDSA P-256 key of its own, so removing one works.
+- A login binds both keys and a single-use ticket into the OpenID Connect `nonce`. The proof can be shown to contacts
+  and is no good to enter with. The RemiliaNET session it came from is ended at once ([client.js](client.js)).
+- The server is one class over SQLite and WebSockets, written for a Cloudflare Durable Object
+  ([server/hub.js](server/hub.js)). It writes no logs.
 
 ## Verifying
 
-Node 22 and Chrome. There are no dependencies to install.
+Node 22 and Chrome. There is nothing to install.
 
 ```sh
-node --test test/unit.test.mjs
+node --test test/unit.test.mjs test/server.test.mjs test/rule.test.mjs
 node test/browser.mjs
 ```
 
-The first runs 16 checks on the proof, the vault and the page's policy. The second walks through the page in a separate
-Chrome with a temporary profile, a virtual passkey and a stand-in for RemiliaNET's login, and ends with
-`no errors in the console`. Neither touches RemiliaNET.
+The second walks two people through the app in a separate Chrome, with a temporary profile and virtual passkeys, and
+ends with `no errors in the console`. Neither touches RemiliaNET.
 
-`node tools/serve.mjs` serves the page at `http://localhost:3000`. With `--fake` it uses the stand-in login.
+`node tools/serve.mjs` runs RemiTalk on this computer with made-up people. Open `http://fulano.localhost:3000`, who lets
+people in, and `http://mengana.localhost:3000`.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `index.html`, `app.js`, `style.css` | The page |
+| `index.html`, `app.js`, `style.css` | The screens |
+| `client.js`, `store.js` | What the app does, and where a browser keeps its keys |
+| `proof.js`, `keys.js`, `vault.js`, `bytes.js` | Whose key it is, messages, the vault |
 | `callback.html`, `callback.js` | Where RemiliaNET sends people back |
-| `identity.js` | Ties a key to an account, and checks it |
-| `vault.js` | Locks and opens with a passkey |
-| `bytes.js`, `config.js` | Encoding helpers; public identifiers |
-| `sw.js` | Shows the notice |
-| `test/` | The checks, and the stand-in for RemiliaNET's login |
-| `tools/` | Local server, icon drawing, sender of the test notice |
+| `server/` | The server, and what stands for Cloudflare on a computer |
+| `test/` | The checks, and the stand-in for RemiliaNET |
+| `tools/` | Local server, icon drawing, sender of a test notice |

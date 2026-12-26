@@ -1,221 +1,399 @@
-import { BUILD, CLIENT_ID, ISSUER, PUSH_PUBLIC_KEY } from './config.js';
-import { fromB64, random, sha256, toB64 } from './bytes.js';
-import { checkProof, commitment, handleOf, makeKey, makeProof } from './identity.js';
-import { createPasskey, fingerprint, lock, unlock, usePasskey } from './vault.js';
+// The screens. What people write is only ever set as text, never as HTML.
+import * as config from './config.js';
+import { random, toB64 } from './bytes.js';
+import { Client } from './client.js';
+import { store } from './store.js';
 
-const OIDC = `${ISSUER}/protocol/openid-connect`;
-const CALLBACK = `${location.origin}/callback`;
-const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-const isApplePhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const agent = navigator.userAgent;
+const isApplePhone = /iPhone|iPad|iPod/.test(agent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const wide = matchMedia('(min-width: 760px)');
+const system = isApplePhone ? 'iPhone' : /Android/.test(agent) ? 'Android' : /Mac/.test(agent) ? 'Mac' : /Windows/.test(agent) ? 'Windows' : 'Computer';
+const browser = [['Edg', 'Edge'], ['Firefox', 'Firefox'], ['Chrome', 'Chrome'], ['Safari', 'Safari']].find(([mark]) => agent.includes(mark))?.[1] ?? 'browser';
 
-// A desktop browser can wear a phone's name (Chrome's device mode does). What it measures is still the computer.
-const pretending = /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.vendor.startsWith('Apple');
+const client = new Client({ config, store, origin: location.origin, deviceName: `${system}, ${installed ? 'app' : browser}` });
+const root = document.querySelector('#app');
+const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', 'backup'] };
 
-const $ = (selector) => document.querySelector(selector);
-const button = (name) => $(`[data-do="${name}"]`);
-const saved = {
-  get: (key) => JSON.parse(localStorage.getItem(key) ?? 'null'),
-  set: (key, value) => { localStorage.setItem(key, JSON.stringify(value)); return value; },
-};
-function say(section, text, kind = '') {
-  const p = $(`#${section} .state`);
-  p.textContent = text;
-  p.className = `state ${kind}`;
+// --- building blocks
+function h(tag, props = {}, ...children) {
+  const element = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === 'hue') element.style.setProperty('--h', value);
+    else if (key.startsWith('on')) element.addEventListener(key.slice(2), value);
+    else if (key in element && key !== 'list') element[key] = value;
+    else element.setAttribute(key, value);
+  }
+  element.append(...real(children));
+  return element;
+}
+function real(children) { return children.flat().filter((c) => c !== null && c !== undefined && c !== false); }
+const fill = (element, ...children) => element.replaceChildren(...real(children));
+const button = (text, onclick, more = {}) => h('button', { type: 'button', className: 'btn', onclick, ...more }, text);
+const title = (chinese, english) => h('h1', {}, h('i', { lang: 'zh' }, chinese), ` ${english}`);
+const back = (to) => button('‹', () => go(to ?? { name: 'list' }), { className: 'btn icon', 'aria-label': 'Back' });
+const top = (chinese, english, ...end) => h('header', { className: 'bar' }, title(chinese, english), end.length > 0 && h('span', { className: 'end' }, end));
+const topBack = (chinese, english, to) => h('header', { className: 'bar back' }, back(to), title(chinese, english));
+const win = (...children) => h('section', { className: 'win' }, ...children);
+const nameOf = ({ profile, person }) => profile?.name ?? `~${person?.handle ?? '…'}`;
+function face({ profile, person }, size = '') {
+  const hue = profile?.hue ?? 0;
+  if (!profile?.picture) return h('span', { className: `face ${size}`, hue, 'aria-hidden': 'true' }, (person?.handle ?? '?')[0].toUpperCase());
+  return h('img', { className: `face ${size}`, hue, src: profile.picture, alt: '', referrerPolicy: 'no-referrer', onerror: (e) => e.target.replaceWith(face({ person: person ?? profile }, size)) });
+}
+const chip = (who) => (who.profile ? h('span', { className: 'chip', hue: who.profile.hue }, who.profile.name) : h('span', { className: 'handle' }, `~${who.person?.handle ?? '…'}`));
+const card = (who) => h('div', { className: 'card' }, face(who), h('span', {}, chip(who), who.profile && h('span', { className: 'handle' }, `~${who.profile.handle}`)));
+
+// Runs something slow from a button: holds it, and says below what went wrong.
+function act(run, where) {
+  return async (event) => {
+    const pressed = event.currentTarget;
+    pressed.disabled = true;
+    where?.replaceChildren();
+    try { await run(); } catch (error) {
+      const cancelled = error.name === 'NotAllowedError';
+      where?.replaceChildren(cancelled ? 'It was cancelled. Try again.' : error.message);
+    } finally { pressed.disabled = false; }
+  };
+}
+const problem = () => h('p', { className: 'small wrong', role: 'alert' });
+// For what cannot be undone: the first tap asks, the second one does it.
+function sure(text, ask, run, where) {
+  let armed;
+  const b = button(text, (event) => {
+    if (armed) { clearTimeout(armed); armed = null; b.textContent = text; return act(run, where)(event); }
+    b.textContent = ask;
+    armed = setTimeout(() => { armed = null; b.textContent = text; }, 4000);
+  });
+  return b;
+}
+async function copy(text, b) { await navigator.clipboard.writeText(text); const was = b.textContent; b.textContent = 'Copied'; setTimeout(() => { b.textContent = was; }, 1500); }
+function save(name, text) {
+  const link = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 }
 
-// --- report: yes, no and times only
-const report = saved.get('report') ?? {};
-function note(section, facts) {
-  report[section] = { ...report[section], ...facts };
-  saved.set('report', report);
+const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+const day = (at) => new Date(at).toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' });
+function when(at) {
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+  return days === 0 ? clock(at) : days < 7 ? new Date(at).toLocaleDateString('en', { weekday: 'short' }) : new Date(at).toLocaleDateString('en', { month: 'numeric', day: 'numeric' });
+}
+const gist = (m) => (m.deleted ? 'Message deleted' : m.lost ? 'Locked with an old key' : m.broken ? 'This message was changed on the way' : m.content.type === 'text' ? m.content.text : 'This needs a newer RemiTalk');
+
+// --- getting in
+function alone(...children) { root.className = 'alone'; root.replaceChildren(win(...children)); }
+const words = (...children) => h('div', { className: 'words' }, ...children);
+const me = () => card({ person: client.me });
+
+const doors = {
+  install() {
+    alone(top('安装', 'Install'), words(
+      h('p', {}, 'On iPhone, you get notified only if this lives on your Home Screen.'),
+      h('ol', {}, h('li', {}, 'Tap Share'), h('li', {}, 'Tap Add to Home Screen'), h('li', {}, 'Open it from there')),
+      h('button', { type: 'button', className: 'link', onclick: () => { state.inBrowser = true; show(); } }, 'Continue in the browser')));
+  },
+  login() {
+    const wrong = problem();
+    if (state.wrong) wrong.append(state.wrong);
+    state.wrong = null;
+    alone(top('私信', 'RemiTalk'), words(
+      h('p', {}, 'Private messages for friends on RemiliaNET.'),
+      button('Log in with RemiliaNET', act(async () => location.assign(await client.loginAddress()), wrong), { className: 'btn big' }), wrong,
+      h('p', { className: 'small' }, 'Unofficial trial. You log in on remilia.net, which will ask you to log in there again later.')));
+  },
+  invite() {
+    const wrong = problem();
+    alone(top('邀请', 'Invitation'), words(me(), h('p', {}, 'This trial is by invitation.'),
+      button('Request access', act(async () => { await client.request(); show(); }, wrong), { className: 'btn big' }), wrong, leaveLink()));
+  },
+  asked() {
+    alone(top('邀请', 'Invitation'), words(me(), h('p', {}, 'Request received. Thank you for your patience.'),
+      button('Requested', null, { className: 'btn big', disabled: true }), h('p', { className: 'small' }, 'Come back to this page to check.'), leaveLink()));
+  },
+  lock() {
+    const wrong = problem();
+    alone(top('密钥', 'Passkey'), words(me(), h('p', {}, 'One more tap. Your messages are encrypted, and a passkey opens them.'),
+      button('Create passkey', act(async () => { await client.lock('passkey'); show(); }, wrong), { className: 'btn big' }), wrong,
+      h('button', { type: 'button', className: 'link', onclick: act(async () => { showBackup(await client.lock('backup')); }, wrong) }, "This device can't do that")));
+  },
+  async open() {
+    const wrong = problem();
+    const typed = h('input', { className: 'field', placeholder: 'REMITALK-…', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, 'aria-label': 'Backup key' });
+    const byHand = h('div', { className: 'words', hidden: true }, typed, button('Open with the backup key', act(async () => { await client.open(typed.value); show(); }, wrong), { className: 'btn big' }));
+    alone(top('密钥', 'Welcome back'), words(me(), h('p', {}, 'Your messages are here, locked.'),
+      button('Open my messages', act(async () => { await client.open(); show(); }, wrong), { className: 'btn big' }), wrong,
+      h('button', { type: 'button', className: 'link', onclick: (e) => { byHand.hidden = false; e.target.hidden = true; typed.focus(); } }, 'I have a backup key')), byHand,
+    words(h('p', { className: 'small' }, 'No passkey and no backup key? You can start over. Your old messages stay locked, for you, for good.'),
+      sure('Start over', 'Tap again to start over', async () => { await client.startOver(); show(); }, wrong)));
+  },
+};
+const leaveLink = () => h('button', { type: 'button', className: 'link', onclick: async () => { await client.logOut(); show(); } }, 'Log out');
+function showBackup(key) {
+  const copyIt = button('Copy', () => copy(key, copyIt), { className: 'btn big' });
+  alone(top('密钥', 'Backup key'), words(
+    h('p', {}, 'If you lose your passkey, this brings your messages back. Keep it where you keep important keys.'),
+    h('p', { className: 'code' }, key), copyIt, button('I saved it', () => { state.ways = [...new Set([...state.ways, 'backup'])]; show(); }, { className: 'btn big' }),
+    h('p', { className: 'small' }, 'It is shown only once. Nobody from RemiTalk will ever ask you for it.')));
+}
+
+// --- the app
+function go(view, replace) {
+  state.view = view;
+  history[replace ? 'replaceState' : 'pushState'](view, '');
+  draw();
+}
+addEventListener('popstate', (event) => { state.view = event.state ?? { name: 'list' }; draw(); });
+wide.addEventListener('change', () => { if (root.className === 'two') draw(); });
+
+async function show() {
+  let where;
+  try { where = await client.where(); } catch { where = 'login'; }
+  if (where === 'login' && isApplePhone && !installed && !state.inBrowser) return doors.install();
+  if (where !== 'ready') return doors[where]();
+  [state.chats, state.ways] = await Promise.all([client.chats(), client.ways()]);
   draw();
 }
 function draw() {
-  $('#summary').textContent = JSON.stringify({ build: BUILD, device, ...report }, null, 2);
+  root.className = 'two';
+  const { name } = state.view;
+  const main = name === 'list' ? (wide.matches ? win(h('div', { className: 'scroll dots' })) : null) : views[name](state.view);
+  root.replaceChildren(...[list(), main].filter(Boolean));
+  main?.dispatchEvent(new Event('shown'));
 }
-const browser = navigator.userAgent.match(/(?:iPhone OS|Android|Mac OS X|Windows NT) [\d_.]+|(?:Version|Chrome|Firefox|CriOS|FxiOS|EdgA?|SamsungBrowser)\/\d+(?:\.\d+)?/g) ?? [];
-const device = { browser: browser.join(', '), ...(pretending && { really: 'a computer imitating a phone' }), installed: installed() };
+const offline = () => h('p', { className: 'offline', hidden: state.up, role: 'status' }, 'No connection. Trying again.');
 
-// --- private key: lives in IndexedDB, survives the trip to remilia.net, cannot be exported
-function keys(mode, work) {
-  return new Promise((ok, fail) => {
-    const open = indexedDB.open('remitalk-stage-0', 1);
-    open.onupgradeneeded = () => open.result.createObjectStore('keys');
-    open.onerror = () => fail(open.error);
-    open.onsuccess = () => {
-      const tx = open.result.transaction('keys', mode);
-      const request = work(tx.objectStore('keys'));
-      tx.oncomplete = () => { open.result.close(); ok(request.result); };
-      tx.onerror = () => fail(tx.error);
-    };
-  });
+function list() {
+  const { chats, view } = state;
+  const remind = chats.length > 0 && !state.ways.includes('backup') && Date.now() > Number(localStorage.getItem('later') ?? 0);
+  const wrong = problem();
+  return win(
+    top('私信', 'Messages', client.me.status === 'in' && button('+', () => go({ name: 'find' }), { className: 'btn icon', 'aria-label': 'Find a friend' }), button('⚙︎', () => go({ name: 'settings' }), { className: 'btn icon', 'aria-label': 'Settings' })),
+    offline(),
+    remind && h('div', { className: 'notice' }, 'Save a backup key. If you lose your passkey, it brings your messages back.',
+      h('div', {}, button('Save it', act(async () => showBackup(await client.addBackupKey()), wrong)), button('Later', () => { localStorage.setItem('later', Date.now() + 3 * 86_400_000); draw(); })), wrong),
+    h('div', { className: 'scroll dots', id: 'chats' }, chats.length ? chats.map((c) => h('button', {
+      type: 'button', className: `row ${c.unread ? 'unread' : ''} ${view.with === c.with ? 'open' : ''}`, onclick: () => go({ name: 'chat', with: c.with }),
+    }, face(c), h('span', {}, chip(c)), h('time', {}, when(c.last.at)),
+    h('span', { className: 'last' }, h('span', {}, `${c.last.from === client.me.sub ? 'you: ' : ''}${gist(c.last)}`), c.unread > 0 && h('i', { className: 'num' }, String(c.unread)))))
+      : h('div', { className: 'empty' }, 'No messages yet. Write to a friend.', button('Find a ~handle', () => go({ name: 'find' })))));
 }
-
-// --- 1. login
-let tokens = null;   // only in memory, gone on reload
-const token = (fields) => fetch(`${OIDC}/token`, { method: 'POST', body: new URLSearchParams({ client_id: CLIENT_ID, ...fields }) });
-
-async function login() {
-  const key = await makeKey();
-  await keys('readwrite', (store) => store.put(key, 'device'));
-  const trip = { state: toB64(random()), verifier: toB64(random(48)), salt: toB64(random()), installed: installed(), at: Date.now() };
-  saved.set('trip', trip);
-  const url = new URL(`${OIDC}/auth`);
-  url.search = new URLSearchParams({
-    client_id: CLIENT_ID, response_type: 'code', redirect_uri: CALLBACK, scope: 'openid', state: trip.state,
-    nonce: await commitment(key.publicKey, trip.salt),
-    code_challenge: await sha256(trip.verifier), code_challenge_method: 'S256',
-  });
-  location.assign(url);
+async function refreshList() {
+  state.chats = await client.chats();
+  if (root.className === 'two') root.firstChild.replaceWith(list());
 }
 
-async function comeBack(params) {
-  const trip = saved.get('trip');
-  localStorage.removeItem('trip');            // good for one use
-  history.replaceState(null, '', '/');        // the code does not stay in the address bar or the history
-  const came = { left_from_installed_app: trip?.installed ?? 'unknown', came_back_to_installed_app: installed() };
-  if (!trip || params.get('state') !== trip.state) {
-    note('login', { ok: false, reason: 'came back somewhere else', ...came });
-    throw new Error('This is not where the login started. Try again from here.');
-  }
-  if (params.get('error')) throw new Error(`${params.get('error')} ${params.get('error_description') ?? ''}`);
-  const response = await token({ grant_type: 'authorization_code', code: params.get('code'), redirect_uri: CALLBACK, code_verifier: trip.verifier });
-  const got = await response.json();
-  if (!response.ok) throw new Error(`token: ${response.status} ${got.error ?? ''}`);
+const views = {
+  find() {
+    const [result, wrong] = [h('div', { className: 'words' }), problem()];
+    const typed = h('input', { className: 'field', placeholder: '~handle', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, 'aria-label': 'Handle' });
+    const look = button('Find', act(async () => {
+      result.replaceChildren();
+      const found = await client.find(typed.value);
+      const mine = found.person?.sub === client.me.sub;
+      result.replaceChildren(card(found), ...(mine ? [h('p', {}, 'That is you.')] : found.person ? [button('Write', () => go({ name: 'chat', with: found.person.sub }), { className: 'btn big' })]
+        : [h('p', {}, `~${found.profile.handle} is not here yet.`), (() => { const b = button('Copy invite link', () => copy(location.origin, b), { className: 'btn big' }); return b; })()]));
+    }, wrong));
+    typed.addEventListener('keydown', (e) => { if (e.key === 'Enter') look.click(); });
+    const view = win(topBack('搜索', 'Find a friend'), h('div', { className: 'write' }, typed, look), h('div', { className: 'scroll' }, wrong, result));
+    view.addEventListener('shown', () => typed.focus());
+    return view;
+  },
 
-  const key = await keys('readonly', (store) => store.get('device'));
-  const proof = await makeProof({ idToken: got.id_token, ...key, salt: trip.salt });
-  const jwks = await (await fetch(`${OIDC}/certs`)).json();
-  const claims = await checkProof(proof, { jwks, issuer: ISSUER, clientId: CLIENT_ID });
-  const handle = handleOf(claims);
-  if (!handle) throw new Error('RemiliaNET did not say which handle this is.');
-  tokens = got;
-  saved.set('who', { handle, userId: await sha256(`remitalk/v0/user|${claims.sub}`) });
-  note('login', { ok: true, key_signed_by_remilia: true, seconds: Math.round((Date.now() - trip.at) / 1000), ...came });
-}
+  chat({ with: sub }) { return chatView(sub); },
 
-// --- 2. passkey
-async function create() {
-  const who = saved.get('who') ?? { handle: 'test', userId: toB64(random()) };
-  const { id, secret, confirmations } = await createPasskey({ handle: who.handle, userId: fromB64(who.userId) });
-  const content = random();                   // the test value; in RemiTalk, the key to your messages
-  saved.set('vault', { id, ...(await lock(secret, content)) });
-  say('passkey', `Locked. Code ${await fingerprint(content)}. Close the page, come back and open it.`, 'good');
-  note('passkey', { created: true, confirmations, opened: 0, opened_from_link: 0 });
-}
-async function open() {
-  const vault = saved.get('vault');
-  const content = await unlock(await usePasskey(vault.id), vault);
-  say('passkey', `Opened. Code ${await fingerprint(content)}. It must be the same on every device.`, 'good');
-  const from = vault.fromLink ? 'opened_from_link' : 'opened';
-  note('passkey', { [from]: (report.passkey?.[from] ?? 0) + 1 });
-}
-// The link carries the locked vault after the #, which browsers never send to any server.
-const link = () => copy('link', `${location.origin}/#vault=${toB64(new TextEncoder().encode(localStorage.getItem('vault')))}`);
-function takeLink() {
-  const found = location.hash.match(/^#vault=([\w-]+)$/);
-  if (!found) return;
-  history.replaceState(null, '', '/');
-  const { id, v, salt, iv, box } = JSON.parse(new TextDecoder().decode(fromB64(found[1])));
-  if (saved.get('vault')?.id !== id) saved.set('vault', { id, v, salt, iv, box, fromLink: true });
-}
+  profile({ with: sub }) {
+    const [body, wrong] = [h('div', { className: 'scroll dots' }), problem()];
+    client.person(sub).then(async (who) => {
+      const chat = state.chats.find((c) => c.with === sub);
+      const code = h('small', {}, 'Compare it to be sure it is them');
+      fill(body,
+        h('div', { className: 'portrait' }, face(who, 'large'), chip(who), h('span', { className: 'handle' }, `~${who.person.handle}`), who.profile?.bio && h('p', {}, who.profile.bio),
+          !who.person.gone && h('a', { className: 'link', href: `https://www.remilia.net/~${encodeURIComponent(who.person.handle)}`, target: '_blank', rel: 'noopener noreferrer' }, 'See on remilia.net')),
+        h('div', { className: 'group' }, h('div', {}, h('span', {}, 'Safety code', code), button('Show', act(async () => { code.replaceChildren(await client.safetyCode(sub), h('br'), `If ~${who.person.handle} sees the same, nobody is in the middle.`); }, wrong)))),
+        h('div', { className: 'group' },
+          h('div', {}, h('span', {}, 'Export this chat'), button('Export', act(() => exportChats([sub]), wrong))),
+          h('div', {}, h('span', {}, 'Delete this chat', h('small', {}, 'Only for you')), sure('Delete', 'Tap again', async () => { await client.ask('hide', { with: sub }); await refreshList(); go({ name: 'list' }); }, wrong)),
+          h('div', {}, h('span', {}, `${chat?.blocked ? 'Unblock' : 'Block'} ~${who.person.handle}`, h('small', {}, 'They are not told')), button(chat?.blocked ? 'Unblock' : 'Block', act(async () => { await client.ask('block', { with: sub, on: !chat?.blocked }); await refreshList(); draw(); }, wrong))), wrong));
+    }, (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, error.message)));
+    return win(topBack('资料', 'Profile', { name: 'chat', with: sub }), body);
+  },
 
-// --- 3. notifications
-async function subscribe() {
-  if (isApplePhone && !installed()) throw new Error('Add this page to your Home Screen first, then open it from there.');
-  if (!('PushManager' in window && 'Notification' in window)) {
-    note('notifications', { available: false });
-    throw new Error('This browser has no notifications.');
-  }
-  const permission = await Notification.requestPermission();
-  note('notifications', { available: true, permission });
-  if (permission !== 'granted') throw new Error('Permission was not given.');
-  const worker = await navigator.serviceWorker.ready;
-  const subscription = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64(PUSH_PUBLIC_KEY) });
-  note('notifications', { subscribed: true, service: new URL(subscription.endpoint).hostname });
-}
-async function showNotices() {
-  const worker = await navigator.serviceWorker?.ready;
-  const subscription = await worker?.pushManager?.getSubscription();
-  button('address').hidden = !subscription;
-  button('subscribe').hidden = !!subscription;
-  const last = await (await (await caches.open('stage-0')).match('/last-push'))?.text();
-  if (last) note('notifications', { arrived: true });
-  if (subscription) say('notices', last ? `One arrived at ${new Date(Number(last)).toLocaleTimeString()}.` : 'On. Copy the address so a test notice can be sent.', 'good');
-}
-const address = async () => copy('address', JSON.stringify(await (await navigator.serviceWorker.ready).pushManager.getSubscription()));
+  settings() {
+    const [body, wrong] = [h('div', { className: 'scroll dots' }), problem()];
+    Promise.all([client.ways(), client.ask('devices'), client.ask('blocked'), client.ask('person', { sub: client.me.sub })]).then(([ways, devices, blocked, mine]) => {
+      const line = (text, note, end) => h('div', {}, h('span', {}, text, note && h('small', {}, note)), end);
+      fill(body,
+        h('div', { className: 'group' }, mine.profile ? card(mine) : me()),
+        client.me.owner && h('div', { className: 'group' }, line('Requests', 'Only you see this', button('See', () => go({ name: 'requests' })))),
+        h('div', { className: 'group' }, h('h2', {}, 'Ways back to your messages'), line('Passkey', ways.includes('passkey') ? 'Created' : 'None'),
+          line('Backup key', ways.includes('backup') ? 'Saved. A new one replaces it.' : 'Not saved', button(ways.includes('backup') ? 'Replace' : 'Save it', act(async () => showBackup(await client.addBackupKey()), wrong)))),
+        h('div', { className: 'group' }, h('h2', {}, 'Devices'), ...devices.map((d) => line(d.name || 'Device', d.here ? 'This one' : `Last seen ${when(d.at)}`, !d.here && sure('Remove', 'Tap again', async () => { await client.ask('forget', { device: d.id }); draw(); }, wrong)))),
+        blocked.length > 0 && h('div', { className: 'group' }, h('h2', {}, 'Blocked'), ...blocked.map((b) => line(`~${b.handle}`, '', button('Unblock', act(async () => { await client.ask('block', { with: b.sub, on: false }); await refreshList(); draw(); }, wrong))))),
+        h('div', { className: 'group' }, h('h2', {}, 'What the server sees'), h('ul', { className: 'sees' }, ...['Your handle and your devices', 'Who you talk to, and when', 'Never what you write', 'Never your passkey or your backup key'].map((t) => h('li', {}, t)))),
+        h('div', { className: 'group' },
+          line('Export messages', 'A text file, not locked', button('Export', act(() => exportChats(state.chats.map((c) => c.with)), wrong))),
+          line('Log out', 'Your messages stay on the server, locked', sure('Log out', 'Tap again', async () => { await client.logOut(); state.view = { name: 'list' }; show(); }, wrong)),
+          line('Delete account', 'The others keep your conversations', sure('Delete', 'Tap again', async () => { await client.leave(); state.view = { name: 'list' }; show(); }, wrong)), wrong));
+    }, (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, error.message)));
+    return win(topBack('设置', 'Settings'), body);
+  },
 
-// --- 4. session
-async function session() {
-  const renew = async () => {
-    const response = await token({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token });
-    if (response.ok) tokens = { ...tokens, ...(await response.json()) };
-    return response.ok;
-  };
-  const proof = tokens.id_token;
-  // Twice: if the second one failed on its own, the last one would prove nothing.
-  if (!(await renew() && await renew())) { note('session', { renews: false }); throw new Error('The login did not renew twice in a row, so this test says nothing.'); }
-  // What a contact holding your proof could do: a request without your cookies, from anywhere.
-  await fetch(`${OIDC}/logout`, { method: 'POST', mode: 'no-cors', credentials: 'omit', body: new URLSearchParams({ id_token_hint: proof }) });
-  const alive = await renew();
-  note('session', { renews: true, renews_twice: true, proof_can_log_you_out: !alive });
-  say('session', alive ? 'The login renews, and the proof cannot log you out.' : 'The login renews, but someone holding your proof could log you out: it did log you out.', alive ? 'good' : 'bad');
-}
-
-// --- the rest
-async function copy(name, value) {
-  await navigator.clipboard.writeText(value);
-  const b = button(name);
-  const label = b.textContent;
-  b.textContent = 'Copied';
-  setTimeout(() => { b.textContent = label; }, 1500);
-}
-async function reset() {
-  const worker = await navigator.serviceWorker?.getRegistration();
-  await (await worker?.pushManager?.getSubscription())?.unsubscribe();
-  await caches.delete('stage-0');
-  await keys('readwrite', (store) => store.clear());
-  localStorage.clear();
-  location.replace('/');
-}
-function show() {
-  const who = saved.get('who');
-  const vault = saved.get('vault');
-  if (who) say('login', tokens ? `You are ~${who.handle}. RemiliaNET signed this device's key.` : `You are ~${who.handle}. Log in again to run test 4.`, 'good');
-  button('login').textContent = who ? 'Log in again' : 'Log in with RemiliaNET';
-  button('session').disabled = !tokens?.refresh_token;
-  button('create').hidden = !!vault;
-  button('open').hidden = !vault;
-  button('link').hidden = !vault;
-  if (vault && !$('#passkey .state').classList.contains('good')) say('passkey', vault.fromLink ? 'This vault came from another device. Open it here.' : 'There is a locked vault here. Open it.');
-}
-
-const actions = {
-  login: ['login', login], create: ['passkey', create], open: ['passkey', open], link: ['passkey', link],
-  subscribe: ['notices', subscribe], address: ['notices', address], session: ['session', session],
-  report: ['report', () => copy('report', $('#summary').textContent)], reset: ['report', reset],
+  requests() {
+    const [body, wrong] = [h('div', { className: 'scroll dots' }), problem()];
+    client.ask('requests').then((all) => body.replaceChildren(wrong, ...(all.length ? all.map((r) => h('div', { className: 'group' }, h('div', {}, h('span', {}, `~${r.handle}`, h('small', {}, { asked: `Asked ${when(r.at)}`, in: 'In', removed: 'Taken off the list' }[r.status])),
+      r.status === 'in' ? sure('Take off', 'Tap again', async () => { await client.ask('remove', { sub: r.sub }); draw(); }, wrong) : button(r.status === 'asked' ? 'Approve' : 'Let back in', act(async () => { await client.ask('approve', { sub: r.sub }); draw(); }, wrong)))))
+      : [h('div', { className: 'empty' }, 'Nobody is waiting.')])));
+    return win(topBack('请求', 'Requests', { name: 'settings' }), body);
+  },
 };
-for (const [name, [section, run]] of Object.entries(actions)) {
-  button(name).addEventListener('click', async () => {
-    button(name).disabled = true;
-    try { await run(); } catch (error) {
-      if (section !== 'report') { say(section, error.message, 'bad'); note(section === 'notices' ? 'notifications' : section, { last_error: `${error.name}: ${error.message}`.slice(0, 140) }); }
-    }
-    button(name).disabled = false;
-    show();
-    if (section === 'notices') showNotices().catch(() => {});
-  });
+
+async function exportChats(subs) {
+  const parts = [];
+  for (const sub of subs) {
+    const [who, all] = [await client.person(sub), await client.everything(sub)];
+    parts.push(`~${who.person.handle}\n${all.map((m) => `${new Date(m.at).toISOString()}  ${m.from === client.me.sub ? 'you' : `~${who.person.handle}`}: ${gist(m)}`).join('\n')}`);
+  }
+  save(`remitalk-${new Date().toISOString().slice(0, 10)}.txt`, parts.join('\n\n'));
 }
 
-$('#pretending').hidden = !pretending;
-$('#install').hidden = !(isApplePhone && !installed());
-takeLink();
-draw();
-show();
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.addEventListener('message', () => showNotices().catch(() => {}));
-  navigator.serviceWorker.register('/sw.js').then(showNotices).catch(() => {});
+// --- a conversation
+function chatView(sub) {
+  const talk = h('div', { className: 'scroll dots talk', id: 'talk' });
+  const head = h('button', { type: 'button', className: 'who', onclick: () => go({ name: 'profile', with: sub }) });
+  const input = h('textarea', { className: 'field', rows: 1, placeholder: 'Message', maxLength: 4000, 'aria-label': 'Message' });
+  const sendIt = button('Send', () => write());
+  const foot = h('div', { className: 'write' }, input, sendIt);
+  const here = { sub, who: null, messages: [], waiting: [], more: false, newFrom: null, picked: null };
+  state.chat = here;
+
+  function paint(stay) {
+    const [height, at] = [talk.scrollHeight, talk.scrollTop];
+    const [parts, mine] = [[], client.me.sub];
+    const all = [...here.messages, ...here.waiting];
+    let previous;
+    let lost = 0;
+    const endLost = () => { if (lost) parts.push(h('div', { className: 'told' }, `${lost === 1 ? 'One message is' : `${lost} messages are`} locked with a key you no longer have.`)); lost = 0; };
+    all.forEach((m, i) => {
+      if (m.lost) { lost++; return; }
+      endLost();
+      if (!previous || day(previous.at) !== day(m.at)) parts.push(h('div', { className: 'cut' }, day(m.at)));
+      if (previous?.theirKey && m.theirKey && previous.theirKey !== m.theirKey) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
+      if (m.seq && m.seq === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
+      const [own, next] = [m.from === mine, all[i + 1]];
+      const odd = m.deleted || m.broken;
+      parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, hue: own ? here.hue : undefined },
+        h('div', { className: `bubble ${odd ? 'gone' : ''}`, onclick: () => { if (!getSelection().toString() && m.seq && !odd) { here.picked = here.picked === m.id ? null : m.id; paint(true); } } }, odd ? `${gist(m)}${m.broken ? '. Do not trust it.' : ''}` : gist(m))));
+      if (here.picked === m.id) {
+        const c = h('button', { type: 'button', onclick: () => copy(m.content.text, c) }, 'Copy');
+        parts.push(h('div', { className: `under ${own ? 'mine' : ''}` }, c, own && h('button', { type: 'button', onclick: async () => { here.picked = null; await client.ask('erase', { with: sub, id: m.id }); } }, 'Delete for both')));
+      }
+      if (m.failed) parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'not sent · retry')));
+      else if (!next || next.from !== m.from || clock(next.at) !== clock(m.at)) parts.push(h('div', { className: `under ${own ? 'mine' : ''}` }, h('time', {}, clock(m.at))));
+      previous = m;
+    });
+    endLost();
+    const last = previous?.theirKey;
+    if (last && here.who && last !== here.who.person.keyId && !here.who.person.gone) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
+    talk.replaceChildren(...parts);
+    if (stay === 'top') talk.scrollTop = at + talk.scrollHeight - height;
+    else if (stay && height - at - talk.clientHeight > 80) talk.scrollTop = at;
+    else talk.scrollTop = talk.scrollHeight;
+  }
+  function add(message) {
+    here.waiting = here.waiting.filter((w) => w.id !== message.id);
+    const i = here.messages.findIndex((m) => m.id === message.id);
+    if (i < 0) here.messages.push(message); else here.messages[i] = message;
+    here.messages.sort((a, b) => a.seq - b.seq);
+  }
+  async function deliver(m) {
+    m.failed = false;
+    paint();
+    try { add(await client.send(sub, m.content.text, m.id)); } catch (error) { m.failed = true; if (!/connection/i.test(error.message)) talk.append(h('div', { className: 'told wrong' }, error.message)); }
+    paint();
+    refreshList();
+  }
+  function write() {
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    grow();
+    input.focus();
+    here.newFrom = null;
+    const m = { id: toB64(random(12)), from: client.me.sub, at: Date.now(), content: { type: 'text', text } };
+    here.waiting.push(m);
+    deliver(m);
+  }
+  const grow = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 3}px`; };
+  input.addEventListener('input', grow);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); write(); } });
+
+  const seen = () => { const last = here.messages.at(-1); if (last && !document.hidden) client.ask('seen', { with: sub, seq: last.seq }).then(refreshList, () => {}); };
+  async function load() {
+    try {
+      const [who, past] = [await client.person(sub), await client.history(sub)];
+      Object.assign(here, { who, messages: past.messages, more: past.more });
+      here.hue ??= (await client.ask('person', { sub: client.me.sub })).profile?.hue ?? 230;
+      here.newFrom ??= past.messages.find((m) => m.seq > past.seen && m.from !== client.me.sub)?.seq ?? null;
+      head.replaceChildren(face(who, 'small'), h('span', {}, chip(who), h('span', { className: 'handle' }, `~${who.person.handle}`)));
+      const shut = who.person.gone ? `~${who.person.handle} deleted the account.` : past.blocked ? 'You blocked this person.' : client.me.status !== 'in' ? 'You can read and export, but not write.' : null;
+      if (shut) foot.replaceWith(h('p', { className: 'shut' }, shut));
+      paint();
+      seen();
+    } catch (error) { talk.replaceChildren(h('p', { className: 'empty wrong' }, error.message)); }
+  }
+  talk.addEventListener('scroll', async () => {
+    if (talk.scrollTop > 60 || !here.more) return;
+    here.more = false;
+    const older = await client.history(sub, here.messages[0].seq);
+    here.messages.unshift(...older.messages);
+    here.more = older.more;
+    paint('top');
+  });
+  Object.assign(here, { paint, add, load, seen });
+  const view = win(h('header', { className: 'bar back' }, back(), head), offline(), talk, foot);
+  view.addEventListener('shown', () => { load(); if (matchMedia('(pointer: fine)').matches) input.focus(); });
+  return view;
 }
-addEventListener('visibilitychange', () => { if (!document.hidden) showNotices().catch(() => {}); });
+
+// --- what happens by itself
+const inChat = (sub) => (state.view.name === 'chat' && state.chat?.sub === sub ? state.chat : null);
+client.addEventListener('message', ({ detail }) => {
+  const chat = inChat(detail.with);
+  if (!chat) return refreshList();
+  chat.add(detail.message);
+  chat.paint(detail.message.from !== client.me.sub);
+  chat.seen();
+});
+client.addEventListener('erased', ({ detail }) => {
+  const chat = inChat(detail.with);
+  const m = chat?.messages.find((x) => x.seq === detail.seq);
+  if (m) { m.deleted = true; delete m.content; chat.paint(true); }
+  refreshList();
+});
+client.addEventListener('seen', refreshList);
+client.addEventListener('key', ({ detail }) => { inChat(detail.with)?.load(); refreshList(); });
+client.addEventListener('request', () => { if (state.view.name === 'requests') draw(); });
+client.addEventListener('status', () => show());
+client.addEventListener('line', async ({ detail }) => {
+  const returned = detail.up && !state.up;
+  state.up = detail.up;
+  document.querySelectorAll('.offline').forEach((o) => { o.hidden = state.up; });
+  if (!returned) return;
+  if (await client.where() !== 'ready') return show();
+  await refreshList();
+  const chat = state.view.name === 'chat' && state.chat;
+  if (chat) { await chat.load(); chat.waiting.filter((m) => m.failed).forEach((m) => document.contains(root) && m && chat.add && client.send(chat.sub, m.content.text, m.id).then((s) => { chat.add(s); chat.paint(); }, () => {})); }
+});
+addEventListener('visibilitychange', () => { if (!document.hidden) inChat(state.view.with)?.seen(); });
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 const params = new URLSearchParams(location.search);
-if (params.has('state')) comeBack(params).then(show, (error) => { say('login', error.message, 'bad'); });
+history.replaceState({ name: 'list' }, '', '/');        // the login code does not stay in the address or the history
+try {
+  await client.start();
+  if (params.has('state')) await client.finishLogin(params);
+} catch (error) { state.wrong = error.message; }
+await show().catch((error) => { state.wrong = error.message; doors.login(); });

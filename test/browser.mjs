@@ -1,5 +1,5 @@
-// Walks through the whole page in a separate Chrome, with a virtual passkey and the fake login.
-// node test/browser.mjs    (set CHROME to use another browser; ports 3000 and 3001 must be free)
+// Two people use RemiTalk in a separate Chrome, each with their own storage and a virtual passkey.
+// node test/browser.mjs    (CHROME to use another browser, SHOTS=folder for pictures; ports 3000 and 3001 must be free)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -7,56 +7,55 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const PAGE = 'http://localhost:3000/';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-
-const server = spawn(process.execPath, [new URL('../tools/serve.mjs', import.meta.url).pathname, '--fake'], { stdio: ['ignore', 'pipe', 'inherit'] });
+const server = spawn(process.execPath, ['--no-warnings', new URL('../tools/serve.mjs', import.meta.url).pathname], { stdio: ['ignore', 'pipe', 'inherit'] });
+await new Promise((ok) => { server.stdout.once('data', ok); });
 const profile = await mkdtemp(join(tmpdir(), 'remitalk-'));
 const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 
 let next = 0;
+let socket;
 const waiting = new Map();
 const events = [];
-let socket;
-const send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
-  waiting.set(++next, { ok, fail, method });
-  socket.send(JSON.stringify({ id: next, method, params, sessionId }));
-});
+const send = (method, params = {}, sessionId) => new Promise((ok, fail) => { waiting.set(++next, { ok, fail, method }); socket.send(JSON.stringify({ id: next, method, params, sessionId })); });
 
-async function openPage(contextId, url) {
-  const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId: contextId });
+async function person(handle, { context, keys = true } = {}) {
+  const { browserContextId } = context ?? await send('Target.createBrowserContext');
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
   const call = (method, params) => send(method, params, sessionId);
-  await Promise.all(['Page.enable', 'Runtime.enable', 'WebAuthn.enable', 'ServiceWorker.enable', 'Log.enable'].map((m) => call(m)));
+  await Promise.all(['Page.enable', 'Runtime.enable', 'WebAuthn.enable', 'Log.enable'].map((m) => call(m)));
+  if (keys) await call('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true } });
   const js = async (expression) => {
     const { result, exceptionDetails } = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   };
-  const until = async (expression, what) => {
-    for (let i = 0; i < 60; i++) { if (await js(expression).catch(() => false)) return; await wait(100); }
-    throw new Error(`never happened: ${what}\n${await js('document.body.innerText')}`);
+  const text = () => js('document.body.innerText');
+  const until = async (condition, what) => {
+    for (let i = 0; i < 80; i++) { if (await js(condition).catch(() => false)) return; await wait(50); }
+    throw new Error(`~${handle}: never happened: ${what ?? condition}\n${await text()}`);
   };
-  const ready = () => until(`document.readyState === 'complete' && document.querySelector('#summary')?.textContent.includes('build')`, 'page ready');
-  await call('Page.navigate', { url });
-  await ready();
-  return {
-    call, js, until, sessionId,
-    click: (name) => js(`document.querySelector('[data-do="${name}"]').click()`),
-    state: (section) => js(`document.querySelector('#${section} .state').textContent`),
-    report: async () => JSON.parse(await js(`document.querySelector('#summary').textContent`)),
-    reload: async () => { await call('Page.reload'); await wait(300); await ready(); },
-    addPasskeys: async (hasPrf = true) => (await call('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf } })).authenticatorId,
+  const sees = (words) => until(`document.body.innerText.includes(${JSON.stringify(words)})`, words);
+  const tap = async (label) => {
+    const found = `[...document.querySelectorAll('button')].find((b) => !b.disabled && b.offsetParent && (b.textContent.trim() === ${JSON.stringify(label)} || b.ariaLabel === ${JSON.stringify(label)}))`;
+    await until(`!!${found}`, `button ${label}`);
+    await js(`${found}.click()`);
   };
+  const type = (words) => js(`(() => { const f = document.querySelector('textarea.field') ?? document.querySelector('input.field'); f.value = ${JSON.stringify(words)}; f.dispatchEvent(new Event('input')); })()`);
+  const say = async (words) => { await type(words); await tap('Send'); };
+  const size = (width, height) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width < 760 });
+  const shot = async (name) => { if (!process.env.SHOTS) return; await wait(120); const { data } = await call('Page.captureScreenshot'); await writeFile(join(process.env.SHOTS, `${name}.png`), Buffer.from(data, 'base64')); };
+  const visit = async () => { await call('Page.navigate', { url: `http://${handle}.localhost:3000/` }); await until(`!!document.querySelector('.win')`, 'a screen'); };
+  const said = () => js(`[...document.querySelectorAll('#talk .bubble')].map((b) => (b.parentElement.classList.contains('mine') ? '> ' : '< ') + b.textContent)`);
+  await size(390, 780);
+  await visit();
+  return { call, js, until, sees, tap, type, say, size, shot, visit, said, text, context: { browserContextId }, sessionId };
 }
 
 const step = (text) => console.log(`ok  ${text}`);
 try {
-  const address = await new Promise((ok, fail) => {
-    let log = '';
-    chrome.stderr.on('data', (d) => { log += d; const m = log.match(/ws:\/\/\S+/); if (m) ok(m[0]); });
-    chrome.on('error', fail);
-  });
+  const address = await new Promise((ok, fail) => { let log = ''; chrome.stderr.on('data', (d) => { log += d; const m = log.match(/ws:\/\/\S+/); if (m) ok(m[0]); }); chrome.on('error', fail); });
   socket = new WebSocket(address);
   await new Promise((ok) => { socket.onopen = ok; });
   socket.onmessage = ({ data }) => {
@@ -66,94 +65,136 @@ try {
     waiting.delete(m.id);
     if (m.error) fail(new Error(`${method}: ${m.error.message}`)); else ok(m.result);
   };
-  await wait(300);
 
-  const phone = await openPage(undefined, PAGE);
-  const passkeys = await phone.addPasskeys();
+  const [fulano, mengana] = await Promise.all([person('fulano'), person('mengana')]);
+  await mengana.shot('1-login');
+  await Promise.all([fulano, mengana].map((p) => p.tap('Log in with RemiliaNET')));
+  await fulano.sees('One more tap');
+  await fulano.shot('2-passkey');
+  await fulano.tap('Create passkey');
+  await fulano.sees('No messages yet');
+  step('whoever lets people in logs in and makes a passkey');
 
-  await phone.click('login');
-  await phone.until(`document.querySelector('#login .state').textContent.includes('~fulano')`, 'login');
-  assert.equal(await phone.js('location.href'), PAGE);
-  assert.equal((await phone.report()).login.key_signed_by_remilia, true);
-  step('logs in, shows ~userHandle and not displayName, and leaves no code in the address');
+  await mengana.sees('by invitation');
+  await mengana.shot('3-invitation');
+  await mengana.tap('Request access');
+  await mengana.sees('Thank you for your patience');
+  await fulano.tap('Settings');
+  await fulano.tap('See');
+  await fulano.sees('~mengana');
+  await fulano.shot('4-requests');
+  await fulano.tap('Approve');
+  await mengana.sees('One more tap');
+  await mengana.tap('Create passkey');
+  await mengana.sees('No messages yet');
+  step('someone else asks, is approved, and gets in without reloading');
 
-  await phone.click('create');
-  await phone.until(`document.querySelector('#passkey .state').textContent.startsWith('Locked')`, 'passkey');
-  const code = (await phone.state('passkey')).match(/Code (\S+ \S+)\./)[1];
-  const made = (await phone.report()).passkey;
-  assert.equal(made.created, true);
-  step(`makes a passkey and locks the vault (${made.confirmations} confirmation)`);
-  const { credentials } = await phone.call('WebAuthn.getCredentials', { authenticatorId: passkeys });
-  assert.deepEqual(credentials.map((c) => c.rpId), ['localhost']);
-  step('the passkey is tied to this exact address');
+  await mengana.tap('Find a friend');
+  await mengana.type('~zutano');
+  await mengana.tap('Find');
+  await mengana.sees('~zutano is not here yet');
+  await mengana.shot('5-find');
+  await mengana.type('nobodyatall');
+  await mengana.tap('Find');
+  await mengana.sees('Nobody has that handle');
+  await mengana.type('Fulano');
+  await mengana.tap('Find');
+  await mengana.tap('Write');
+  await mengana.until(`!!document.querySelector('.bar .who .chip')`, 'chat header');
+  for (const words of ['did you see the new beetle', 'i have caught four already']) await mengana.say(words);
+  await mengana.until(`document.querySelectorAll('#talk .bubble').length === 2 && !document.querySelector('#talk .wrong')`, 'two sent');
+  step('finds a friend by handle and writes');
 
-  await phone.reload();
-  await phone.click('open');
-  await phone.until(`document.querySelector('#passkey .state').textContent.startsWith('Opened')`, 'open');
-  assert.ok((await phone.state('passkey')).includes(code));
-  step('after a reload, the passkey opens the vault with the same code');
+  await fulano.visit();
+  await fulano.until(`document.querySelector('.num')?.textContent === '2'`, 'two unread');
+  await fulano.shot('6-list');
+  await fulano.js(`document.querySelector('.row').click()`);
+  await fulano.sees('i have caught four already');
+  await fulano.say('four??');
+  await fulano.say('i have been hunting since this morning and i got one ladybug <b>not bold</b>');
+  await mengana.sees('one ladybug <b>not bold</b>');
+  await fulano.shot('7-chat');
+  assert.deepEqual(await fulano.said(), ['< did you see the new beetle', '< i have caught four already', '> four??', '> i have been hunting since this morning and i got one ladybug <b>not bold</b>']);
+  assert.equal(await fulano.js(`document.querySelectorAll('#talk time').length`) <= 4, true);
+  step('answers arrive by themselves, as plain text, with one time per minute');
 
-  const stored = await phone.js('JSON.stringify(localStorage)');
-  assert.doesNotMatch(stored, /eyJ|refresh_token|access_token/);
-  step('no token is left in storage');
+  await mengana.js(`[...document.querySelectorAll('.bubble')].find((b) => b.textContent.startsWith('did you')).click()`);
+  await mengana.tap('Delete for both');
+  await fulano.sees('Message deleted');
+  step('a deleted message disappears for both');
 
-  // Another device: same passkey (synced by Apple or Google), nothing else in common but the link.
-  const link = await phone.js(`location.origin + '/#vault=' + btoa(localStorage.getItem('vault')).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'')`);
-  const { browserContextId } = await send('Target.createBrowserContext');
-  const laptop = await openPage(browserContextId, link);
-  const synced = await laptop.addPasskeys();
-  await laptop.call('WebAuthn.addCredential', { authenticatorId: synced, credential: credentials[0] }).catch(() => {});
-  assert.equal(await laptop.js('location.hash'), '');
-  assert.match(await laptop.state('passkey'), /another device/);
-  step('the link brings the locked vault to another device and disappears from the address');
+  await fulano.js(`document.querySelector('.bar .who').click()`);
+  await fulano.sees('collects beetles');
+  await fulano.tap('Show');
+  await fulano.sees('nobody is in the middle');
+  await fulano.shot('8-profile');
+  await mengana.js(`document.querySelector('.bar .who').click()`);
+  await mengana.tap('Show');
+  await mengana.sees('nobody is in the middle');
+  const code = (p) => p.js(`document.body.innerText.match(/(\\d{5} ){5}\\d{5}/)[0]`);
+  assert.equal(await code(fulano), await code(mengana));
+  step('both see the same safety code');
 
-  const stranger = await openPage((await send('Target.createBrowserContext')).browserContextId, PAGE);
-  await stranger.addPasskeys(false);
-  await stranger.click('create');
-  await stranger.until(`document.querySelector('#passkey .state').classList.contains('bad')`, 'no prf');
-  assert.match(await stranger.state('passkey'), /cannot lock things/);
-  assert.equal(await stranger.js(`localStorage.getItem('vault')`), null);
-  step('a device whose passkeys cannot lock says so and saves nothing');
+  await fulano.visit();
+  await fulano.tap('Save it');
+  await fulano.sees('REMITALK-');
+  await fulano.shot('9-backup');
+  const backup = await fulano.js(`document.querySelector('.code').textContent`);
+  await fulano.tap('I saved it');
+  await fulano.sees('Messages');
+  const laptop = await person('fulano');
+  await laptop.tap('Log in with RemiliaNET');
+  await laptop.sees('Your messages are here, locked');
+  await laptop.shot('10-new-device');
+  await laptop.tap('Open my messages');
+  await laptop.until(`!!document.querySelector('.wrong')?.textContent`, 'no passkey here');
+  await laptop.tap('I have a backup key');
+  await laptop.type(backup.toLowerCase());
+  await laptop.tap('Open with the backup key');
+  await laptop.sees('one ladybug');
+  await laptop.size(1000, 640);
+  await laptop.js(`document.querySelector('.row').click()`);
+  await laptop.until(`document.querySelectorAll('#talk .bubble').length === 4`, 'the whole conversation');
+  await laptop.shot('11-desktop');
+  step('a new device opens the same messages with the backup key');
 
-  await phone.until(`navigator.serviceWorker.controller !== null`, 'worker');
-  await phone.call('Browser.grantPermissions', { origin: PAGE.slice(0, -1), permissions: ['notifications'] }).catch(() => send('Browser.grantPermissions', { origin: PAGE.slice(0, -1), permissions: ['notifications'] }));
-  const registration = events.findLast((e) => e.sessionId === phone.sessionId && e.method === 'ServiceWorker.workerRegistrationUpdated').params.registrations.at(-1);
-  await phone.call('ServiceWorker.deliverPushMessage', { origin: PAGE.slice(0, -1), registrationId: registration.registrationId, data: '' });
-  await phone.until(`document.querySelector('#summary').textContent.includes('"arrived": true')`, 'push');
-  const shown = await phone.js(`navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((n) => n.map((x) => x.title + '|' + x.body))`);
-  assert.deepEqual(shown, ['You have a new message|']);
-  step('an empty push shows the notice, with no name and no text');
+  await fulano.tap('Settings');
+  await fulano.sees('What the server sees');
+  await fulano.shot('12-settings');
+  await fulano.tap('Remove');
+  await fulano.tap('Tap again');
+  await laptop.sees('Log in with RemiliaNET');
+  step('removing a device throws it out');
 
-  await phone.click('login');
-  await phone.until(`!document.querySelector('[data-do="session"]').disabled`, 'second login');
-  await phone.click('session');
-  await phone.until(`document.querySelector('#session .state').textContent.includes('did log you out')`, 'session');
-  assert.deepEqual((await phone.report()).session, { renews: true, renews_twice: true, proof_can_log_you_out: true });
-  step('the session test notices when a proof can log someone out');
+  const lost = await person('mengana');
+  await lost.tap('Log in with RemiliaNET');
+  await lost.tap('Start over');
+  await lost.tap('Tap again to start over');
+  await lost.tap('Create passkey');
+  await lost.sees('Locked with an old key');
+  await fulano.visit();
+  await fulano.js(`document.querySelector('.row').click()`);
+  await fulano.sees('Mengana started over with a new key');
+  await fulano.say('new phone?');
+  await lost.js(`document.querySelector('.row').click()`);
+  await lost.sees('new phone?');
+  await lost.sees('locked with a key you no longer have');
+  await fulano.shot('13-started-over');
+  step('starting over: the friend is told, old messages stay locked, new ones arrive');
 
-  const imitation = await openPage((await send('Target.createBrowserContext')).browserContextId, PAGE);
-  assert.equal(await imitation.js(`document.querySelector('#pretending').hidden`), true);
-  await imitation.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1' });
-  await imitation.reload();
-  assert.equal(await imitation.js(`document.querySelector('#pretending').hidden`), false);
-  assert.equal((await imitation.report()).device.really, 'a computer imitating a phone');
-  await imitation.click('subscribe');
-  await imitation.until(`document.querySelector('#notices .state').textContent.includes('Home Screen first')`, 'install first');
-  step('a computer imitating an iPhone is found out, and an iPhone is told to install first');
-
-  const returned = await openPage(undefined, `${PAGE}?code=x&state=not-mine`);
-  assert.match(await returned.state('login'), /not where the login started/);
-  step('a login that started elsewhere is refused');
-
-  assert.doesNotMatch(JSON.stringify(await phone.report()), /fulano|eyJ/);
-  step('the report has no names and no tokens');
-  if (process.env.SHOT) {
-    await phone.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    const { data } = await phone.call('Page.captureScreenshot', { captureBeyondViewport: true });
-    await writeFile(process.env.SHOT, Buffer.from(data, 'base64'));
+  for (const p of [fulano, lost, laptop]) {
+    assert.doesNotMatch(await p.text(), /\b(false|undefined|null|NaN|\[object)\b| 0\n/);
+    assert.deepEqual(await p.js(`[...document.querySelectorAll('.chip')].filter((c) => c.scrollWidth > c.clientWidth + 1).map((c) => c.textContent)`), []);
   }
-  const errors = events.filter((e) => e.method === 'Log.entryAdded' && e.params.entry.level === 'error').map((e) => e.params.entry.text);
-  assert.deepEqual(errors.filter((t) => !/400/.test(t)), []);   // the 400 is the renewal refused after the logout
+  await fulano.tap('Back');
+  await fulano.tap('Settings');
+  await fulano.sees('Delete account');
+  assert.doesNotMatch(await fulano.text(), /\b(false|undefined|null|NaN)\b/);
+  await fulano.shot('14-settings');
+  step('no stray words on the screens, and no name cut short');
+
+  const problems = events.filter((e) => (e.method === 'Log.entryAdded' && e.params.entry.level === 'error') || e.method === 'Runtime.exceptionThrown').map((e) => e.params.entry?.text ?? e.params.exceptionDetails.exception?.description ?? e.params.exceptionDetails.text);
+  assert.deepEqual(problems.filter((t) => !/404/.test(t)), []);
   step('no errors in the console');
 } catch (error) {
   console.error('FAILED', error);
