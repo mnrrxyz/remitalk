@@ -337,15 +337,17 @@ export class Client extends EventTarget {
     }
     // All of them again, and not only the new ones, which would say whose they are.
     if (fresh) await this.hearFrom([...addresses, ...this.boxes.keys()]);
-    this.retire();
+    await this.retire();
     if (before !== print()) await this.store.set('known', this.known);
   }
   // A key can be replaced because someone else has it. What had arrived when this app found out stays; whatever is written with it
-  // after that does not count. `until` says how far it went.
-  retire() {
-    for (const { sub, keyId: id, last } of this.boxes.values()) {
+  // after that does not count. `until` says how far it went. The server says how much has arrived, and could say less: so it is
+  // never before what this person had read, and of what two devices say, the furthest is good.
+  async retire() {
+    for (const { box, sub, keyId: id, last } of this.boxes.values()) {
       const [known, person] = [this.known.get(sub), this.people.get(sub)?.person];
-      if (known && person?.keys.has(person.keyId) && id !== person.keyId && known.until?.[id] === undefined) known.until = { ...known.until, [id]: last };
+      if (!known || !person?.keys.has(person.keyId) || id === person.keyId || known.until?.[id] !== undefined) continue;
+      known.until = { ...known.until, [id]: Math.max(last, (await this.about(sub)).data.boxes?.[box]?.seen ?? 0) };
     }
   }
   // Listens, and brings whatever is new since the last time. In the order of the addresses, which is no order: the order of the
@@ -508,7 +510,7 @@ export class Client extends EventTarget {
     for (const [sub, { keys, name, current, until }] of Object.entries(this.book.data.people ?? {})) {
       const mine = this.known.get(sub);
       const all = new Map([...keys, ...(mine?.keys ?? [])]);
-      this.known.set(sub, { keys: all, name: !mine?.name || name?.at > mine.name.at ? name : mine.name, current: mine?.current && (!current || mine.keys.has(current)) ? mine.current : current, until: Object.fromEntries(Object.keys({ ...until, ...mine?.until }).map((id) => [id, Math.min(until?.[id] ?? Infinity, mine?.until?.[id] ?? Infinity)])) });
+      this.known.set(sub, { keys: all, name: !mine?.name || name?.at > mine.name.at ? name : mine.name, current: mine?.current && (!current || mine.keys.has(current)) ? mine.current : current, until: Object.fromEntries(Object.keys({ ...until, ...mine?.until }).map((id) => [id, Math.max(until?.[id] ?? 0, mine?.until?.[id] ?? 0)])) });
     }
   }
   // The book is put up to date when the app opens, and not when someone writes: what the server sees change at the same time
@@ -533,11 +535,13 @@ export class Client extends EventTarget {
   }
   // What does not open, what someone else wrote in this person's name and what comes with a key that was replaced is as if it had
   // not arrived. If it took the place of something real, the next message shows that one is missing.
-  async unlock({ box, sub, keyId: theirKey, pair }, { seq, id, data }) {
+  async unlock(where, { seq, id, data }) {
+    const { box, sub, keyId: theirKey, pair } = where;
     const message = { seq, id, data, box, theirKey };
     try {
       const { from, at, n, k, once, ...content } = await openMessage(pair, this.own, this.account.keyId, message);
-      if (from !== this.account.keyId && (from !== theirKey || seq > (this.known.get(sub)?.until?.[theirKey] ?? Infinity))) return null;
+      if (from !== this.account.keyId && from !== theirKey) return null;
+      if (from === theirKey && seq > (this.known.get(sub)?.until?.[theirKey] ?? Infinity)) { where.cut = Math.max(where.cut ?? 0, seq); return null; }
       return { ...message, from: from === theirKey ? sub : this.me.sub, at, n, k, once, ...(content.type === 'deleted' ? { deleted: true } : { content }) };
     } catch { return null; }
   }
@@ -569,10 +573,14 @@ export class Client extends EventTarget {
     const [all, now] = [[], Date.now()];
     const boxes = this.boxesOf(sub).filter((b) => b.last);
     const whole = boxes.findLastIndex((b) => b.first > 1);      // above one that is not all here, there would be a hole
+    let cut = false;      // whether something at the end of the box above was left out
     for (const box of boxes.slice(Math.max(0, whole))) {
       const { hidden = 0, from = 0, skips = [] } = marks[box.box] ?? {};
       const list = arrange(box.messages.values(), { whole: box.first === 1, after: all.at(-1)?.when, now });
-      all.push(...list.filter((m) => m.seq > hidden && (m.from === this.me.sub || !(blocked && m.seq > from) && !skips.some(([a, b]) => m.seq > a && m.seq <= b))));
+      const seen = list.filter((m) => m.seq > hidden && (m.from === this.me.sub || !(blocked && m.seq > from) && !skips.some(([a, b]) => m.seq > a && m.seq <= b)));
+      if (cut && seen.length) seen[0].missing = true;
+      cut = cut && !seen.length || !blocked && box.cut > hidden;
+      all.push(...seen);
     }
     return { all, more: whole >= 0 && boxes[whole].first > (marks[boxes[whole].box]?.hidden ?? 0) + 1 ? boxes[whole] : null };
   }

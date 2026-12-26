@@ -248,6 +248,51 @@ given('what is written with a key that was replaced does not count, once the app
   await back.start();
   await back.talk();
   assert.deepEqual(await shown(back, b.me.sub), all);
+  assert.deepEqual((await back.history(b.me.sub)).messages.map((m) => !!m.missing), [false, false, true]);      // that something was left out shows
+});
+
+given('if two of one’s devices do not agree on how far a replaced key went, the furthest is good', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  for (const [mine, book] of [[1, 3], [3, 1], [undefined, 3], [3, undefined]]) {
+    a.known.get(b.me.sub).until = mine && { old: mine };
+    const { keys, name, current } = a.known.get(b.me.sub);
+    a.book.data.people = { [b.me.sub]: { keys: [...keys], name, current, until: book && { old: book } } };
+    a.remember();
+    assert.deepEqual(a.known.get(b.me.sub).until, { old: 3 });
+  }
+});
+
+given('the server cannot use a new key to make old messages go away without it being seen', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  for (const text of ['one', 'two', 'three']) await b.send(a.me.sub, text);
+  await calm();
+  await a.seen(b.me.sub);
+  const { box } = boxWith(a, b.me.sub);
+  a.stop();
+  await b.send(a.me.sub, 'four');
+  const fresh = w.device(b.keys);
+  await fresh.start();
+  await w.login(fresh, 'mengana');
+  await fresh.startOver();
+  await fresh.lock('passkey');
+  await fresh.chats();
+  await fresh.send(a.me.sub, 'five');
+  // It says that only one had arrived, until fulano's app knows about the new key.
+  let lying = true;
+  const open = w.hub.open.bind(w.hub);
+  w.hub.open = (socket) => { const { send } = socket; socket.send = (text) => { const said = JSON.parse(text); if (lying && said.ok?.boxes?.[box]) said.ok.boxes[box] = 1; send(JSON.stringify(said)); }; open(socket); };
+  const there = w.device(a.keys, a.store);
+  await there.start();
+  await there.chats();
+  there.stop();
+  lying = false;
+  for (const client of [w.device(a.keys, a.store), await elsewhere(w, a, 'fulano')]) {
+    if (!client.me) await client.start();
+    const { messages } = await client.history(b.me.sub);
+    assert.deepEqual(messages.map((m) => [m.content.text, !!m.missing]), [['one', false], ['two', false], ['three', false], ['five', true]]);
+  }
 });
 
 given('a permit is good once, however it is written', async (w) => {

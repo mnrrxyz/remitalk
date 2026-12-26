@@ -74,7 +74,7 @@ database. Until that person starts over, they could also pass for any of that pe
   in your name on your own devices.
 - The name of a message is a hash of what it says. Whatever its writer puts in its place later only deletes it.
 - What is not valid is not shown: what does not open, what someone else wrote in your name, and what comes with a key after its
-  owner replaced it and your app found out.
+  owner replaced it and your app found out. In this last case, the conversation shows that a message is missing.
 - Who wrote, when, and in what order goes inside the message ([order.js](order.js)). Order does not depend on clocks: each
   message says a number higher than all its writer had seen. A clock that is wrong never shows a time to come, or one earlier
   than the message above.
