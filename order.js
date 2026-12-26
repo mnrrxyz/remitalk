@@ -6,11 +6,13 @@
 //
 // A writer could try to slip a new message in among their own old ones. So someone's messages go in the order of their `k`,
 // whatever they say in `n`; and one with a `k` that was already there goes after all of theirs that had come. That also happens,
-// with no harm, when someone writes from two devices at once. What cannot be known is whether they had seen the last answers.
+// with no harm, when someone writes from two devices at once. And if they left a `k` out to fill it in later, it shows that it
+// arrived after the ones below. What cannot be known is whether they had seen the last answers.
 
 const AHEAD = 60_000;      // clocks are never exactly the same
 
-// The messages of one box, in order. Each one gets `when`, the time to show, and `missing` if one before it did not come.
+// The messages of one box, in order. Each one gets `when`, the time to show; `missing` if one before it did not come; and
+// `behind` if it came after others by the same writer that go below it.
 // `whole`: these are all, from the first one. `after`: the time of whatever goes above.
 export function arrange(messages, { whole = false, after = 0, now = Date.now() } = {}) {
   const placed = [...messages].sort((a, b) => a.seq - b.seq).map((m) => ({ ...m, place: m.n, late: 0 }));
@@ -26,6 +28,8 @@ export function arrange(messages, { whole = false, after = 0, now = Date.now() }
   let last = 0;
   for (const m of placed) if (m.n) last = m.place; else m.place = last + 0.5;
   placed.sort((a, b) => a.place - b.place || a.late - b.late || (a.at && b.at ? a.at - b.at || (a.id < b.id ? -1 : 1) : a.seq - b.seq));
+  const first = new Map();      // of each writer, the one that came first among those below
+  for (const m of placed.filter((x) => x.n).reverse()) { if (first.get(m.from) < m.seq) m.behind = true; first.set(m.from, Math.min(first.get(m.from) ?? Infinity, m.seq)); }
 
   const count = new Map();
   let sure = whole;

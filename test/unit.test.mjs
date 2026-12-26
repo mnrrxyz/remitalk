@@ -213,6 +213,19 @@ test('nobody slips a message in among their own old ones', () => {
   }
   assert.equal(ids(arrange([...all, said(5, 'b', 1, 1, 5), said(6, 'b', 1, 1, 4), said(7, 'a', 5, 3, 500)], { whole: true, now })), 'm1 m2 m3 m4 m5 m6 m7');
 });
+test('leaving a place empty to fill it in later shows', () => {
+  const behind = (list) => arrange(list, { whole: true }).filter((m) => m.behind).map((m) => m.id);
+  const all = [said(1, 'b', 2, 2, 200), said(2, 'a', 3, 1, 300)];
+  assert.equal(arrange(all, { whole: true })[0].missing, true);
+  const filled = [...all, said(3, 'b', 1, 1, 100)];
+  assert.equal(ids(arrange(filled, { whole: true })), 'm3 m1 m2');
+  assert.deepEqual(behind(filled), ['m3']);
+  // Too early to be true: it goes last, and there is nothing to say about it.
+  const odd = [said(1, 'b', 1, 1, 100), said(2, 'b', 5, 4, 200), said(3, 'b', 1, 3, 50)];
+  assert.equal(ids(arrange(odd, { whole: true })), 'm1 m2 m3');
+  assert.deepEqual(behind(odd), []);
+  assert.deepEqual(behind([said(1, 'a', 1, 1, 1), said(2, 'b', 2, 1, 2), said(3, 'a', 3, 2, 3), said(4, 'a', 3, 2, 3), said(5, 'a', 4, 3, 4)]), []);      // two devices at once
+});
 test('one that does not open stays where the server put it', () => {
   assert.equal(ids(arrange([said(1, 'a', 1, 1, 1), { seq: 2, id: 'm2', broken: true }, { seq: 3, id: 'm3', broken: true }, said(4, 'b', 2, 1, 4)])), 'm1 m2 m3 m4');
   assert.deepEqual(arrange([{ seq: 1, id: 'm1', broken: true }]).map((m) => m.when), [0]);

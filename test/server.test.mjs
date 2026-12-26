@@ -491,7 +491,9 @@ given('nor change, move or forge a message without it showing', async (w) => {
   const put = (list) => { w.sql.exec('DELETE FROM boxes'); list.forEach((m, i) => w.sql.exec('INSERT INTO boxes VALUES (?, ?, ?, ?, ?)', m.box, i + 1, m.id, m.data, m.eraser)); };
   // Another order: the messages say theirs.
   put([rows[2], rows[0], rows[3], rows[1]]);
-  assert.deepEqual(texts({ messages: await read() }), ['one', 'two', 'three', 'four']);
+  const mixed = await read();
+  assert.deepEqual(texts({ messages: mixed }), ['one', 'two', 'three', 'four']);
+  assert.deepEqual(mixed.map((m) => !!m.behind), [true, true, false, false]);      // and it shows
   // One kept back: the next one shows it.
   put(rows.toSpliced(1, 1));
   assert.deepEqual((await read()).map((m) => !!m.missing), [false, true, false]);

@@ -401,6 +401,7 @@ function chatView(sub) {
       if (previous?.theirKey && m.theirKey && previous.theirKey !== m.theirKey) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
       if (m.id === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
       if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing here.'));
+      if (m.behind) parts.push(h('div', { className: 'told wrong' }, 'This arrived after the messages below it.'));
       const [own, next] = [m.from === mine, all[i + 1]];
       const odd = m.deleted || m.broken;
       parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, hue: own ? here.hue : undefined },

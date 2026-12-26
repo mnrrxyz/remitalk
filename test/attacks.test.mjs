@@ -193,6 +193,18 @@ given('nobody slips a message in before one of their own', async (w) => {
   }
 });
 
+given('nor leaves room for it from the start without it being seen', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await put(b, a.me.sub, { text: 'hi', n: 2, k: 2 });
+  assert.equal((await a.history(b.me.sub)).messages[0].missing, true);
+  await a.send(b.me.sub, 'hello');
+  await calm();
+  await put(b, a.me.sub, { text: 'I did tell you', n: 1, k: 1 });
+  const { messages } = await a.history(b.me.sub);
+  assert.deepEqual(messages.map((m) => [m.content.text, !!m.behind]), [['I did tell you', true], ['hi', false], ['hello', false]]);
+});
+
 given('what is written with a key that was replaced is shown as such', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);

@@ -58,7 +58,7 @@ something arrived.
 - The server can hold messages back. If it skips one, the next one shows that it is missing. If it keeps back the last ones,
   nobody can tell until another arrives.
 - The person you talk to can say that they had not seen your last answers when they wrote. Their message then goes above those
-  answers, but never above one of their own.
+  answers. It does not go above one of their own without a notice that it arrived later.
 
 **What is not claimed.** The cryptography has not been reviewed by anyone outside the project. Whoever gets a person's
 account key can read all of that person's messages, old ones included, if they also have a device let in or a copy of the
@@ -90,7 +90,8 @@ database. Until that person starts over, they could also pass for any of that pe
 - A push address is kept locked, with a code that only the two people can work out. Whoever writes sends the code along; the
   server opens the address, rings, and forgets it ([bells.js](bells.js)).
 - The account key travels between devices inside a vault that the server keeps and cannot open. The vault's key is kept
-  in boxes, one for each way of opening ([vault.js](vault.js)). Making a new backup key changes the vault's key too.
+  in boxes, one for each way of opening ([vault.js](vault.js)). Making a new backup key changes the vault's key
+  too, so the old one no longer opens it. Whoever has the old one and an old copy of the database can still open that copy.
 - Each device enters the server with an ECDSA P-256 key of its own, so removing one works.
 - A login binds both keys and a single-use ticket into the OpenID Connect `nonce`. The proof can be shown to contacts
   and is no good to enter with. The RemiliaNET session it came from is ended at once ([client.js](client.js)).
