@@ -54,6 +54,7 @@ async function person(handle, { context, keys = true } = {}) {
   const touch = (type, at) => call('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] });
   const said = () => js(`[...document.querySelectorAll('#talk .bubble')].map((b) => (b.parentElement.classList.contains('mine') ? '> ' : '< ') + b.textContent)`);
   await size(390, 780);
+  await call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } });      // an iPhone's clock and home bar
   await visit();
   return { call, js, until, sees, tap, tapRow, type, say, size, shot, visit, said, text, where, mouse, touch, context: { browserContextId }, sessionId };
 }
@@ -112,8 +113,13 @@ try {
   await fulano.visit();
   await fulano.until(`document.querySelector('.num')?.textContent === '2'`, 'two unread');
   await fulano.shot('6-list');
+  const edges = () => fulano.js(`(() => { const w = document.querySelector('#app > .win:last-child').getBoundingClientRect(); const t = document.querySelector('#app > .win:last-child .bar').getBoundingClientRect(); const first = document.querySelector('#app > .win:last-child .bar :is(h1, button)').getBoundingClientRect(); return [w.left, w.top, w.right, w.bottom, t.top, first.top >= 59]; })()`);
+  assert.deepEqual(await edges(), [0, 0, 390, 780, 0, true]);
   await fulano.tapRow('Mengana');
   await fulano.sees('i have caught four already');
+  assert.deepEqual(await edges(), [0, 0, 390, 780, 0, true]);
+  assert.ok(await fulano.js(`document.querySelector('.write .btn').getBoundingClientRect().bottom <= 780 - 34`), 'Send is above the home bar');
+  step('on a phone everything goes from edge to edge, clear of the clock and the home bar');
   await fulano.say('four??');
   await fulano.say('i have been hunting since this morning and i got one ladybug <b>not bold</b>');
   await mengana.sees('one ladybug <b>not bold</b>');
