@@ -105,8 +105,7 @@ const doors = {
     alone(top('私信', 'RemiTalk'), words(
       h('p', {}, 'Private messages for friends on RemiliaNET.'),
       loginButton(act(async () => location.assign(await client.loginAddress()), wrong)), wrong,
-      // Logging in here ends that RemiliaNET session (client.js). An app on an iPhone's Home Screen has a session of its own.
-      h('p', { className: 'small' }, `Unofficial trial. You log in on remilia.net.${isApplePhone && installed ? '' : ' Afterwards, remilia.net will ask you to log in again. That is on purpose.'}`)));
+      h('p', { className: 'small' }, 'Unofficial trial. You log in on remilia.net.')));
   },
   invite() {
     const wrong = problem();
