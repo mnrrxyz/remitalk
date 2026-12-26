@@ -67,23 +67,35 @@ test('a device enters only with its own key and this challenge', async () => {
 async function pair() {
   const [a, b] = [await makeAccountKey(), await makeAccountKey()];
   const ids = [await keyId(a.publicKey), await keyId(b.publicKey)];
+  const [one, other] = [['sub a', ids[0]], ['sub b', ids[1]]];
+  const [heldA, heldB] = [await holdAccountKey(a.privateJwk), await holdAccountKey(b.privateJwk)];
+  const [ownA, ownB] = [await ownOf(heldA, a.publicKey), await ownOf(heldB, b.publicKey)];
+  const [fromA, fromB] = [await pairOf(heldA, b.publicKey, [one, other]), await pairOf(heldB, a.publicKey, [other, one])];
   return {
-    ids, a, b,
-    fromA: await pairOf(await holdAccountKey(a.privateJwk), b.publicKey, ids),
-    fromB: await pairOf(await holdAccountKey(b.privateJwk), a.publicKey, [ids[1], ids[0]]),
-    said: (text, more) => ({ type: 'text', text, from: ids[0], at: Date.now(), n: 1, k: 1, ...more }),
+    ids, a, b, ownA, ownB, fromA, fromB, heldA,
+    said: (text, more) => ({ type: 'text', text, from: ids[0], at: Date.now(), n: 1, k: 1, once: toB64(random(16)), ...more }),
+    lockA: (content, id) => lockMessage(fromA, ownA, content, id),
+    openA: (message) => openMessage(fromA, ownA, ids[0], message),
+    openB: (message, pair = fromB) => openMessage(pair, ownB, ids[1], message),
   };
 }
-const locked = async ({ key, box }, content, id = 'm1') => ({ box, id, data: await lockMessage(key, { box, id }, content) });
 test('what one locks, the other opens, and both find the same box', async () => {
-  const { fromA, fromB, said } = await pair();
+  const { fromA, fromB, said, lockA, openA, openB } = await pair();
   assert.equal(fromA.box, fromB.box);
-  assert.deepEqual(await openMessage(fromB.key, await locked(fromA, said('hola 私信', { at: 5 }))), said('hola 私信', { at: 5 }));
+  const content = said('hola 私信', { at: 5 });
+  const message = await lockA(content);
+  for (const open of [openA, openB]) assert.deepEqual(await open(message), content);
 });
 test('nobody else opens it, or finds the box', async () => {
-  const [{ fromA, said }, other] = [await pair(), await pair()];
-  await assert.rejects(openMessage(other.fromB.key, await locked(fromA, said('x'))), /does not open/);
+  const [{ fromA, said, lockA }, other] = [await pair(), await pair()];
+  await assert.rejects(other.openB(await lockA(said('x'))), /does not open/);
   assert.notEqual(fromA.box, other.fromA.box);
+});
+test('the same key in another account leads to another box, and to another lock', async () => {
+  const { heldA, b, ids, fromA, said, lockA, openB } = await pair();
+  const copied = await pairOf(heldA, b.publicKey, [['sub a', ids[0]], ['sub c', ids[1]]]);
+  assert.notEqual(copied.box, fromA.box);
+  await assert.rejects(openB(await lockA(said('x')), { ...copied, box: fromA.box }), /does not open/);
 });
 test('the box, the lock and the bells of two people say nothing about each other or about their keys', async () => {
   const { fromA, fromB, ids } = await pair();
@@ -94,28 +106,60 @@ test('the box, the lock and the bells of two people say nothing about each other
   for (const list of [ids, [...ids].reverse()]) for (const name of ['', 'box|', 'message|', 'remitalk/v2/box|', 'remitalk/v1/box|']) assert.ok(!codes.includes((await sha256(name + list.join('|'))).slice(0, 22)));
 });
 test('the server cannot move a message to another box, give it another name, or change what it says', async () => {
-  const { fromA, fromB, said } = await pair();
-  const message = await locked(fromA, said('x'));
-  for (const change of [{ id: 'm2' }, { box: 'other' }]) await assert.rejects(openMessage(fromB.key, { ...message, ...change }), /does not open/);
+  const { fromB, said, lockA, openB } = await pair();
+  const message = await lockA(said('x'));
+  await assert.rejects(openB({ ...message, id: (await lockA(said('x'))).id }), /does not open/);
+  await assert.rejects(openB(message, { ...fromB, box: 'other' }), /does not open/);
   for (const at of [3, 40]) {
     const bytes = Buffer.from(message.data, 'base64url');
     bytes[at] ^= 1;
-    await assert.rejects(openMessage(fromB.key, { ...message, data: toB64(bytes) }), /does not open/);
+    await assert.rejects(openB({ ...message, data: toB64(bytes) }), /does not open/);
   }
 });
+test('its writer cannot change it either: all that can take its place is that it was deleted', async () => {
+  const { said, lockA, openA, openB, ids } = await pair();
+  const content = said('see you on monday');
+  const { id } = await lockA(content);
+  for (const change of [{ text: 'I never said when' }, { at: 5 }, { n: 9 }, { type: 'other' }]) for (const open of [openA, openB]) await assert.rejects(lockA({ ...content, ...change }, id).then(open), /changed after it was sent/);
+  const deleted = { type: 'deleted', from: ids[0], at: 5, n: 1, k: 1 };
+  for (const open of [openA, openB]) assert.deepEqual(await open(await lockA({ ...deleted, text: 'something else' }, id)), deleted);
+});
+test('nobody writes as someone else on that person’s own devices, nor deletes for them', async () => {
+  const { fromB, ownB, said, lockA, openA, ids } = await pair();      // B locks, and says it was A
+  const mine = await lockA(said('mine'));
+  await assert.rejects(lockMessage(fromB, ownB, said('you can keep it')).then(openA), /someone else wrote this/);
+  await assert.rejects(lockMessage(fromB, ownB, { type: 'deleted', from: ids[0], at: 5, n: 1, k: 1 }, mine.id).then(openA), /someone else wrote this/);
+  assert.equal((await openA(await lockMessage(fromB, ownB, said('hi', { from: ids[1] })))).text, 'hi');      // saying it was B
+});
+test('a mark is good for one message only: seeing it does not let anyone use it again', async () => {
+  const { fromA, fromB, ownA, said, openA } = await pair();
+  let seen;
+  const content = said('I lend it to you');
+  const { id } = await lockMessage(fromA, { mark: async (...all) => (seen = await ownA.mark(...all)) }, content);
+  const again = { mark: async () => seen };
+  assert.equal((await openA(await lockMessage(fromB, again, content))).text, content.text);
+  await assert.rejects(lockMessage(fromB, again, said('I give it to you')).then(openA), /someone else wrote this/);
+  await assert.rejects(lockMessage(fromB, again, { type: 'deleted', from: content.from, at: 5, n: 1, k: 1 }, id).then(openA), /someone else wrote this/);
+});
+test('the name of a message does not say what is in it', async () => {
+  const { said, lockA } = await pair();
+  const content = said('yes');
+  assert.notEqual((await lockA(content)).id, (await lockA({ ...content, once: toB64(random(16)) })).id);
+});
 test('a message without a writer, a time or a place is not a message', async () => {
-  const { fromA, fromB, said } = await pair();
-  for (const wrong of [{ from: undefined }, { at: undefined }, { n: 0 }, { k: -1 }, { n: 1.5 }, { at: 'yesterday' }, { n: 1e300 }]) await assert.rejects(openMessage(fromB.key, await locked(fromA, said('x', wrong))), /unknown message/);
+  const { said, lockA, openB } = await pair();
+  for (const wrong of [{ from: undefined }, { at: undefined }, { n: 0 }, { k: -1 }, { n: 1.5 }, { at: 'yesterday' }, { n: 1e300 }]) await assert.rejects(lockA(said('x', wrong)).then(openB), /unknown message/);
 });
 test('the box does not show the text, who wrote it, when, or its length', async () => {
-  const { fromA, said } = await pair();
-  const [short, long] = [await locked(fromA, said('ok')), await locked(fromA, said('a longer message '.repeat(4)))];
+  const { said, lockA } = await pair();
+  const [short, long] = [await lockA(said('ok')), await lockA(said('a longer message '.repeat(12)))];
   assert.equal(short.data.length, long.data.length);
-  assert.deepEqual(Object.keys(long), ['box', 'id', 'data']);
+  assert.deepEqual(Object.keys(long), ['id', 'data']);
 });
 test('the same text never looks the same twice', async () => {
-  const { fromA, said } = await pair();
-  assert.notEqual((await locked(fromA, said('x'))).data, (await locked(fromA, said('x'))).data);
+  const { said, lockA } = await pair();
+  const content = said('x');
+  assert.notEqual((await lockA(content)).data, (await lockA(content)).data);
 });
 test('a slip opens only with its own key, at its own address, as the version it is', async () => {
   const { a, b, fromA } = await pair();
@@ -158,6 +202,16 @@ test('a message that did not come is noticed, and nothing is made up when it can
   assert.deepEqual(missing(all.slice(1)), []);                                        // there are older ones to bring
   assert.deepEqual(missing([all[0], all[1], { seq: 3, id: 'm3', broken: true }, all[3]], { whole: true }), []);      // that is the one
   assert.deepEqual(missing([all[0], said(2, 'a', 2, 2, 2), said(3, 'a', 2, 2, 2), said(4, 'a', 3, 3, 3)], { whole: true }), []);      // two devices at once
+});
+test('nobody slips a message in among their own old ones', () => {
+  const all = [said(1, 'a', 1, 1, 100), said(2, 'b', 2, 1, 200), said(3, 'a', 3, 2, 300), said(4, 'b', 4, 2, 400)];
+  const now = 1000;
+  for (const more of [said(5, 'b', 1, 1, 5), said(5, 'b', 3, 1, 5), said(5, 'b', 1, 2, 5), said(5, 'b', 1, 3, 5)]) {      // with a place that was taken, or with the next one
+    const shown = arrange([...all, more], { whole: true, now });
+    assert.equal(ids(shown), 'm1 m2 m3 m4 m5');
+    assert.equal(shown.at(-1).when, 400);
+  }
+  assert.equal(ids(arrange([...all, said(5, 'b', 1, 1, 5), said(6, 'b', 1, 1, 4), said(7, 'a', 5, 3, 500)], { whole: true, now })), 'm1 m2 m3 m4 m5 m6 m7');
 });
 test('one that does not open stays where the server put it', () => {
   assert.equal(ids(arrange([said(1, 'a', 1, 1, 1), { seq: 2, id: 'm2', broken: true }, { seq: 3, id: 'm3', broken: true }, said(4, 'b', 2, 1, 4)])), 'm1 m2 m3 m4');

@@ -26,15 +26,17 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS state (name TEXT PRIMARY KEY, value INTEGER);
   CREATE TABLE IF NOT EXISTS seals (kind TEXT PRIMARY KEY, id TEXT, jwk TEXT);
   CREATE TABLE IF NOT EXISTS spent (permit TEXT PRIMARY KEY) WITHOUT ROWID;
-  CREATE TABLE IF NOT EXISTS boxes (box TEXT, seq INTEGER, id TEXT, data TEXT, eraser TEXT, PRIMARY KEY (box, seq), UNIQUE (box, id)) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS boxes (box TEXT, seq INTEGER, id TEXT, data TEXT, eraser TEXT, PRIMARY KEY (box, seq), UNIQUE (box, id), UNIQUE (box, eraser)) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS slips (address TEXT PRIMARY KEY, version INTEGER, data TEXT) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS bells (bell TEXT, slot TEXT, data TEXT, PRIMARY KEY (bell, slot)) WITHOUT ROWID;
 `;
+const FORMAT = 3;      // of messages
 const TICKET_LIFE = 10 * 60_000;
 const [PAGE, CROWD, EARS] = [100, 20, 500];      // messages at a time, people at a time, addresses a line can listen to
 export const LONGEST = 262_144;       // of what one line says at once
 const isText = (s, max) => typeof s === 'string' && s.length > 0 && s.length <= max;
 const isCode = (s) => typeof s === 'string' && /^[\w-]{22}$/.test(s);
+const isHash = (s) => typeof s === 'string' && /^[\w-]{43}$/.test(s);
 const listOf = (list, max, fits) => (Array.isArray(list) && list.length <= max && list.every(fits) ? list : refuse('That does not fit.'));
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 // Who the others can find: people let in who finished getting in, or who are starting over right now.
@@ -54,11 +56,19 @@ export class Hub {
     this.sockets = new Map();       // socket -> { challenge, sub, device }, or { challenge, permit, hears, ear, away }
     this.making = new Map();        // seals on their way
     this.rung = new Map();          // slot -> when. Only here, and only to not ring twice in a row
-    for (const table of TABLES.trim().split(/;\s*/).filter(Boolean)) sql.exec(table);
+    this.makeTables();
     this.leaveBehind();
   }
-  // Until December 26, 2026, the server kept who talked to whom, when, and the name of each device. This takes it away.
+  makeTables() { for (const table of TABLES.trim().split(/;\s*/).filter(Boolean)) this.sql.exec(table); }
+  // What was kept in ways that are no longer used.
   leaveBehind() {
+    // The boxes and bells of before are at addresses that nobody looks at any more. Accounts, vaults and slips stay.
+    if (this.row(`SELECT value FROM state WHERE name = 'format'`)?.value !== FORMAT) {
+      for (const table of ['boxes', 'bells', 'tickets', 'seals', 'spent']) this.sql.exec(`DROP TABLE ${table}`);
+      this.makeTables();
+      this.sql.exec(`INSERT OR REPLACE INTO state VALUES ('format', ?)`, FORMAT);
+    }
+    // Until December 26, 2026, the server kept who talked to whom, when, and the name of each device.
     for (const table of ['messages', 'sides', 'unwanted', 'notices']) this.sql.exec(`DROP TABLE IF EXISTS ${table}`);
     const has = (table, column) => this.row(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`, table).sql.includes(column);
     if (has('devices', 'seen_at')) for (const column of ['name', 'seen_at']) this.sql.exec(`ALTER TABLE devices DROP COLUMN ${column}`);
@@ -406,10 +416,11 @@ const ASKS = {
   // `turn`: which list of people the writer has. If it is not today's, the message may be locked with a key that is no longer
   // in use, and the server has no way to tell whose. The writer's app gets the list and tries again.
   post: ['writer', function (session, { box, message, bell, turn }, socket) {
-    need(isCode(box) && isText(message?.id, 40) && isText(message.data, 40_000) && isText(message.eraser, 60), 'That message cannot be sent.');
+    need(isCode(box) && isHash(message?.id) && isText(message.data, 40_000) && isHash(message.eraser), 'That message cannot be sent.');
     need(turn === this.turn(), 'The list of people changed.', 'behind');
-    const twice = this.row('SELECT * FROM boxes WHERE box = ? AND id = ?', box, message.id);
-    if (twice) return asMessage(twice);   // a retry: it had arrived
+    // A retry: it had arrived. It may be locked again since, but the eraser of a message is always the same.
+    const twice = this.row('SELECT * FROM boxes WHERE box = ? AND (id = ? OR eraser = ?)', box, message.id, message.eraser);
+    if (twice) return asMessage(twice);
     const seq = (this.row('SELECT MAX(seq) AS top FROM boxes WHERE box = ?', box).top ?? 0) + 1;
     this.sql.exec('INSERT INTO boxes VALUES (?, ?, ?, ?, ?)', box, seq, message.id, message.data, message.eraser);
     const sent = { seq, id: message.id, data: message.data };

@@ -96,7 +96,7 @@ function when(at) {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
   return days === 0 ? clock(at) : days < 7 ? new Date(at).toLocaleDateString('en', { weekday: 'short' }) : new Date(at).toLocaleDateString('en', { month: 'numeric', day: 'numeric' });
 }
-const gist = (m) => (m.deleted ? 'Message deleted' : m.broken ? 'This message was changed on the way' : m.unchecked ? 'This could not be checked yet' : m.content.type === 'text' ? m.content.text : 'This needs a newer RemiTalk');
+const gist = (m) => (m.deleted ? 'Message deleted' : m.broken ? 'This message was changed' : m.unchecked ? 'This could not be checked yet' : m.content.type === 'text' ? m.content.text : 'This needs a newer RemiTalk');
 
 // --- getting in
 function alone(...children) { screenIs('alone'); root.replaceChildren(win(...children)); }
@@ -318,7 +318,7 @@ async function exportChats(subs) {
   const parts = [];
   for (const sub of subs) {
     const [who, all] = [await client.person(sub), await client.everything(sub)];
-    parts.push(`~${who.person.handle}\n${all.map((m) => `${m.when ? new Date(m.when).toISOString() : 'no time'}  ${m.from === client.me.sub ? 'you' : `~${who.person.handle}`}: ${gist(m)}`).join('\n')}`);
+    parts.push(`~${who.person.handle}\n${all.map((m) => `${m.when ? new Date(m.when).toISOString() : 'no time'}  ${m.from === client.me.sub ? 'you' : `~${who.person.handle}`}${m.old ? ' (with a key they do not use any more)' : ''}: ${gist(m)}`).join('\n')}`);
   }
   save(`remitalk-${new Date().toISOString().slice(0, 10)}.txt`, parts.join('\n\n'));
 }
@@ -400,6 +400,7 @@ function chatView(sub) {
             h('button', { type: 'button', role: 'menuitem', onclick: () => { navigator.clipboard.writeText(m.content.text); closeMenu(); } }, 'Copy'),
             own && m.seq && Object.assign(sure('Delete for both', 'Tap again to delete', async () => { closeMenu(); await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger', role: 'menuitem' }),
           ]))));
+      if (m.old) parts.push(h('div', { className: 'told wrong' }, `Written with a key ${nameOf(here.who)} does not use any more. It may not be them.`));
       if (m.failed) {
         parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'not sent · retry')));
         if (m.reason) parts.push(h('div', { className: 'told wrong' }, m.reason));
@@ -416,7 +417,7 @@ function chatView(sub) {
   // What the app has of this conversation now, in order. Whatever was waiting and arrived stops waiting.
   async function update(stay, past) {
     const { messages, more } = past ?? await client.history(sub);
-    Object.assign(here, { messages, more, waiting: here.waiting.filter((w) => !messages.some((m) => m.id === w.id)) });
+    Object.assign(here, { messages, more, waiting: here.waiting.filter((w) => !messages.some((m) => m.once === w.id)) });
     paint(stay);
   }
   async function deliver(m) {
@@ -433,7 +434,7 @@ function chatView(sub) {
     grow();
     input.focus();
     here.newFrom = null;
-    const m = { id: toB64(random(12)), from: client.me.sub, when: Date.now(), content: { type: 'text', text } };
+    const m = { id: toB64(random(16)), from: client.me.sub, when: Date.now(), content: { type: 'text', text } };
     here.waiting.push(m);
     deliver(m);
   }

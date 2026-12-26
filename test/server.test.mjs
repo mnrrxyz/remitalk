@@ -125,10 +125,10 @@ given('delete for both, hide for one, block without telling', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const [toB, toA] = [(await a.find('mengana')).person.sub, a.me.sub];
-  const { id, box } = await a.send(toB, 'oops');
+  const { id, box, once } = await a.send(toB, 'oops');
   await calm();
   await assert.rejects(b.erase(toA, id), /Only whoever wrote/);
-  await assert.rejects(b.quiet('erase', { box, id, code: await b.own.eraser(id), data: 'x' }), /Only whoever wrote/);
+  await assert.rejects(b.quiet('erase', { box, id, code: await b.own.eraser(once), data: 'x' }), /Only whoever wrote/);
   await a.erase(toB, id);
   assert.deepEqual([texts(await b.history(toA)), texts(await a.history(toB))], [['(deleted)'], ['(deleted)']]);
   await b.hide(toA);

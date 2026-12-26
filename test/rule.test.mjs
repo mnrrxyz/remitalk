@@ -194,7 +194,7 @@ const mistakes = {
     after(w, 'post', ({ box, sender }) => { if (sender) w.sql.exec('INSERT OR IGNORE INTO sides VALUES (?, ?)', box, sender); });
   }],
   'the box is a hash of the two accounts, as it was until December 26': ['who', async (w, a, b, phone) => {
-    for (const [client, other] of [[a, b], [b, a], [phone, b]]) { const pair = client.pair.bind(client); client.pair = async (id, key) => ({ ...await pair(id, key), ...(id === other.me.keyId && { box: (await sha256(`chat|${[a.me.sub, b.me.sub].sort().join('|')}`)).slice(0, 22) }) }); }
+    for (const [client, other] of [[a, b], [b, a], [phone, b]]) { const pair = client.pair.bind(client); client.pair = async (sub, id, key) => ({ ...await pair(sub, id, key), ...(id === other.me.keyId && { box: (await sha256(`chat|${[a.me.sub, b.me.sub].sort().join('|')}`)).slice(0, 22) }) }); }
   }],
   'permits go uncovered': ['who', async (w, a, b) => {
     for (const client of [a, b]) client.restock = async () => {

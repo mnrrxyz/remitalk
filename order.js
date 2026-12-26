@@ -3,20 +3,33 @@
 // `n`: one more than the highest its writer had seen in that conversation. An answer always goes after what it answers, and
 // nobody's clock matters. `k`: how many its writer had written there, this one included. If one is skipped, a message is missing.
 // `at`: the writer's clock.
+//
+// A writer could try to slip a new message in among their own old ones. So someone's messages go in the order of their `k`,
+// whatever they say in `n`; and one with a `k` that was already there goes after all of theirs that had come. That also happens,
+// with no harm, when someone writes from two devices at once. What cannot be known is whether they had seen the last answers.
 
 const AHEAD = 60_000;      // clocks are never exactly the same
 
 // The messages of one box, in order. Each one gets `when`, the time to show, and `missing` if one before it did not come.
 // `whole`: these are all, from the first one. `after`: the time of whatever goes above.
 export function arrange(messages, { whole = false, after = 0, now = Date.now() } = {}) {
+  const placed = [...messages].sort((a, b) => a.seq - b.seq).map((m) => ({ ...m, place: m.n, late: 0 }));
+  for (const from of new Set(placed.map((m) => m.from))) {
+    const theirs = placed.filter((m) => m.n && m.from === from);
+    const taken = new Set();
+    for (const m of theirs) { if (taken.has(m.k)) m.late = m.seq; taken.add(m.k); }
+    let top = 0;
+    for (const m of theirs.filter((x) => !x.late).sort((a, b) => a.k - b.k)) { if (m.place <= top) Object.assign(m, { place: top, late: m.seq }); top = m.place; }
+    for (const m of theirs) if (m.late) m.place = Math.max(m.place, ...theirs.filter((x) => x.seq < m.seq).map((x) => x.place));
+  }
   // One that does not open cannot say its place: it goes where the server put it.
   let last = 0;
-  const placed = [...messages].sort((a, b) => a.seq - b.seq).map((m) => { if (m.n) last = m.n; return m.n ? { ...m, place: m.n } : { ...m, place: last + 0.5 }; });
-  placed.sort((a, b) => a.place - b.place || (a.at && b.at ? a.at - b.at || (a.id < b.id ? -1 : 1) : a.seq - b.seq));
+  for (const m of placed) if (m.n) last = m.place; else m.place = last + 0.5;
+  placed.sort((a, b) => a.place - b.place || a.late - b.late || (a.at && b.at ? a.at - b.at || (a.id < b.id ? -1 : 1) : a.seq - b.seq));
 
   const count = new Map();
   let sure = whole;
-  return placed.map(({ place, ...m }) => {
+  return placed.map(({ place, late, ...m }) => {
     // Nobody sees a time that has not come, or one earlier than the message above. That is all a wrong clock can do.
     after = m.when = m.at && m.at <= now + AHEAD ? Math.max(m.at, after) : after || (m.at ? now : 0);
     if (!m.k) { sure = false; count.clear(); return m; }      // it may be the one that would be missing

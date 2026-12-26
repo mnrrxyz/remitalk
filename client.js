@@ -6,9 +6,9 @@
 // only known here.
 
 import { bellOf, lockAddress, slotOf } from './bells.js';
-import { fromB64, random, sha256, toB64, toText } from './bytes.js';
+import { fromB64, random, sha256, toB64, toText, utf8 } from './bytes.js';
 import { checkProof, commitment, handleOf, keyId } from './proof.js';
-import { holdAccountKey, lockMessage, lockSlip, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry } from './keys.js';
+import { holdAccountKey, lockMessage, lockSlip, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry, together } from './keys.js';
 import { Line } from './line.js';
 import { arrange, next } from './order.js';
 import { cover, sealId, uncover } from './permits.js';
@@ -313,7 +313,7 @@ export class Client extends EventTarget {
     for (const [sub, { person }] of this.people) {
       addresses.push((await this.about(sub)).address);
       for (const [id, publicKey] of [...person.keys].map(([k, { publicKey: key }]) => [k, key]).concat(person.claimed)) {
-        const pair = await this.pair(id, publicKey);
+        const pair = await this.pair(sub, id, publicKey);
         if (this.boxes.has(pair.box)) continue;
         this.boxes.set(pair.box, { box: pair.box, sub, keyId: id, pair, first: 1, last: 0, messages: new Map() });
         fresh.push(pair.box);
@@ -328,9 +328,12 @@ export class Client extends EventTarget {
     for (const [address, slip] of Object.entries(slips)) await this.absorb(this.slips.get(address), slip);
     await Promise.all(Object.entries(boxes).sort().map(([address, top]) => { const box = this.boxes.get(address); return box && this.inTurn(box, () => this.reach(box, top)); }));
   }
-  pair(id, publicKey) {
-    if (!this.pairs.has(id)) this.pairs.set(id, pairOf(this.account.privateKey, publicKey, [this.account.keyId, id]));
-    return this.pairs.get(id);
+  // This person and another one, with one of the other's keys.
+  two(sub, id) { return [[this.me.sub, this.account.keyId], [sub, id]]; }
+  pair(sub, id, publicKey) {
+    const name = `${sub}|${id}`;
+    if (!this.pairs.has(name)) this.pairs.set(name, pairOf(this.account.privateKey, publicKey, this.two(sub, id)));
+    return this.pairs.get(name);
   }
   async look(sub) {
     const raw = this.members?.all.get(sub);
@@ -373,8 +376,16 @@ export class Client extends EventTarget {
     const [now, last] = [checked.get(person.keyId), checked.get(known?.current)];
     const stale = !!now && !!last && person.keyId !== known.current && (known.keys.has(person.keyId) || now.at < last.at);
     if (stale) return { sub, ...person, keyId: known.current, keys: checked, claimed, stale, settled: true };
-    if (checked.size) this.known.set(sub, { keys: checked, name, current: now ? person.keyId : known?.current });
+    if (checked.size) this.known.set(sub, { keys: checked, name, current: now ? person.keyId : known?.current, until: await this.retire(sub, now && last && person.keyId !== known.current) });
     return { sub, ...person, keys: checked, claimed, settled };
+  }
+  // `until`: how far the conversation went with each key that this person saw being replaced. A key can be replaced because
+  // someone else has it, and whatever is written with it after that is shown with a warning.
+  async retire(sub, replaced) {
+    const { current, keys, until } = this.known.get(sub) ?? {};
+    if (!replaced || until?.[current] !== undefined) return until;
+    const { box } = await this.pair(sub, current, keys.get(current).publicKey);
+    return { ...until, [current]: this.boxes.get(box)?.last ?? (await this.about(sub)).data.boxes?.[box]?.seen ?? 0 };
   }
   // A key belongs to whoever RemiliaNET signed it for first. Everyone sees it after that, so anyone else can only have copied it.
   // The server does not take a key twice; this is in case it does.
@@ -443,8 +454,8 @@ export class Client extends EventTarget {
   async safetyCode(sub) {
     const { person } = await this.person(sub);
     this.keyFor(person);
-    const digest = fromB64(await sha256(`remitalk/v1/safety|${[this.account.keyId, person.keyId].sort().join('|')}`));
-    return Array.from({ length: 6 }, (_, i) => String(((digest[i * 3] << 16) | (digest[i * 3 + 1] << 8) | digest[i * 3 + 2]) % 100_000).padStart(5, '0')).join(' ');
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-512', utf8(`remitalk/v2/safety|${together(this.two(sub, person.keyId))}`)));
+    return Array.from({ length: 12 }, (_, i) => String(digest.slice(i * 5, i * 5 + 5).reduce((sum, byte) => sum * 256 + byte, 0) % 100_000).padStart(5, '0')).join(' ');
   }
 
   // --- slips: what a person tells their own devices, locked. There is one about each person (how far it was read, what was
@@ -479,10 +490,10 @@ export class Client extends EventTarget {
   }
   // The keys this person's other devices already checked are as good as checked here.
   remember() {
-    for (const [sub, { keys, name, current }] of Object.entries(this.book.data.people ?? {})) {
+    for (const [sub, { keys, name, current, until }] of Object.entries(this.book.data.people ?? {})) {
       const mine = this.known.get(sub);
       const all = new Map([...keys, ...(mine?.keys ?? [])]);
-      this.known.set(sub, { keys: all, name: !mine?.name || name?.at > mine.name.at ? name : mine.name, current: mine?.current && (!current || mine.keys.has(current)) ? mine.current : current });
+      this.known.set(sub, { keys: all, name: !mine?.name || name?.at > mine.name.at ? name : mine.name, current: mine?.current && (!current || mine.keys.has(current)) ? mine.current : current, until: { ...until, ...mine?.until } });
     }
   }
   // The book is put up to date when the app opens, and not when someone writes: what the server sees change at the same time
@@ -495,7 +506,7 @@ export class Client extends EventTarget {
     await this.change(this.book, (book) => {
       (book.devices ??= {})[id] = { name: this.deviceName, ear: this.ear };
       book.people ??= {};
-      for (const sub of talked) { const k = this.known.get(sub); if (k) book.people[sub] = { keys: [...k.keys], name: k.name, current: k.current }; }
+      for (const sub of talked) { const k = this.known.get(sub); if (k) book.people[sub] = { keys: [...k.keys], name: k.name, current: k.current, until: k.until }; }
     });
   }
 
@@ -509,9 +520,10 @@ export class Client extends EventTarget {
     const message = { seq, id, data, box, theirKey };
     if (!this.people.get(sub)?.person.keys.has(theirKey)) return { ...message, unchecked: true };
     try {
-      const { from, at, n, k, ...content } = await openMessage(pair.key, message);
+      const { from, at, n, k, once, ...content } = await openMessage(pair, this.own, this.account.keyId, message);
       if (![theirKey, this.account.keyId].includes(from)) throw new Error('someone else');
-      return { ...message, from: from === theirKey ? sub : this.me.sub, at, n, k, ...(content.type === 'deleted' ? { deleted: true } : { content }) };
+      const old = from === theirKey && seq > (this.known.get(sub)?.until?.[theirKey] ?? Infinity);
+      return { ...message, from: from === theirKey ? sub : this.me.sub, at, n, k, once, ...(old && { old }), ...(content.type === 'deleted' ? { deleted: true } : { content }) };
     } catch { return { ...message, broken: true }; }
   }
   // One thing at a time in each box, so that what is loaded never has holes: it goes from `first` to `last`.
@@ -578,13 +590,14 @@ export class Client extends EventTarget {
   async older(sub) { return this.history(sub, (await this.view(sub)).all.length + PAGE); }
   async everything(sub) { return (await this.history(sub, Infinity)).messages; }
 
-  // One at a time in each conversation: the place of each one depends on the one before.
-  send(sub, text, id = toB64(random(12))) {
-    const sent = (this.sending.get(sub) ?? Promise.resolve()).catch(() => {}).then(() => this.deliver(sub, { type: 'text', text }, id));
+  // One at a time in each conversation: the place of each one depends on the one before. `once` tells this message from any
+  // other: if there is no way to know whether it arrived, it can be sent again with the same one.
+  send(sub, text, once = toB64(random(16))) {
+    const sent = (this.sending.get(sub) ?? Promise.resolve()).catch(() => {}).then(() => this.deliver(sub, { type: 'text', text, once }));
     this.sending.set(sub, sent);
     return sent;
   }
-  async deliver(sub, content, id) {
+  async deliver(sub, content) {
     for (let tries = 0; ; tries++) {
       await this.talk();
       const { turn } = this;      // before choosing the key, not after
@@ -595,8 +608,8 @@ export class Client extends EventTarget {
       const box = this.boxesOf(sub).find((b) => b.keyId === person.keyId);
       const { keyId: from } = this.account;
       while (box.first > 1 && ![...box.messages.values()].some((m) => m.from === this.me.sub)) await this.goBack(box);      // to know how many I wrote
-      const data = await lockMessage(box.pair.key, { box: box.box, id }, { ...content, from, ...next([...box.messages.values()], this.me.sub) });
-      const message = { id, data, eraser: await sha256(await this.own.eraser(id)) };
+      const locked = await lockMessage(box.pair, this.own, { ...content, from, ...next([...box.messages.values()], this.me.sub) });
+      const message = { ...locked, eraser: await sha256(await this.own.eraser(content.once)) };
       try {
         const sent = await this.quiet('post', { box: box.box, message, bell: await box.pair.bell(person.keyId), turn });
         return await this.arrived(box, sent);
@@ -619,10 +632,10 @@ export class Client extends EventTarget {
   // For both: what takes its place says that whoever wrote it erased it.
   async erase(sub, id) {
     const box = this.boxesOf(sub).find((b) => b.messages.has(id));
-    const { from, at, n, k } = box?.messages.get(id) ?? {};
+    const { from, at, n, k, once } = box?.messages.get(id) ?? {};
     if (from !== this.me.sub) throw new Error('Only whoever wrote a message can delete it.');
-    const data = await lockMessage(box.pair.key, { box: box.box, id }, { type: 'deleted', from: this.account.keyId, at, n, k });
-    await this.arrived(box, await this.quiet('erase', { box: box.box, id, code: await this.own.eraser(id), data }));
+    const { data } = await lockMessage(box.pair, this.own, { type: 'deleted', from: this.account.keyId, at, n, k }, id);
+    await this.arrived(box, await this.quiet('erase', { box: box.box, id, code: await this.own.eraser(once), data }));
   }
   // Notes about each box of a person. `last` is how far it goes now.
   async mark(sub, work) { return this.change(await this.about(sub), (about) => { about.boxes ??= {}; work(about, (run) => { for (const { box, last } of this.boxesOf(sub)) if (last || about.boxes[box]) run(about.boxes[box] ??= {}, last); }); }); }
@@ -664,7 +677,7 @@ export class Client extends EventTarget {
       for (const [sub, { person }] of this.people) {
         const key = !person.gone && !person.stale && person.keys.get(person.keyId);
         if (!key || (await this.about(sub)).data.blocked) continue;
-        const code = await (await this.pair(person.keyId, key.publicKey)).bell(this.account.keyId);
+        const code = await (await this.pair(sub, person.keyId, key.publicKey)).bell(this.account.keyId);
         wanted.set(await bellOf(code), code);
       }
     }
@@ -680,7 +693,7 @@ export class Client extends EventTarget {
   // Takes down bells: those of one device, or of all of this person's.
   async unhook(ear, subs = [...this.people.keys()]) {
     const [bells, ears] = [[], ear ? [ear] : [...new Set([this.ear, ...Object.values(this.book.data.devices ?? {}).map((d) => d.ear)])]];
-    for (const sub of subs) for (const [id, { publicKey }] of this.people.get(sub).person.keys) bells.push(await bellOf(await (await this.pair(id, publicKey)).bell(this.account.keyId)));
+    for (const sub of subs) for (const [id, { publicKey }] of this.people.get(sub).person.keys) bells.push(await bellOf(await (await this.pair(sub, id, publicKey)).bell(this.account.keyId)));
     const slots = (await Promise.all(ears.map((e) => this.slots(bells.sort(), e)))).flat();
     for (let i = 0; i < slots.length; i += 200) await this.quiet('unhook', { bells: slots.slice(i, i + 200) });
   }

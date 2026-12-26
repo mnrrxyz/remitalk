@@ -1,11 +1,12 @@
 // The keys, and what locks a message.
 //
 // Two people's account keys give both of them the same secret, and nobody else. Everything they share comes out of it: the
-// key that locks their messages, and the address of the box where the server keeps them. The reader knows a message came
-// from the other person, since only the two of them can lock like that and it was not the reader. The reader cannot prove
-// it to anyone else, since the reader could have locked it too. That is on purpose.
+// key that locks their messages, and the address of the box where the server keeps them. Only the two of them can lock like
+// that, so each message also carries a mark that only its writer can make, and that only its writer can check: with it, nobody
+// writes as someone else on that person's own devices. The reader knows a message came from the other person, since it was not
+// the reader. The reader cannot prove it to anyone else, since the reader could have locked it too. That is on purpose.
 
-import { fromB64, must, random, toB64, toText, utf8 } from './bytes.js';
+import { fromB64, must, random, sha256, toB64, toText, utf8 } from './bytes.js';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 const ECDSA = { name: 'ECDSA', namedCurve: 'P-256' };
@@ -46,10 +47,14 @@ const use = (name) => ({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32)
 const lockFor = (secret, name) => crypto.subtle.deriveKey(use(name), secret, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 const codeFor = async (secret, name) => toB64(await crypto.subtle.deriveBits(use(name), secret, 128));
 
+// Two people, each a [sub, keyId], in an order that does not depend on who is asking.
+export const together = (two) => JSON.stringify(two.map((one) => JSON.stringify(one)).sort());
+
 // What two people share. `box` is where the server keeps their messages: it looks like chance, and nobody else can work it
-// out, not even knowing who the two are. `bell(keyId)` calls the devices of one of them: see bells.js.
-export async function pairOf(myPrivateKey, theirPublicKey, keyIds) {
-  const [secret, both] = [await secretWith(myPrivateKey, theirPublicKey), [...keyIds].sort().join('|')];
+// out, not even knowing who the two are. `bell(keyId)` calls the devices of one of them: see bells.js. It comes from their keys
+// and also from their accounts: the same key in another account would lead somewhere else.
+export async function pairOf(myPrivateKey, theirPublicKey, two) {
+  const [secret, both] = [await secretWith(myPrivateKey, theirPublicKey), together(two)];
   const [key, box] = await Promise.all([lockFor(secret, `message|${both}`), codeFor(secret, `box|${both}`)]);
   return { key, box, bell: (keyId) => codeFor(secret, `bell|${both}|${keyId}`) };
 }
@@ -60,7 +65,10 @@ export const loginCode = async (privateJwk, publicKey, ticket, keyId) => codeFor
 // What a person shares only with their own devices: the account key with itself.
 export async function ownOf(myPrivateKey, myPublicKey) {
   const secret = await secretWith(myPrivateKey, myPublicKey);
-  return { key: await lockFor(secret, 'slip'), address: (what) => codeFor(secret, `slip|${what}`), eraser: (id) => codeFor(secret, `erase|${id}`) };
+  return {
+    key: await lockFor(secret, 'slip'), address: (what) => codeFor(secret, `slip|${what}`),
+    eraser: (once) => codeFor(secret, `erase|${once}`), mark: async (box, id, said) => codeFor(secret, `mark|${box}|${id}|${await sha256(said)}`),
+  };
 }
 
 // --- locking. `outside` is not locked, but it is sealed: with any of it changed, the box does not open. Lengths are rounded
@@ -80,13 +88,26 @@ async function open(key, outside, data) {
   } catch { throw new Error('this does not open'); }
 }
 
-// A message says inside who wrote it (`from`, a keyId), when (`at`), and its place (`n` and `k`: see order.js).
+// A message says inside who wrote it (`from`, a keyId), when (`at`), its place (`n` and `k`: see order.js), and something made
+// up for it (`once`). Its name (`id`) is a hash of all that, so not even its writer can change it later and have it pass for the
+// same one. Whoever only sees the name cannot try words until one fits, because of `once`.
+// Deleting is the exception: what takes the place of a message keeps its name, and can say nothing but that it was deleted.
+// `own`, from ownOf, makes the mark of whoever writes, and checks the marks of whatever says it was written by `me`, a keyId.
 const whole = (x) => Number.isSafeInteger(x) && x > 0;
-export const lockMessage = (key, { box, id }, content) => lock(key, ['message', box, id], content, 256);
-export async function openMessage(key, { box, id, data }) {
-  const content = await open(key, ['message', box, id], data);
-  must(typeof content?.type === 'string' && typeof content.from === 'string' && [content.at, content.n, content.k].every(whole), 'unknown message');
-  return content;
+const nameFor = (box, said) => sha256(`${TALK}name|${box}|${said}`);
+export async function lockMessage({ key, box }, own, content, id) {
+  const said = JSON.stringify(content);
+  id ??= await nameFor(box, said);
+  return { id, data: await lock(key, ['message', box, id], { said, mark: await own.mark(box, id, said) }, 512) };
+}
+export async function openMessage({ key, box }, own, me, { id, data }) {
+  const { said, mark } = await open(key, ['message', box, id], data);
+  must(typeof said === 'string', 'unknown message');
+  const { type, from, at, n, k, ...rest } = JSON.parse(said);
+  must(typeof type === 'string' && typeof from === 'string' && [at, n, k].every(whole), 'unknown message');
+  must(type === 'deleted' || id === (await nameFor(box, said)), 'this was changed after it was sent');
+  must(from !== me || mark === (await own.mark(box, id, said)), 'someone else wrote this');
+  return { type, from, at, n, k, ...(type !== 'deleted' && rest) };
 }
 // A slip is a note to one's own devices. The version is sealed, so an old one cannot pass for a new one.
 export const lockSlip = (key, { address, version }, content, block) => lock(key, ['slip', address, version], content, block);
