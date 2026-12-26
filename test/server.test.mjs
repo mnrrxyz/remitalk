@@ -116,6 +116,20 @@ given('delete for both, hide for one, block without telling', async (w) => {
   assert.deepEqual(texts(await b.history(toA)), []);
 });
 
+given('the search finds people who are in, by part of the handle, and nobody else', async (w) => {
+  const a = await w.join('fulano');
+  await w.join('mengana', a);
+  await w.join('perengano', a);
+  const out = w.device(a.keys);
+  await out.start();
+  await w.login(out, 'zutano');
+  const found = async (text) => (await a.ask('search', { text })).map((f) => f.person.handle);
+  assert.deepEqual(await found('ENGAN'), ['mengana', 'perengano']);
+  assert.deepEqual(await found('~meng'), ['mengana']);
+  for (const nothing of ['zutano', 'fulano', 'm', '', '%%', '__', "' OR 1=1 --"]) assert.deepEqual(await found(nothing), [], nothing);
+  await assert.rejects(out.ask('search', { text: 'men' }), /by invitation/);
+});
+
 given('a retry does not send twice', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);

@@ -14,7 +14,7 @@ body { background: var(--back); color: var(--ink); font: 15px/20px var(--type); 
 }
 #app.alone { place-items: center; }
 #app.alone .win { width: min(100%, 360px); height: auto; max-height: 100%; }
-@media (min-width: 760px) { #app.two { grid-template-columns: 310px minmax(0, 1fr); padding: 26px 22px 34px; } }
+@media (min-width: 760px) { .bar.chat { padding-left: 14px; } .bar.chat > .icon { display: none; } #app.two { grid-template-columns: 310px minmax(0, 1fr); padding: 26px 22px 34px; } }
 @media (max-width: 759px) { #app.two > .win:first-child:not(:last-child) { display: none; } }
 
 .win { min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 3px rgb(0 0 0 / .14); overflow: hidden; }
@@ -66,7 +66,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .cut.new { color: var(--mark); } .cut.new::before, .cut.new::after { border-color: var(--mark); opacity: .45; }
 .told { padding: 8px 20px; text-align: center; font-style: italic; font-size: 13px; color: var(--soft); }
 .said { display: flex; margin-top: 4px; } .said.first { margin-top: 12px; } .said.mine { justify-content: flex-end; }
-.bubble { max-width: 82%; padding: 6px 10px; background: #fff; border: 1.5px solid var(--line); border-radius: 6px; box-shadow: 0 2px 0 rgb(0 0 0 / .18); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.bubble { max-width: 82%; padding: 6px 10px; background: #fff; border: 1.5px solid var(--line); border-radius: 6px; box-shadow: 0 2px 0 rgb(0 0 0 / .18); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; transition: scale .12s; }
+.bubble.held { scale: 1.03; border-color: var(--title); }
+/* On a touch screen, holding opens the menu instead of selecting text. */
+@media (pointer: coarse) { .bubble { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } }
+.menu { position: fixed; z-index: 9; min-width: 190px; display: grid; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); overflow: hidden; }
+.menu button { all: unset; box-sizing: border-box; cursor: pointer; padding: 11px 16px; border-bottom: 1px solid #ddd; } .menu button:last-child { border: 0; } .menu button:is(:hover, :focus-visible) { background: #eeeef7; } .menu .danger { color: var(--bad); }
+@media (pointer: coarse) { .menu button { padding: 14px 18px; font-size: 16px; } }
 .mine .bubble { background: hsl(var(--h) 70% 94%); border-color: hsl(var(--h) 30% 72%); }
 .bubble.gone { font-style: italic; color: var(--soft); box-shadow: none; background: transparent; border-style: dashed; }
 .under { margin: 5px 0 4px; font-size: 12px; line-height: 16px; color: var(--soft); display: flex; gap: 12px; } .under.mine { justify-content: flex-end; } .under button { all: unset; cursor: pointer; color: var(--title); text-decoration: underline; text-underline-offset: 2px; } .under .wrong { color: var(--bad); text-decoration: none; }

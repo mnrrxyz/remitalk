@@ -47,10 +47,14 @@ async function person(handle, { context, keys = true } = {}) {
   const size = (width, height) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width < 760 });
   const shot = async (name) => { if (!process.env.SHOTS) return; await wait(120); const { data } = await call('Page.captureScreenshot'); await writeFile(join(process.env.SHOTS, `${name}.png`), Buffer.from(data, 'base64')); };
   const visit = async () => { await call('Page.navigate', { url: `http://${handle}.localhost:3000/` }); await until(`!!document.querySelector('.win')`, 'a screen'); };
+  const tapRow = async (name) => { const found = `[...document.querySelectorAll('.row')].find((r) => r.textContent.includes(${JSON.stringify(name)}))`; await until(`!!${found}`, `row ${name}`); await js(`${found}.click()`); await until(`!!document.querySelector('.bar .who .chip')`, 'the conversation'); };
+  const where = (words) => js(`(() => { const r = [...document.querySelectorAll('.bubble')].find((b) => b.textContent === ${JSON.stringify(words)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  const mouse = (type, at, button) => call('Input.dispatchMouseEvent', { type, ...at, button, clickCount: 1 });
+  const touch = (type, at) => call('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] });
   const said = () => js(`[...document.querySelectorAll('#talk .bubble')].map((b) => (b.parentElement.classList.contains('mine') ? '> ' : '< ') + b.textContent)`);
   await size(390, 780);
   await visit();
-  return { call, js, until, sees, tap, type, say, size, shot, visit, said, text, context: { browserContextId }, sessionId };
+  return { call, js, until, sees, tap, tapRow, type, say, size, shot, visit, said, text, where, mouse, touch, context: { browserContextId }, sessionId };
 }
 
 const step = (text) => console.log(`ok  ${text}`);
@@ -91,15 +95,13 @@ try {
 
   await mengana.tap('Find a friend');
   await mengana.type('~zutano');
-  await mengana.tap('Find');
   await mengana.sees('~zutano is not here yet');
-  await mengana.shot('5-find');
   await mengana.type('nobodyatall');
-  await mengana.tap('Find');
   await mengana.sees('Nobody has that handle');
-  await mengana.type('Fulano');
-  await mengana.tap('Find');
-  await mengana.tap('Write');
+  await mengana.type('LAN');
+  await mengana.sees('~fulano');
+  await mengana.shot('5-find');
+  await mengana.tapRow('Fulano');
   await mengana.until(`!!document.querySelector('.bar .who .chip')`, 'chat header');
   for (const words of ['did you see the new beetle', 'i have caught four already']) await mengana.say(words);
   await mengana.until(`document.querySelectorAll('#talk .bubble').length === 2 && !document.querySelector('#talk .wrong')`, 'two sent');
@@ -108,7 +110,7 @@ try {
   await fulano.visit();
   await fulano.until(`document.querySelector('.num')?.textContent === '2'`, 'two unread');
   await fulano.shot('6-list');
-  await fulano.js(`document.querySelector('.row').click()`);
+  await fulano.tapRow('Mengana');
   await fulano.sees('i have caught four already');
   await fulano.say('four??');
   await fulano.say('i have been hunting since this morning and i got one ladybug <b>not bold</b>');
@@ -118,10 +120,49 @@ try {
   assert.equal(await fulano.js(`document.querySelectorAll('#talk time').length`) <= 4, true);
   step('answers arrive by themselves, as plain text, with one time per minute');
 
-  await mengana.js(`[...document.querySelectorAll('.bubble')].find((b) => b.textContent.startsWith('did you')).click()`);
+  const menu = (p) => p.js(`[...document.querySelectorAll('.menu button')].map((b) => b.textContent)`);
+  let at = await mengana.where('i have caught four already');
+  await mengana.mouse('mousePressed', at, 'left');
+  await mengana.mouse('mouseReleased', at, 'left');
+  assert.deepEqual(await menu(mengana), []);
+  await mengana.mouse('mousePressed', at, 'right');
+  await mengana.mouse('mouseReleased', at, 'right');
+  assert.deepEqual(await menu(mengana), ['Copy', 'Delete for both']);
+  await mengana.shot('7b-menu');
+  await mengana.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+  assert.deepEqual(await menu(mengana), []);
+  at = await mengana.where('four??');
+  await mengana.mouse('mousePressed', at, 'right');
+  await mengana.mouse('mouseReleased', at, 'right');
+  assert.deepEqual(await menu(mengana), ['Copy']);
+  await mengana.mouse('mousePressed', { x: 5, y: 300 }, 'left');
+  await mengana.mouse('mouseReleased', { x: 5, y: 300 }, 'left');
+  assert.deepEqual(await menu(mengana), []);
+  step('a right click opens the menu of a message; a plain click does not');
+
+  await mengana.call('Page.bringToFront');      // Chrome slows down the clocks of pages behind
+  await mengana.call('Emulation.setTouchEmulationEnabled', { enabled: true });
+  at = await mengana.where('did you see the new beetle');
+  await mengana.touch('touchStart', at);
+  await wait(150);
+  await mengana.touch('touchEnd');
+  await wait(450);
+  assert.deepEqual(await menu(mengana), []);
+  await mengana.touch('touchStart', at);
+  await mengana.touch('touchMove', { x: at.x, y: at.y - 30 });
+  await wait(600);
+  assert.deepEqual(await menu(mengana), []);
+  await mengana.touch('touchEnd');
+  at = await mengana.where('did you see the new beetle');
+  await mengana.touch('touchStart', at);
+  await wait(600);
+  await mengana.touch('touchEnd');
+  assert.deepEqual(await menu(mengana), ['Copy', 'Delete for both']);
   await mengana.tap('Delete for both');
+  await mengana.tap('Tap again to delete');
   await fulano.sees('Message deleted');
-  step('a deleted message disappears for both');
+  await mengana.call('Emulation.setTouchEmulationEnabled', { enabled: false });
+  step('press and hold opens it on a phone, a short touch or a scroll does not; deleting works for both');
 
   await fulano.js(`document.querySelector('.bar .who').click()`);
   await fulano.sees('collects beetles');
@@ -135,6 +176,10 @@ try {
   assert.equal(await code(fulano), await code(mengana));
   step('both see the same safety code');
 
+  await fulano.visit();
+  await fulano.sees('Mengana');
+  assert.equal(await fulano.js(`!!document.querySelector('.notice')`), false);
+  await fulano.js(`localStorage.setItem('since', Date.now() - 86_400_000)`);
   await fulano.visit();
   await fulano.tap('Save it');
   await fulano.sees('REMITALK-');
@@ -153,7 +198,7 @@ try {
   await laptop.tap('Open with the backup key');
   await laptop.sees('one ladybug');
   await laptop.size(1000, 640);
-  await laptop.js(`document.querySelector('.row').click()`);
+  await laptop.tapRow('Mengana');
   await laptop.until(`document.querySelectorAll('#talk .bubble').length === 4`, 'the whole conversation');
   await laptop.shot('11-desktop');
   step('a new device opens the same messages with the backup key');
@@ -173,10 +218,10 @@ try {
   await lost.tap('Create passkey');
   await lost.sees('Locked with an old key');
   await fulano.visit();
-  await fulano.js(`document.querySelector('.row').click()`);
+  await fulano.tapRow('Mengana');
   await fulano.sees('Mengana started over with a new key');
   await fulano.say('new phone?');
-  await lost.js(`document.querySelector('.row').click()`);
+  await lost.tapRow('Fulano');
   await lost.sees('new phone?');
   await lost.sees('locked with a key you no longer have');
   await fulano.shot('13-started-over');

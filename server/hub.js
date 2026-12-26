@@ -212,6 +212,14 @@ const ASKS = {
     const account = this.row(`SELECT sub FROM accounts WHERE user_id = ? AND status = 'in' AND vault IS NOT NULL`, profile.userId);
     return { profile, person: account ? this.person(account.sub) : null };
   }],
+  // People already here whose handle contains what was typed.
+  search: ['talker', async function (session, { text }) {
+    const typed = String(text ?? '').trim().replace(/^~/, '');
+    if (typed.length < 2 || typed.length > 60) return [];
+    const like = `%${typed.replace(/[\\%_]/g, '\\$&')}%`;
+    const found = this.rows(`SELECT sub, handle FROM accounts WHERE status = 'in' AND vault IS NOT NULL AND sub != ? AND handle LIKE ? ESCAPE '\\' ORDER BY length(handle), handle LIMIT 20`, session.sub, like);
+    return Promise.all(found.map(async ({ sub, handle }) => ({ person: { sub, handle }, profile: await this.profile(handle).catch(() => null) })));
+  }],
   person: ['reader', async function (session, { sub }) {
     const around = session.account.status === 'in' && this.row(`SELECT 1 FROM accounts WHERE sub = ? AND status = 'in'`, String(sub));
     need(sub === session.sub || around || this.others(session.sub).includes(sub), 'That person is not here.');

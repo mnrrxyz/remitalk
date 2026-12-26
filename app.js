@@ -167,7 +167,7 @@ const offline = () => h('p', { className: 'offline', hidden: state.up, role: 'st
 
 function list() {
   const { chats, view } = state;
-  const remind = chats.length > 0 && !state.ways.includes('backup') && Date.now() > Number(localStorage.getItem('later') ?? 0);
+  const remind = chats.length > 0 && !state.ways.includes('backup') && timeToRemind();
   const wrong = problem();
   return win(
     top('私信', 'Messages', client.me.status === 'in' && button('+', () => go({ name: 'find' }), { className: 'btn icon', 'aria-label': 'Find a friend' }), button('⚙︎', () => go({ name: 'settings' }), { className: 'btn icon', 'aria-label': 'Settings' })),
@@ -180,6 +180,12 @@ function list() {
     h('span', { className: 'last' }, h('span', {}, `${c.last.from === client.me.sub ? 'you: ' : ''}${gist(c.last)}`), c.unread > 0 && h('i', { className: 'num' }, String(c.unread)))))
       : h('div', { className: 'empty' }, 'No messages yet. Write to a friend.', button('Find a ~handle', () => go({ name: 'find' })))));
 }
+// Not with the first message: after a few of them, or the next day.
+function timeToRemind() {
+  if (!localStorage.getItem('since')) localStorage.setItem('since', Date.now());
+  const settled = Number(localStorage.getItem('sent') ?? 0) >= 8 || Date.now() - Number(localStorage.getItem('since')) > 20 * 3_600_000;
+  return settled && Date.now() > Number(localStorage.getItem('later') ?? 0);
+}
 async function refreshList() {
   state.chats = await client.chats();
   if (root.className === 'two') root.firstChild.replaceWith(list());
@@ -187,17 +193,36 @@ async function refreshList() {
 
 const views = {
   find() {
-    const [result, wrong] = [h('div', { className: 'words' }), problem()];
-    const typed = h('input', { className: 'field', placeholder: '~handle', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, 'aria-label': 'Handle' });
-    const look = button('Find', act(async () => {
-      result.replaceChildren();
-      const found = await client.find(typed.value);
-      const mine = found.person?.sub === client.me.sub;
-      result.replaceChildren(card(found), ...(mine ? [h('p', {}, 'That is you.')] : found.person ? [button('Write', () => go({ name: 'chat', with: found.person.sub }), { className: 'btn big' })]
-        : [h('p', {}, `~${found.profile.handle} is not here yet.`), (() => { const b = button('Copy invite link', () => copy(location.origin, b), { className: 'btn big' }); return b; })()]));
-    }, wrong));
-    typed.addEventListener('keydown', (e) => { if (e.key === 'Enter') look.click(); });
-    const view = win(topBack('搜索', 'Find a friend'), h('div', { className: 'write' }, typed, look), h('div', { className: 'scroll' }, wrong, result));
+    const [results, wrong] = [h('div', { className: 'scroll dots' }), problem()];
+    const typed = h('input', { className: 'field', placeholder: 'Find a ~handle', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, enterKeyHint: 'search', 'aria-label': 'Find a ~handle' });
+    const open = (handle) => act(async () => go({ name: 'chat', with: (await client.find(handle)).person.sub }), wrong);
+    const line = (who) => h('button', { type: 'button', className: 'row', onclick: open(who.person.handle) }, face(who), h('span', {}, chip(who)), h('span'), h('span', { className: 'last' }, h('span', {}, `~${who.person.handle}`)));
+    const note = (...words) => h('div', { className: 'empty' }, ...words);
+    let turn = 0;
+    async function look() {
+      const mine = ++turn;
+      const text = typed.value.trim().replace(/^~/, '').toLowerCase();
+      wrong.replaceChildren();
+      if (text.length < 2) return results.replaceChildren();
+      const here = await client.ask('search', { text }).catch((error) => { wrong.replaceChildren(error.message); return []; });
+      if (mine !== turn) return;
+      // Friends are also found by the name they show, which can be anything.
+      const known = state.chats.filter((c) => c.person && c.profile?.name.toLowerCase().includes(text) && !here.some((w) => w.person.sub === c.with));
+      const all = [...here, ...known];
+      fill(results, all.map(line));
+      if (all.some((w) => w.person.handle.toLowerCase() === text)) return;
+      await new Promise((r) => setTimeout(r, 500));     // then, whether that handle exists on RemiliaNET
+      if (mine !== turn) return;
+      const { profile, person } = await client.find(text).catch(() => ({}));
+      if (mine !== turn) return;
+      if (person?.sub === client.me.sub) results.append(note('That is you.'));
+      else if (profile && !person) { const b = button('Copy invite link', () => copy(location.origin, b)); results.append(h('div', { className: 'group' }, h('div', {}, card({ profile }), b), h('small', {}, `~${profile.handle} is not here yet.`))); }
+      else if (!all.length) results.append(note('Nobody has that handle.'));
+    }
+    let pause;
+    typed.addEventListener('input', () => { clearTimeout(pause); pause = setTimeout(look, 150); });
+    typed.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { const rows = results.querySelectorAll('.row'); if (rows.length === 1) rows[0].click(); } });
+    const view = win(topBack('搜索', 'Find a friend'), h('div', { className: 'write' }, typed), wrong, results);
     view.addEventListener('shown', () => typed.focus());
     return view;
   },
@@ -259,6 +284,53 @@ async function exportChats(subs) {
   save(`remitalk-${new Date().toISOString().slice(0, 10)}.txt`, parts.join('\n\n'));
 }
 
+// --- the menu of a message: right click, or press and hold
+let closeMenu = () => {};
+function openMenu(bubble, at, items) {
+  closeMenu();
+  const menu = h('div', { className: 'menu', role: 'menu' }, items);
+  bubble.classList.add('held');
+  document.body.append(menu);
+  const [w, height, edge] = [menu.offsetWidth, menu.offsetHeight, 8];
+  menu.style.left = `${Math.max(edge, Math.min(at.x, innerWidth - w - edge))}px`;
+  menu.style.top = `${at.y + height + edge > innerHeight ? Math.max(edge, at.y - height) : at.y}px`;
+  const away = (e) => { if (!menu.contains(e.target)) { e.preventDefault(); e.stopPropagation(); closeMenu(); } };
+  const keys = (e) => {
+    const all = [...menu.children];
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeMenu(); } else if (step) { e.preventDefault(); all.at((all.indexOf(document.activeElement) + step) % all.length).focus(); }
+  };
+  const before = document.activeElement;
+  const gone = new AbortController();
+  closeMenu = () => { gone.abort(); menu.remove(); bubble.classList.remove('held'); closeMenu = () => {}; before?.focus?.({ preventScroll: true }); };
+  addEventListener('pointerdown', away, { capture: true, signal: gone.signal });
+  addEventListener('keydown', keys, { capture: true, signal: gone.signal });
+  for (const type of ['resize', 'blur', 'popstate', 'wheel']) addEventListener(type, () => closeMenu(), { signal: gone.signal });
+  menu.firstChild.focus({ preventScroll: true });
+}
+const HOLD = 420;
+function holdable(bubble, items) {
+  let timer;
+  let from;
+  const stop = () => clearTimeout(timer);
+  bubble.addEventListener('contextmenu', (e) => {
+    if (getSelection().toString() && e.pointerType === 'mouse') return;      // with text selected, the browser's own menu
+    e.preventDefault();
+    stop();
+    if (!bubble.classList.contains('held')) openMenu(bubble, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : bubble.getBoundingClientRect(), items());
+  });
+  // iPhone does not turn a long press into a right click.
+  bubble.addEventListener('touchstart', (e) => {
+    if (e.touches.length > 1) return stop();
+    from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    timer = setTimeout(() => { navigator.vibrate?.(8); openMenu(bubble, from, items()); }, HOLD);
+  }, { passive: true });
+  bubble.addEventListener('touchmove', (e) => { if (Math.hypot(e.touches[0].clientX - from.x, e.touches[0].clientY - from.y) > 9) stop(); }, { passive: true });
+  bubble.addEventListener('touchend', (e) => { stop(); if (bubble.classList.contains('held')) e.preventDefault(); });
+  bubble.addEventListener('touchcancel', stop);
+  return bubble;
+}
+
 // --- a conversation
 function chatView(sub) {
   const talk = h('div', { className: 'scroll dots talk', id: 'talk' });
@@ -266,10 +338,11 @@ function chatView(sub) {
   const input = h('textarea', { className: 'field', rows: 1, placeholder: 'Message', maxLength: 4000, 'aria-label': 'Message' });
   const sendIt = button('Send', () => write());
   const foot = h('div', { className: 'write' }, input, sendIt);
-  const here = { sub, who: null, messages: [], waiting: [], more: false, newFrom: null, picked: null };
+  const here = { sub, who: null, messages: [], waiting: [], more: false, newFrom: null };
   state.chat = here;
 
   function paint(stay) {
+    closeMenu();
     const [height, at] = [talk.scrollHeight, talk.scrollTop];
     const [parts, mine] = [[], client.me.sub];
     const all = [...here.messages, ...here.waiting];
@@ -285,11 +358,11 @@ function chatView(sub) {
       const [own, next] = [m.from === mine, all[i + 1]];
       const odd = m.deleted || m.broken;
       parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, hue: own ? here.hue : undefined },
-        h('div', { className: `bubble ${odd ? 'gone' : ''}`, onclick: () => { if (!getSelection().toString() && m.seq && !odd) { here.picked = here.picked === m.id ? null : m.id; paint(true); } } }, odd ? `${gist(m)}${m.broken ? '. Do not trust it.' : ''}` : gist(m))));
-      if (here.picked === m.id) {
-        const c = h('button', { type: 'button', onclick: () => copy(m.content.text, c) }, 'Copy');
-        parts.push(h('div', { className: `under ${own ? 'mine' : ''}` }, c, own && h('button', { type: 'button', onclick: async () => { here.picked = null; await client.ask('erase', { with: sub, id: m.id }); } }, 'Delete for both')));
-      }
+        odd ? h('div', { className: 'bubble gone' }, `${gist(m)}${m.broken ? '. Do not trust it.' : ''}`)
+          : holdable(h('div', { className: 'bubble', tabIndex: 0 }, gist(m)), () => real([
+            h('button', { type: 'button', role: 'menuitem', onclick: () => { navigator.clipboard.writeText(m.content.text); closeMenu(); } }, 'Copy'),
+            own && m.seq && Object.assign(sure('Delete for both', 'Tap again to delete', async () => { closeMenu(); await client.ask('erase', { with: sub, id: m.id }); }), { className: 'danger', role: 'menuitem' }),
+          ]))));
       if (m.failed) parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'not sent · retry')));
       else if (!next || next.from !== m.from || clock(next.at) !== clock(m.at)) parts.push(h('div', { className: `under ${own ? 'mine' : ''}` }, h('time', {}, clock(m.at))));
       previous = m;
@@ -311,7 +384,7 @@ function chatView(sub) {
   async function deliver(m) {
     m.failed = false;
     paint();
-    try { add(await client.send(sub, m.content.text, m.id)); } catch (error) { m.failed = true; if (!/connection/i.test(error.message)) talk.append(h('div', { className: 'told wrong' }, error.message)); }
+    try { add(await client.send(sub, m.content.text, m.id)); localStorage.setItem('sent', Number(localStorage.getItem('sent') ?? 0) + 1); } catch (error) { m.failed = true; if (!/connection/i.test(error.message)) talk.append(h('div', { className: 'told wrong' }, error.message)); }
     paint();
     refreshList();
   }
@@ -353,7 +426,7 @@ function chatView(sub) {
     paint('top');
   });
   Object.assign(here, { paint, add, load, seen });
-  const view = win(h('header', { className: 'bar back' }, back(), head), offline(), talk, foot);
+  const view = win(h('header', { className: 'bar back chat' }, back(), head), offline(), talk, foot);
   view.addEventListener('shown', () => { load(); if (matchMedia('(pointer: fine)').matches) input.focus(); });
   return view;
 }
