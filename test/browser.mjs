@@ -128,8 +128,18 @@ try {
   await phone.until(`!document.querySelector('[data-do="session"]').disabled`, 'second login');
   await phone.click('session');
   await phone.until(`document.querySelector('#session .state').textContent.includes('did log you out')`, 'session');
-  assert.deepEqual((await phone.report()).session, { renews: true, proof_can_log_you_out: true });
+  assert.deepEqual((await phone.report()).session, { renews: true, renews_twice: true, proof_can_log_you_out: true });
   step('the session test notices when a proof can log someone out');
+
+  const imitation = await openPage((await send('Target.createBrowserContext')).browserContextId, PAGE);
+  assert.equal(await imitation.js(`document.querySelector('#pretending').hidden`), true);
+  await imitation.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1' });
+  await imitation.reload();
+  assert.equal(await imitation.js(`document.querySelector('#pretending').hidden`), false);
+  assert.equal((await imitation.report()).device.really, 'a computer imitating a phone');
+  await imitation.click('subscribe');
+  await imitation.until(`document.querySelector('#notices .state').textContent.includes('Home Screen first')`, 'install first');
+  step('a computer imitating an iPhone is found out, and an iPhone is told to install first');
 
   const returned = await openPage(undefined, `${PAGE}?code=x&state=not-mine`);
   assert.match(await returned.state('login'), /not where the login started/);

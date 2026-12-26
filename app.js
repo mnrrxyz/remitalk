@@ -8,6 +8,9 @@ const CALLBACK = `${location.origin}/callback`;
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isApplePhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
+// A desktop browser can wear a phone's name (Chrome's device mode does). What it measures is still the computer.
+const pretending = /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.vendor.startsWith('Apple');
+
 const $ = (selector) => document.querySelector(selector);
 const button = (name) => $(`[data-do="${name}"]`);
 const saved = {
@@ -31,7 +34,7 @@ function draw() {
   $('#summary').textContent = JSON.stringify({ build: BUILD, device, ...report }, null, 2);
 }
 const browser = navigator.userAgent.match(/(?:iPhone OS|Android|Mac OS X|Windows NT) [\d_.]+|(?:Version|Chrome|Firefox|CriOS|FxiOS|EdgA?|SamsungBrowser)\/\d+(?:\.\d+)?/g) ?? [];
-const device = { browser: browser.join(', '), installed: installed() };
+const device = { browser: browser.join(', '), ...(pretending && { really: 'a computer imitating a phone' }), installed: installed() };
 
 // --- private key: lives in IndexedDB, survives the trip to remilia.net, cannot be exported
 function keys(mode, work) {
@@ -119,9 +122,10 @@ function takeLink() {
 
 // --- 3. notifications
 async function subscribe() {
-  if (!('PushManager' in window)) {
+  if (isApplePhone && !installed()) throw new Error('Add this page to your Home Screen first, then open it from there.');
+  if (!('PushManager' in window && 'Notification' in window)) {
     note('notifications', { available: false });
-    throw new Error(isApplePhone && !installed() ? 'Add this page to your Home Screen first, then open it from there.' : 'This browser has no notifications.');
+    throw new Error('This browser has no notifications.');
   }
   const permission = await Notification.requestPermission();
   note('notifications', { available: true, permission });
@@ -149,12 +153,12 @@ async function session() {
     return response.ok;
   };
   const proof = tokens.id_token;
-  const renewed = await renew();
-  if (!renewed) { note('session', { renews: false }); throw new Error('The login did not renew.'); }
+  // Twice: if the second one failed on its own, the last one would prove nothing.
+  if (!(await renew() && await renew())) { note('session', { renews: false }); throw new Error('The login did not renew twice in a row, so this test says nothing.'); }
   // What a contact holding your proof could do: a request without your cookies, from anywhere.
   await fetch(`${OIDC}/logout`, { method: 'POST', mode: 'no-cors', credentials: 'omit', body: new URLSearchParams({ id_token_hint: proof }) });
   const alive = await renew();
-  note('session', { renews: true, proof_can_log_you_out: !alive });
+  note('session', { renews: true, renews_twice: true, proof_can_log_you_out: !alive });
   say('session', alive ? 'The login renews, and the proof cannot log you out.' : 'The login renews, but someone holding your proof could log you out: it did log you out.', alive ? 'good' : 'bad');
 }
 
@@ -203,6 +207,7 @@ for (const [name, [section, run]] of Object.entries(actions)) {
   });
 }
 
+$('#pretending').hidden = !pretending;
 $('#install').hidden = !(isApplePhone && !installed());
 takeLink();
 draw();
