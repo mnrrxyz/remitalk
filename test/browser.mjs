@@ -72,6 +72,9 @@ try {
   };
 
   const [fulano, mengana] = await Promise.all([person('fulano'), person('mengana')]);
+  assert.deepEqual(await mengana.js(`(async () => { await document.fonts.load('15px Remilia-Mincho'); const b = document.querySelector('.remilia-login'); const m = b.querySelector('img'); const s = getComputedStyle(b);
+    return [b.textContent, m.naturalWidth > 0, m.offsetWidth >= 20, document.fonts.check('15px Remilia-Mincho'), s.fontFamily.includes('Remilia-Mincho'), b.offsetHeight, b.offsetWidth <= 320, s.borderRadius]; })()`),
+  ['Log in with RemiliaNET', true, true, true, true, 40, true, '8px']);
   await mengana.shot('1-login');
   await Promise.all([fulano, mengana].map((p) => p.tap('Log in with RemiliaNET')));
   await fulano.sees('One more tap');

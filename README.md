@@ -78,6 +78,7 @@ people in, and `http://mengana.localhost:3000`.
 | `client.js`, `store.js` | What the app does, and where a browser keeps its keys |
 | `proof.js`, `keys.js`, `vault.js`, `bytes.js` | Whose key it is, messages, the vault |
 | `callback.html`, `callback.js` | Where RemiliaNET sends people back |
+| `brand/` | RemiliaNET's login button, from its [login kit](https://docs.remilia.net/brand/login-button), unchanged. The typeface is under the SIL Open Font License |
 | `server/` | The server: `worker.js` on Cloudflare, `node.mjs` on a computer |
 | `test/` | The checks, and the stand-in for RemiliaNET |
 | `tools/` | Local server, icon drawing, sender of a test notice |

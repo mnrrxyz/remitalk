@@ -31,6 +31,9 @@ function h(tag, props = {}, ...children) {
 function real(children) { return children.flat().filter((c) => c !== null && c !== undefined && c !== false); }
 const fill = (element, ...children) => element.replaceChildren(...real(children));
 const button = (text, onclick, more = {}) => h('button', { type: 'button', className: 'btn', onclick, ...more }, text);
+// RemiliaNET's own button, as its guide asks: docs.remilia.net/brand/login-button. The label and the mark stay as shipped.
+const loginButton = (onclick, size = 'remilia-login--block remilia-login--logo-center') => h('button', { type: 'button', className: `remilia-login remilia-login--spin ${size}`, onclick },
+  h('img', { className: 'remilia-login__mark', src: '/brand/mark/remilianet-mark.svg', alt: '' }), h('span', { className: 'remilia-login__label' }, 'Log in with RemiliaNET'));
 const title = (chinese, english) => h('h1', {}, h('i', { lang: 'zh' }, chinese), ` ${english}`);
 const back = (to) => button('‹', () => go(to ?? { name: 'list' }), { className: 'btn icon', 'aria-label': 'Back' });
 const top = (chinese, english, ...end) => h('header', { className: 'bar' }, title(chinese, english), end.length > 0 && h('span', { className: 'end' }, end));
@@ -101,7 +104,7 @@ const doors = {
     state.wrong = null;
     alone(top('私信', 'RemiTalk'), words(
       h('p', {}, 'Private messages for friends on RemiliaNET.'),
-      button('Log in with RemiliaNET', act(async () => location.assign(await client.loginAddress()), wrong), { className: 'btn big' }), wrong,
+      loginButton(act(async () => location.assign(await client.loginAddress()), wrong)), wrong,
       h('p', { className: 'small' }, 'Unofficial trial. You log in on remilia.net, which will ask you to log in there again later.')));
   },
   invite() {
@@ -177,7 +180,7 @@ function list() {
     top('私信', 'Messages', client.me.status === 'in' && button('+', () => go({ name: 'find' }), { className: 'btn icon', 'aria-label': 'Find a friend' }), button('⚙︎', () => go({ name: 'settings' }), { className: 'btn icon', 'aria-label': 'Settings' })),
     offline(),
     state.renamed && h('div', { className: 'notice' }, 'Your handle changed on RemiliaNET. Log in again so that friends can find you. Your messages stay.',
-      h('div', {}, button('Log in again', act(async () => location.assign(await client.loginAddress()), wrong))), wrong),
+      h('div', {}, loginButton(act(async () => location.assign(await client.loginAddress()), wrong), 'remilia-login--sm')), wrong),
     offer && h('div', { className: 'notice' }, 'Know when a message arrives? The notice never says who or what.',
       h('div', {}, button('Turn on', act(async () => { await notices.start(); draw(); }, wrong)), button('No', () => { localStorage.setItem('no notices', 1); draw(); })), wrong),
     !offer && remind && h('div', { className: 'notice' }, 'Save a backup key. If you lose your passkey, it brings your messages back.',
