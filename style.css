@@ -56,7 +56,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .card { display: flex; gap: 11px; align-items: center; } .card > span:last-child { display: grid; justify-items: start; min-width: 0; }
 
 .row { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 2px 11px; padding: 10px 14px; border-bottom: 1px solid #ddd; align-items: center; background: #fff; }
-.row .face { grid-row: span 2; } .row > span:nth-child(2) { justify-self: start; max-width: 100%; display: flex; }
+.row .face { grid-row: span 2; } .row > span:nth-child(2) { min-width: 0; display: flex; gap: 8px; align-items: baseline; }
+/* The name is anyone's choice, the handle is not: when both do not fit, the name gives way first. */
+.row > span:nth-child(2) .chip { flex: 0 1 auto; min-width: 0; } .row > span:nth-child(2) .handle { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .row > span:nth-child(2) .chip + .handle { max-width: calc(100% - 5em); }
 .row time { font-size: 12px; color: var(--soft); }
 .row .last { grid-column: 2 / 4; display: flex; gap: 8px; color: var(--soft); } .row .last span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .row.unread .last { color: var(--ink); } .row.open { background: #eeeef7; } .row:hover { background: #f6f6fb; }

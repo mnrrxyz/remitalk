@@ -24,6 +24,8 @@ Whoever runs RemiTalk must not be able to read anyone's messages. The design is 
 - The server cannot pass its own key for someone else's. Each browser checks people's keys against RemiliaNET's
   signature, with public keys asked from RemiliaNET itself ([proof.js](proof.js)). It remembers the keys it has checked,
   and does not go back to one that was replaced ([client.js](client.js)).
+- Nor can it dress someone up as another. The `~handle` on the screen comes from the newest signature a browser has seen
+  for that account, never from what the server says. Names and pictures are anyone's choice and prove nothing.
 - There is no PIN and no password to guess. A vault opens with a passkey or with a backup key of 160 random bits
   ([vault.js](vault.js)).
 
@@ -51,6 +53,8 @@ account key can read all of that person's messages, old ones included.
   and is no good to enter with. The RemiliaNET session it came from is ended at once ([client.js](client.js)).
 - [config.js](config.js) carries a copy of the public keys RemiliaNET signs with, for when it does not answer or retires
   one. Those it shows today are always tried first.
+- An account is RemiliaNET's `sub`, which does not change. Conversations, keys and blocks hang from it. The handle is a
+  label, and the server passes on the proof from each person's last login, which says today's.
 - Handles change hands. The first time you write to someone, your browser asks RemiliaNET whose the handle is today, and
   compares it with the account the server gave ([client.js](client.js)).
 - The server is one class over SQLite and WebSockets ([server/hub.js](server/hub.js)), in a Cloudflare Durable Object

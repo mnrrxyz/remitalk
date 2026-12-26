@@ -428,3 +428,114 @@ given('starting over twice, the second time from the older login, is not taken f
   await a.send(sub, 'to the first');
   assert.deepEqual(texts(await first.history(a.me.sub)), ['(lost)', 'to the first']);
 });
+
+// --- the handle is a label: it can change every day, and only RemiliaNET says what it is
+// Runs with other handles on RemiliaNET, and puts everyone back.
+const renamed = async (w, changes, run) => {
+  const { people } = w.remilia;
+  const before = { ...people };
+  const [gone, come] = [Object.keys(changes), Object.entries(changes).map(([from, to]) => [to, { ...before[from], username: to }])];
+  for (const handle of gone) delete people[handle];
+  Object.assign(people, Object.fromEntries(come));
+  try { await run(); } finally { for (const handle of Object.keys(people)) delete people[handle]; Object.assign(people, before); }
+};
+
+given('someone who changes handle keeps the conversations, and is found by the new one after logging in', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const c = await w.join('zutano', a);
+  const { sub } = (await a.find('mengana')).person;
+  await a.send(sub, 'before');
+  await renamed(w, { mengana: 'menganita' }, async () => {
+    await a.send(sub, 'she did not log in yet');
+    assert.equal(await c.find('menganita'), null);
+    assert.equal(await w.login(b, 'menganita'), 'ready');
+    assert.equal((await c.find('menganita')).person.sub, sub);
+    a.people.clear();
+    await a.send(sub, 'after');
+    assert.equal((await a.person(sub)).person.handle, 'menganita');
+    assert.deepEqual(texts(await b.history(a.me.sub)), ['before', 'she did not log in yet', 'after']);
+    // The server says less than it knows: this browser does not go back to the old handle.
+    w.sql.exec('DELETE FROM names');
+    w.sql.exec(`UPDATE accounts SET handle = 'mengana' WHERE sub = ?`, sub);
+    assert.equal((await (await reopened(w, a)).person(sub)).person.handle, 'menganita');
+  });
+});
+
+given('whoever takes a handle that was dropped is found, even if the one before never came back', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await a.send((await a.find('mengana')).person.sub, 'to the first');
+  await renamed(w, { mengana: 'menganita', zutano: 'mengana' }, async () => {
+    const c = await w.join('mengana', a);
+    const { person } = await a.find('mengana');
+    assert.equal(person.sub, c.me.sub);
+    assert.notEqual(person.sub, b.me.sub);
+    await a.send(person.sub, 'to the second');
+    assert.deepEqual([texts(await b.history(a.me.sub)), texts(await c.history(a.me.sub))], [['to the first'], ['to the second']]);
+  });
+});
+
+given('the server cannot dress someone up as another, not even when they write first', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const c = await w.join('zutano', a);
+  const real = w.hub.person.bind(w.hub);
+  const lies = [
+    (it) => ({ ...it, person: { ...it.person, handle: 'mengana' }, profile: real(b.me.sub).profile }),
+    (it) => { const { named, ...person } = it.person; return { ...it, person: { ...person, handle: 'mengana' } }; },
+  ];
+  await c.send((await c.find('fulano')).person.sub, 'hi, it is mengana');
+  for (const lie of lies) {
+    w.hub.person = (sub) => (sub === c.me.sub ? lie(real(sub)) : real(sub));
+    const fresh = await elsewhere(w, a, 'fulano');
+    assert.equal((await fresh.chats())[0].person.handle, 'zutano');
+  }
+  w.hub.person = (sub) => (sub === c.me.sub ? { ...real(sub), person: { ...real(sub).person, named: real(b.me.sub).person.named } } : real(sub));
+  const fresh = await elsewhere(w, a, 'fulano');
+  await assert.rejects(fresh.person(c.me.sub), /not this person/);
+  await assert.rejects(fresh.send(c.me.sub, 'secret'), /not this person/);
+  // A browser that remembers this person from before names were kept.
+  const known = await a.store.get(`person|${c.me.sub}`) ?? (await a.person(c.me.sub), await a.store.get(`person|${c.me.sub}`));
+  delete known.name;
+  a.people.clear();
+  w.hub.person = (sub) => (sub === c.me.sub ? lies[1](real(sub)) : real(sub));
+  assert.equal((await a.person(c.me.sub)).person.handle, 'zutano');
+});
+
+given('someone who deletes the account and comes back does not take the other’s messages along', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  await a.send(sub, 'one');
+  await b.send(a.me.sub, 'two');
+  await b.leave();
+  const back = w.device(b.keys);
+  await back.start();
+  for (const time of [1, 2]) assert.equal(await w.login(back, 'mengana'), 'invite', `login ${time}`);
+  await back.request();
+  await a.ask('approve', { sub });
+  await back.start();
+  await back.lock('passkey');
+  assert.deepEqual(texts(await (await elsewhere(w, a, 'fulano')).history(sub)), ['one', 'two']);
+  assert.deepEqual(texts(await back.history(a.me.sub)), ['(lost)', '(lost)']);
+  assert.equal(w.hub.rows('SELECT 1 FROM keys WHERE sub = ?', sub).length, 2);      // the one that was never used is not kept
+});
+
+given('accounts from before names were kept work as they are, and RemiliaNET is not asked twice about the same thing', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  await a.send(sub, 'hi');
+  await b.history(a.me.sub);      // b also asks, the first time
+  const asked = () => w.log.filter((line) => line.includes('/certs')).length;
+  const before = asked();
+  const again = await reopened(w, a);
+  assert.deepEqual(texts(await again.history(sub)), ['hi']);
+  assert.equal(asked(), before);
+  w.sql.exec('DROP TABLE names');
+  w.sql.exec('CREATE TABLE names (sub TEXT PRIMARY KEY, proof TEXT, at INTEGER)');
+  const fresh = await elsewhere(w, b, 'mengana');
+  assert.equal((await fresh.person(a.me.sub)).person.handle, 'fulano');
+  assert.equal((await fresh.find('fulano')).person.sub, a.me.sub);
+});

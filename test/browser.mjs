@@ -113,6 +113,14 @@ try {
 
   await fulano.visit();
   await fulano.until(`document.querySelector('.num')?.textContent === '2'`, 'two unread');
+  await fulano.sees('~mengana');
+  // The handle is always there and, unless it is very long itself, whole. The name gives way.
+  const shown = (name, handle) => fulano.js(`(() => { const row = document.querySelector('#chats .row'); const [n, u] = [row.querySelector('.chip'), row.querySelector('.handle')]; const before = [n.textContent, u.textContent];
+    [n.textContent, u.textContent] = ${JSON.stringify([name, handle])}; const all = [n.offsetWidth, u.offsetWidth, u.scrollWidth <= u.clientWidth, u.getBoundingClientRect().right <= row.querySelector('time').getBoundingClientRect().left]; [n.textContent, u.textContent] = before; return all; })()`);
+  for (const [name, handle, whole] of [['ok', '~ok', true], ['A name much longer than any row can hold', '~spottedbea2363', true], ['Mengana', '~a_handle_far_too_long_to_fit_in_a_row', false]]) {
+    const [n, u, all, inside] = await shown(name, handle);
+    assert.ok(n > 20 && u > 20 && all === whole && inside, `${name} ${handle}: ${[n, u, all, inside]}`);
+  }
   await fulano.shot('6-list');
   const edges = () => fulano.js(`(() => { const w = document.querySelector('#app > .win:last-child').getBoundingClientRect(); const t = document.querySelector('#app > .win:last-child .bar').getBoundingClientRect(); const first = document.querySelector('#app > .win:last-child .bar :is(h1, button)').getBoundingClientRect(); return [w.left, w.top, w.right, w.bottom, t.top, first.top >= 59]; })()`);
   assert.deepEqual(await edges(), [0, 0, 390, 780, 0, true]);

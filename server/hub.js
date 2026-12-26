@@ -11,6 +11,7 @@ import { checkProof, handleOf, keyId } from '../proof.js';
 const TABLES = `
   CREATE TABLE IF NOT EXISTS accounts (sub TEXT PRIMARY KEY, user_id INTEGER UNIQUE, handle TEXT, status TEXT, asked_at INTEGER, key_id TEXT, vault TEXT, profile TEXT);
   CREATE TABLE IF NOT EXISTS keys (key_id TEXT PRIMARY KEY, sub TEXT, proof TEXT, at INTEGER);
+  CREATE TABLE IF NOT EXISTS names (sub TEXT PRIMARY KEY, proof TEXT, at INTEGER);
   CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, sub TEXT, public_key TEXT, name TEXT, seen_at INTEGER);
   CREATE TABLE IF NOT EXISTS offers (device TEXT PRIMARY KEY, key_id TEXT, proof TEXT, until INTEGER);
   CREATE TABLE IF NOT EXISTS notices (device TEXT PRIMARY KEY, sub TEXT, address TEXT, at INTEGER DEFAULT 0);
@@ -116,13 +117,15 @@ export class Hub {
     const ours = picture && (picture.origin === new URL(this.env.api).origin || picture.href.startsWith('https://pfp.remilia.net/'));
     return { name: text(displayName, 80) || username, bio: text(bio, 500), picture: ours ? picture.href.slice(0, 500) : '', hue: Number(color) || 0 };
   }
-  // All of a person's keys, each with the proof that it is theirs. The old ones still open old messages.
+  // All of a person's keys, each with the proof that it is theirs. The old ones still open old messages. `named` is the
+  // proof from the last login: it says the person's handle since then, whatever it was when the keys were made.
   person(sub) {
     const account = this.account(sub);
     need(account, 'That person is not here.');
     const profile = account.status === 'gone' ? null : JSON.parse(account.profile);
     const keys = this.rows('SELECT key_id, proof FROM keys WHERE sub = ? ORDER BY at', sub).map((k) => ({ keyId: k.key_id, proof: JSON.parse(k.proof) }));
-    return { person: { sub, userId: account.user_id, handle: account.handle, keyId: account.key_id, gone: account.status === 'gone', keys }, profile };
+    const last = this.row('SELECT proof FROM names WHERE sub = ?', sub);
+    return { person: { sub, userId: account.user_id, handle: account.handle, keyId: account.key_id, gone: account.status === 'gone', keys, ...(last && { named: JSON.parse(last.proof) }) }, profile };
   }
   adopt(sub, { id, proof }) {
     this.sql.exec('INSERT OR REPLACE INTO keys VALUES (?, ?, ?, ?)', id, sub, JSON.stringify(proof), this.now());
@@ -177,6 +180,7 @@ const ASKS = {
     need(handle && same(handle, user.username), 'Login refused: the handles do not match.');
 
     const { sub } = claims;
+    const returns = this.account(sub)?.status === 'gone';
     const profile = { userId: user.userId, handle: user.username, ...this.looks(user) };
     this.sql.exec(`INSERT INTO accounts (sub, user_id, handle, status, profile) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (sub) DO UPDATE SET handle = excluded.handle, profile = excluded.profile, status = CASE status WHEN 'gone' THEN 'out' ELSE status END`, sub, user.userId, user.username, user.userId === this.env.owner ? 'in' : 'out', JSON.stringify(profile));
@@ -186,11 +190,13 @@ const ASKS = {
     Object.assign(session, { sub, device });
     const offered = { id: await keyId(proof.accountKey), proof: { idToken: proof.idToken, ticket: proof.ticket, salt: proof.salt, deviceKey: proof.deviceKey, accountKey: proof.accountKey } };
     const account = this.account(sub);
+    this.sql.exec('INSERT OR REPLACE INTO names VALUES (?, ?, ?)', sub, JSON.stringify(offered.proof), this.now());
     // Only used if the person decides to start over.
     if (account.vault) this.sql.exec('INSERT OR REPLACE INTO offers VALUES (?, ?, ?, ?)', device, offered.id, JSON.stringify(offered.proof), this.now() + 60 * 60_000);
     else {
-      // Without a vault, the current key never locked a message. Nobody will miss it.
-      this.sql.exec('DELETE FROM keys WHERE key_id = ?', account.key_id);
+      // Without a vault, the current key never locked a message, and nobody will miss it. Unless there was a vault, and it
+      // went with a deleted account: the people who kept those conversations still need that key.
+      if (!returns) this.sql.exec('DELETE FROM keys WHERE key_id = ?', account.key_id);
       this.adopt(sub, offered);
     }
     return { me: this.me(this.account(sub)), device };
@@ -245,9 +251,10 @@ const ASKS = {
   }],
 
   // --- people
+  // Two accounts can have the same handle here, if one dropped it, the other took it, and the first has not logged in since.
   find: ['talker', function (session, { handle }) {
     need(isText(handle, 60), 'Write a ~handle.');
-    const account = this.row(`SELECT sub FROM accounts WHERE handle = ? COLLATE NOCASE AND status = 'in' AND vault IS NOT NULL`, handle.trim().replace(/^~/, ''));
+    const account = this.row(`SELECT sub FROM accounts LEFT JOIN names USING (sub) WHERE handle = ? COLLATE NOCASE AND status = 'in' AND vault IS NOT NULL ORDER BY names.at DESC LIMIT 1`, handle.trim().replace(/^~/, ''));
     return account ? this.person(account.sub) : null;
   }],
   // People already here whose handle, or the name they show, contains what was typed.

@@ -182,25 +182,30 @@ export class Client extends EventTarget {
 
   // --- people. A key is only used after checking RemiliaNET's signature here, with keys asked from RemiliaNET itself.
   // What was checked once is remembered here, so messages open even if RemiliaNET does not answer or signs with another key.
-  async check({ sub, keys, ...person }) {
+  // The handle is only a label, and it comes from the newest signature: what the server says it is does not count.
+  async check({ sub, keys, named, ...person }) {
     const known = await this.store.get(`person|${sub}`);
     const checked = new Map(known?.keys);
     let settled = true;
-    for (const { keyId: id, proof } of keys) {
+    let name = known?.name ?? [...checked.values()].sort((a, b) => b.at - a.at)[0];
+    const print = named && await sha256(String(named.idToken));
+    for (const { keyId: id, proof } of [...keys, ...(named && print !== name?.print ? [{ proof: named }] : [])]) {
       if (checked.has(id)) continue;
       const signers = await this.signers();
       const { kid } = JSON.parse(toText(fromB64(proof.idToken.split('.')[0])));
       if (!signers.some((k) => k.kid === kid)) { settled = false; this.jwks = null; continue; }      // cannot tell yet: ask again next time
       const { claims } = await checkProof(proof, { jwks: { keys: signers }, issuer: this.config.ISSUER, clientId: this.config.CLIENT_ID });
-      if (claims.sub !== sub || (await keyId(proof.accountKey)) !== id) throw new Error('The server gave a key that is not this person’s.');
-      checked.set(id, { publicKey: proof.accountKey, handle: handleOf(claims), at: claims.iat });
+      if (claims.sub !== sub || (id && (await keyId(proof.accountKey)) !== id)) throw new Error('The server gave a key that is not this person’s.');
+      if (!name || claims.iat >= name.at) name = { handle: handleOf(claims), at: claims.iat, print: id ? null : print };
+      if (id) checked.set(id, { publicKey: proof.accountKey, handle: handleOf(claims), at: claims.iat });
     }
+    person.handle = name?.handle ?? person.handle;      // without any signature nothing opens and nothing is sent
     if (!keys.some((k) => k.keyId === person.keyId)) throw new Error('The server gave a key that is not this person’s.');
     // A key that was replaced does not come back: it may have been replaced because someone else had it.
     const [now, last] = [checked.get(person.keyId), checked.get(known?.current)];
     const stale = !!now && !!last && person.keyId !== known.current && (known.keys.has(person.keyId) || now.at < last.at - LATE);
     if (stale) return { sub, ...person, keyId: known.current, keys: checked, stale };
-    await this.store.set(`person|${sub}`, { keys: checked, current: now ? person.keyId : known?.current });
+    await this.store.set(`person|${sub}`, { keys: checked, name, current: now ? person.keyId : known?.current });
     return { sub, ...person, keys: checked, settled };
   }
   // The keys RemiliaNET signs with: today's, and the copy that comes with this app.
@@ -223,7 +228,8 @@ export class Client extends EventTarget {
     if (!found) return null;
     const person = await this.check(found.person);
     const { handle: written } = person;
-    if (this.keyFor(person).handle?.toLowerCase() !== written.toLowerCase() || written.toLowerCase() !== handle.trim().replace(/^~/, '').toLowerCase()) throw new Error('The server gave another person.');
+    this.keyFor(person);
+    if (written.toLowerCase() !== handle.trim().replace(/^~/, '').toLowerCase()) throw new Error('The server gave another person.');
     const response = await this.fetch(`${this.api}/users/${encodeURIComponent(written)}`).catch(() => null);
     if (!response?.ok && response?.status !== 404) throw new Error('RemiliaNET did not answer. Try again.');
     const today = response.ok ? (await response.json()).user : null;

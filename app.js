@@ -199,7 +199,7 @@ function list() {
       h('div', {}, button('Save it', act(async () => showBackup(await client.addBackupKey()), wrong)), button('Later', () => { localStorage.setItem('later', Date.now() + 3 * 86_400_000); draw(); })), wrong),
     h('div', { className: 'scroll dots', id: 'chats' }, chats.length ? chats.map((c) => h('button', {
       type: 'button', className: `row ${c.unread ? 'unread' : ''} ${view.with === c.with ? 'open' : ''}`, onclick: () => go({ name: 'chat', with: c.with }),
-    }, face(c), h('span', {}, chip(c)), h('time', {}, when(c.last.at)),
+    }, face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, when(c.last.at)),
     h('span', { className: 'last' }, h('span', {}, `${c.last.from === client.me.sub ? 'you: ' : ''}${gist(c.last)}`), c.unread > 0 && h('i', { className: 'num' }, String(c.unread)))))
       : h('div', { className: 'empty' }, 'No messages yet. Write to a friend.', button('Find a ~handle', () => go({ name: 'find' })))));
 }
