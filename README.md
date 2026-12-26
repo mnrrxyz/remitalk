@@ -9,10 +9,10 @@ RemiTalk is an unofficial trial. It is not made, run or endorsed by Remilia Corp
 
 - **Stage 0, done on an iPhone.** Login, a passkey that locks and opens, and empty notifications work from a page added
   to the Home Screen. Android has not been tried.
-- **Stage 1, this tree.** Two people write to each other on one computer, against a stand-in for RemiliaNET's login.
-  Text only. Invitations, the vault, several devices, starting over, blocking, deleting and exporting work.
-- **Not yet.** It has not run with RemiliaNET's own login, nor on Cloudflare. Notifications are not connected to
-  messages.
+- **Stage 1, done on one computer.** Two people write to each other against a stand-in for RemiliaNET's login. Text
+  only. Invitations, the vault, several devices, starting over, blocking, deleting and exporting work.
+- **Stage 2, this tree.** The server on Cloudflare, RemiliaNET's own login, and a notice when a message arrives. By
+  invitation, for a handful of people.
 
 ## The rule
 
@@ -30,8 +30,9 @@ Whoever runs RemiTalk must not be able to read anyone's messages. The design is 
 version that copies messages. Nothing in a browser prevents that today. This is why the page is served straight from
 this repository: everyone gets the same files, and every change to them is public.
 
-**What the server does see.** Who is here, who talks to whom, when, and how much, in steps of 256 bytes. It can also
-hold messages back, and nobody would notice.
+**What the server does see.** Who is here, with their public RemiliaNET profile, who talks to whom, when, and how much,
+in steps of 256 bytes. It can also hold messages back, and nobody would notice. Notices are empty, so Apple and Google
+learn only that something arrived.
 
 **What is not claimed.** The cryptography has not been reviewed by anyone outside the project. Whoever gets a person's
 account key can read all of that person's messages, old ones included.
@@ -47,8 +48,11 @@ account key can read all of that person's messages, old ones included.
 - Each device enters the server with an ECDSA P-256 key of its own, so removing one works.
 - A login binds both keys and a single-use ticket into the OpenID Connect `nonce`. The proof can be shown to contacts
   and is no good to enter with. The RemiliaNET session it came from is ended at once ([client.js](client.js)).
-- The server is one class over SQLite and WebSockets, written for a Cloudflare Durable Object
-  ([server/hub.js](server/hub.js)). It writes no logs.
+- Handles change hands. The first time you write to someone, your browser asks RemiliaNET whose the handle is today, and
+  compares it with the account the server gave ([client.js](client.js)).
+- The server is one class over SQLite and WebSockets ([server/hub.js](server/hub.js)), in a Cloudflare Durable Object
+  ([server/worker.js](server/worker.js)). It writes no logs, and Cloudflare's are turned off
+  ([server/wrangler.toml](server/wrangler.toml)).
 
 ## Verifying
 
@@ -60,7 +64,8 @@ node test/browser.mjs
 ```
 
 The second walks two people through the app in a separate Chrome, with a temporary profile and virtual passkeys, and
-ends with `no errors in the console`. Neither touches RemiliaNET.
+ends with `no errors in the console`. Neither touches RemiliaNET. With `TALK=ws://localhost:8787` it uses the server that
+`wrangler dev` runs there.
 
 `node tools/serve.mjs` runs RemiTalk on this computer with made-up people. Open `http://fulano.localhost:3000`, who lets
 people in, and `http://mengana.localhost:3000`.
@@ -73,6 +78,6 @@ people in, and `http://mengana.localhost:3000`.
 | `client.js`, `store.js` | What the app does, and where a browser keeps its keys |
 | `proof.js`, `keys.js`, `vault.js`, `bytes.js` | Whose key it is, messages, the vault |
 | `callback.html`, `callback.js` | Where RemiliaNET sends people back |
-| `server/` | The server, and what stands for Cloudflare on a computer |
+| `server/` | The server: `worker.js` on Cloudflare, `node.mjs` on a computer |
 | `test/` | The checks, and the stand-in for RemiliaNET |
 | `tools/` | Local server, icon drawing, sender of a test notice |

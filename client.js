@@ -12,6 +12,7 @@ export class Client extends EventTarget {
     super();
     Object.assign(this, { config, store, origin, deviceName, passkeys, fetch });
     this.oidc = `${config.ISSUER}/protocol/openid-connect`;
+    this.api = `${new URL(config.ISSUER).origin}/api/v1`;
     this.asked = new Map();
     this.people = new Map();
     this.shared = new Map();
@@ -176,14 +177,20 @@ export class Client extends EventTarget {
     if (!checked.has(person.keyId)) throw new Error('The server gave a key that is not this person’s.');
     return { sub, ...person, keys: checked, signedHandle: checked.get(person.keyId).handle };
   }
+  // Handles change hands. Before writing to someone for the first time, this browser asks RemiliaNET whose the handle is
+  // today, and does not take the server's word for it.
   async find(handle) {
-    const { profile, person } = await this.ask('find', { handle });
-    if (!person) return { profile, person: null };
-    const checked = await this.check(person);
-    // The proof says which handle signed. It has to be the one that was asked for.
-    if (checked.signedHandle.toLowerCase() !== profile.handle.toLowerCase()) throw new Error(`~${profile.handle} has to log in again before you can write.`);
-    this.people.set(person.sub, Promise.resolve({ person: checked, profile }));
-    return { profile, person: checked };
+    const found = await this.ask('find', { handle });
+    if (!found) return null;
+    const person = await this.check(found.person);
+    const { handle: written } = person;
+    if (person.signedHandle.toLowerCase() !== written.toLowerCase() || written.toLowerCase() !== handle.trim().replace(/^~/, '').toLowerCase()) throw new Error('The server gave another person.');
+    const response = await this.fetch(`${this.api}/users/${encodeURIComponent(written)}`);
+    if (!response.ok && response.status !== 404) throw new Error('RemiliaNET did not answer. Try again.');
+    const today = response.ok ? (await response.json()).user : null;
+    if (today?.userId !== person.userId) throw new Error(`~${written} is someone else’s handle now. Whoever had it has to log in again.`);
+    this.people.set(person.sub, Promise.resolve({ person, profile: found.profile }));
+    return { person, profile: found.profile };
   }
   person(sub) {
     if (!this.people.has(sub)) this.people.set(sub, this.ask('person', { sub }).then(async ({ person, profile }) => ({ person: await this.check(person), profile })));

@@ -1,5 +1,5 @@
 // Two people use RemiTalk in a separate Chrome, each with their own storage and a virtual passkey.
-// node test/browser.mjs    (CHROME to use another browser, SHOTS=folder for pictures; ports 3000 and 3001 must be free)
+// node test/browser.mjs    (CHROME to use another browser, SHOTS=folder for pictures; PORT for other ports)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -8,7 +8,8 @@ import { join } from 'node:path';
 
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-const server = spawn(process.execPath, ['--no-warnings', new URL('../tools/serve.mjs', import.meta.url).pathname], { stdio: ['ignore', 'pipe', 'inherit'] });
+const PORT = process.env.PORT ?? '3100';
+const server = spawn(process.execPath, ['--no-warnings', new URL('../tools/serve.mjs', import.meta.url).pathname], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, PORT } });
 await new Promise((ok) => { server.stdout.once('data', ok); });
 const profile = await mkdtemp(join(tmpdir(), 'remitalk-'));
 const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -46,7 +47,7 @@ async function person(handle, { context, keys = true } = {}) {
   const say = async (words) => { await type(words); await tap('Send'); };
   const size = (width, height) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width < 760 });
   const shot = async (name) => { if (!process.env.SHOTS) return; await wait(120); const { data } = await call('Page.captureScreenshot'); await writeFile(join(process.env.SHOTS, `${name}.png`), Buffer.from(data, 'base64')); };
-  const visit = async () => { await call('Page.navigate', { url: `http://${handle}.localhost:3000/` }); await until(`!!document.querySelector('.win')`, 'a screen'); };
+  const visit = async () => { await call('Page.navigate', { url: `http://${handle}.localhost:${PORT}/` }); await until(`!!document.querySelector('.win')`, 'a screen'); };
   const tapRow = async (name) => { const found = `[...document.querySelectorAll('.row')].find((r) => r.textContent.includes(${JSON.stringify(name)}))`; await until(`!!${found}`, `row ${name}`); await js(`${found}.click()`); await until(`!!document.querySelector('.bar .who .chip')`, 'the conversation'); };
   const where = (words) => js(`(() => { const r = [...document.querySelectorAll('.bubble')].find((b) => b.textContent === ${JSON.stringify(words)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   const mouse = (type, at, button) => call('Input.dispatchMouseEvent', { type, ...at, button, clickCount: 1 });
@@ -95,9 +96,7 @@ try {
 
   await mengana.tap('Find a friend');
   await mengana.type('~zutano');
-  await mengana.sees('~zutano is not here yet');
-  await mengana.type('nobodyatall');
-  await mengana.sees('Nobody has that handle');
+  await mengana.sees('Nobody here goes by zutano');
   await mengana.type('LAN');
   await mengana.sees('~fulano');
   await mengana.shot('5-find');
@@ -178,8 +177,11 @@ try {
 
   await fulano.visit();
   await fulano.sees('Mengana');
-  assert.equal(await fulano.js(`!!document.querySelector('.notice')`), false);
+  assert.doesNotMatch(await fulano.text(), /backup key/);
   await fulano.js(`localStorage.setItem('since', Date.now() - 86_400_000)`);
+  await fulano.visit();
+  await fulano.sees('Mengana');
+  await fulano.js(`localStorage.setItem('no notices', 1)`);
   await fulano.visit();
   await fulano.tap('Save it');
   await fulano.sees('REMITALK-');

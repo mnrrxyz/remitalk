@@ -123,11 +123,67 @@ given('the search finds people who are in, by part of the handle, and nobody els
   const out = w.device(a.keys);
   await out.start();
   await w.login(out, 'zutano');
+  assert.equal((await a.ask('search', { text: 'mengana' }))[0].profile.name, 'Mengana');
   const found = async (text) => (await a.ask('search', { text })).map((f) => f.person.handle);
   assert.deepEqual(await found('ENGAN'), ['mengana', 'perengano']);
   assert.deepEqual(await found('~meng'), ['mengana']);
   for (const nothing of ['zutano', 'fulano', 'm', '', '%%', '__', "' OR 1=1 --"]) assert.deepEqual(await found(nothing), [], nothing);
+  assert.equal(await a.find('zutano'), null);
   await assert.rejects(out.ask('search', { text: 'men' }), /by invitation/);
+});
+
+given('a handle that changed hands does not lead to whoever had it before', async (w) => {
+  const a = await w.join('fulano');
+  await w.join('mengana', a);
+  await a.find('mengana');
+  const [mengana, zutano] = [w.remilia.people.mengana, w.remilia.people.zutano];
+  try {
+    w.remilia.people.mengana = { ...zutano, username: 'mengana' };       // someone else took it, and does not use RemiTalk
+    await assert.rejects(a.find('mengana'), /someone else’s handle now/);
+    delete w.remilia.people.mengana;                                     // or nobody did
+    await assert.rejects(a.find('mengana'), /someone else’s handle now/);
+  } finally { w.remilia.people.mengana = mengana; }
+});
+
+given('pushes go only to devices that are not looking, and forgotten addresses are dropped', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  let now = Date.now();
+  w.hub.now = () => (now += 10_000);
+  const calm = () => new Promise((r) => setTimeout(r, 20));
+  for (const address of ['http://web.push.apple.com/x', 'https://example.com/x', 'https://web.push.apple.com.example.com/x', 'https://web.push.apple.com:8443/x', 'nonsense']) await assert.rejects(b.ask('notify', { address }), /not a notification address/, address);
+  await b.ask('notify', { address: 'https://web.push.apple.com/phone' });
+  await a.send(sub, 'looking');
+  await calm();
+  assert.deepEqual(w.pushed, []);
+  await b.ask('away', { on: true });
+  await a.send(sub, 'not looking');
+  await calm();
+  assert.deepEqual(w.pushed, ['https://web.push.apple.com/phone']);
+  await b.ask('notify', { address: 'https://web.push.apple.com/gone' });
+  await a.send(sub, 'x');
+  await calm();
+  await a.send(sub, 'y');
+  await calm();
+  assert.equal(w.pushed.length, 2);
+  await b.ask('notify', { address: 'https://web.push.apple.com/phone' });
+  await b.ask('block', { with: a.me.sub, on: true });
+  await a.send(sub, 'blocked');
+  await calm();
+  assert.equal(w.pushed.length, 2);
+});
+
+given('the server can go to sleep and wake up without anyone noticing', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  const lines = [...w.hub.sockets].map(([socket, { challenge, sub: who, device, away }]) => [socket, JSON.parse(JSON.stringify({ challenge, sub: who, device, away }))]);
+  w.hub.sockets = new Map();
+  for (const [socket, session] of lines) w.hub.back(socket, session);
+  const arrives = w.next(b, 'message');
+  await a.send(sub, 'after the nap');
+  assert.equal((await arrives).message.content.text, 'after the nap');
 });
 
 given('a retry does not send twice', async (w) => {
@@ -220,11 +276,13 @@ given('nor give the real key of another person', async (w) => {
   await w.join('mengana', a);
   await w.join('zutano', a);
   const zutano = w.hub.row(`SELECT * FROM accounts WHERE handle = 'zutano'`);
-  const person = w.hub.person.bind(w.hub);
-  w.hub.person = (sub) => ({ ...person(zutano.sub), sub, handle: 'mengana' });
+  const real = w.hub.person(zutano.sub);
+  w.hub.person = (sub) => ({ ...real, person: { ...real.person, sub, handle: 'mengana' } });
   await assert.rejects(a.find('mengana'), /not this person/);
-  w.hub.person = () => person(zutano.sub);
-  await assert.rejects(a.find('mengana'), /has to log in again/);
+  w.hub.person = () => real;
+  await assert.rejects(a.find('mengana'), /gave another person/);
+  w.hub.person = () => ({ ...real, person: { ...real.person, handle: 'mengana' } });
+  await assert.rejects(a.find('mengana'), /gave another person/);
 });
 given('nor change, move or forge a message without it showing', async (w) => {
   const a = await w.join('fulano');

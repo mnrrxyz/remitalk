@@ -1,0 +1,26 @@
+# RemiTalk's server. Publish with: wrangler deploy --config server/wrangler.toml
+# The one secret is PUSH_KEY, which signs notifications. It is not a key to anyone's messages; the server has none.
+name = "remitalk"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "remitalk-server.mnrr.xyz", custom_domain = true }]
+
+[vars]
+PAGES = "https://remitalk.mnrr.xyz"
+ISSUER = "https://www.remilia.net/oidc/realms/remilia"
+API = "https://www.remilia.net/api/v1"
+CLIENT_ID = "tpa-dm-login-test"
+OWNER = "3497"
+
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "TALK"
+class_name = "Talk"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Talk"]

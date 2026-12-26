@@ -28,6 +28,8 @@ export async function world({ file, watch } = {}) {
   const hub = attach(server, { sql, env: { issuer: remilia.issuer, api: remilia.api, clientId: 'app', owner: people.fulano.userId }, origins: () => true });
   hub.fetch = fetch;
   hub.onError = (e) => errors.push(e);
+  const pushed = [];
+  hub.notify = async (address) => { pushed.push(address); return !address.endsWith('gone'); };
   if (watch) {
     const [open, receive] = [hub.open.bind(hub), hub.receive.bind(hub)];
     hub.open = (socket) => { const send = socket.send; socket.send = (t) => { log.push(t); send(t); }; open(socket); };
@@ -50,5 +52,5 @@ export async function world({ file, watch } = {}) {
     return Object.assign(client, { keys });
   };
   const next = (client, type) => new Promise((ok, fail) => { const t = setTimeout(() => fail(new Error(`no ${type}`)), 2000); client.addEventListener(type, (e) => { clearTimeout(t); ok(e.detail); }, { once: true }); });
-  return { remilia, hub, sql, log, errors, device, login, join, next, end: () => { clients.forEach((c) => c.stop()); server.close(); server.closeAllConnections(); } };
+  return { remilia, hub, sql, log, errors, pushed, device, login, join, next, end: () => { clients.forEach((c) => c.stop()); server.close(); server.closeAllConnections(); } };
 }
