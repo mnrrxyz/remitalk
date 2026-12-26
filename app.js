@@ -102,7 +102,7 @@ function when(at) {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
   return days === 0 ? clock(at) : days < 7 ? new Date(at).toLocaleDateString('en', { weekday: 'short' }) : new Date(at).toLocaleDateString('en', { month: 'numeric', day: 'numeric' });
 }
-const gist = (m) => (m.deleted ? 'Message deleted' : m.broken ? 'This message was changed' : m.content.type === 'text' ? m.content.text : 'This needs a newer RemiTalk');
+const gist = (m) => (m.deleted ? 'Message deleted' : m.content.type === 'text' ? m.content.text : 'This needs a newer RemiTalk');
 
 // --- getting in
 function alone(...children) { screenIs('alone'); root.replaceChildren(win(...children)); }
@@ -327,7 +327,7 @@ async function exportChats(subs) {
   const parts = [];
   for (const sub of subs) {
     const [who, all] = [await client.person(sub), await client.everything(sub)];
-    parts.push(`~${who.person.handle}\n${all.map((m) => `${m.when ? new Date(m.when).toISOString() : 'no time'}  ${m.from === client.me.sub ? 'you' : `~${who.person.handle}`}${m.old ? ' (with a key they do not use any more)' : ''}: ${gist(m)}`).join('\n')}`);
+    parts.push(`~${who.person.handle}\n${all.map((m) => `${m.when ? new Date(m.when).toISOString() : 'no time'}  ${m.from === client.me.sub ? 'you' : `~${who.person.handle}`}: ${gist(m)}`).join('\n')}`);
   }
   save(`remitalk-${new Date().toISOString().slice(0, 10)}.txt`, parts.join('\n\n'));
 }
@@ -401,16 +401,13 @@ function chatView(sub) {
       if (previous?.theirKey && m.theirKey && previous.theirKey !== m.theirKey) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
       if (m.id === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
       if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing here.'));
-      if (m.behind) parts.push(h('div', { className: 'told wrong' }, 'This arrived after the messages below it.'));
       const [own, next] = [m.from === mine, all[i + 1]];
-      const odd = m.deleted || m.broken;
       parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, hue: own ? here.hue : undefined },
-        odd ? h('div', { className: 'bubble gone' }, `${gist(m)}${m.broken ? '. Do not trust it.' : ''}`)
+        m.deleted ? h('div', { className: 'bubble gone' }, gist(m))
           : holdable(h('div', { className: 'bubble', tabIndex: 0 }, gist(m)), () => real([
             h('button', { type: 'button', role: 'menuitem', onclick: () => { navigator.clipboard.writeText(m.content.text); closeMenu(); } }, 'Copy'),
             own && m.seq && Object.assign(sure('Delete for both', 'Tap again to delete', async () => { closeMenu(); await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger', role: 'menuitem' }),
           ]))));
-      if (m.old) parts.push(h('div', { className: 'told wrong' }, `Written with a key ${nameOf(here.who)} does not use any more. It may not be them.`));
       if (m.failed) {
         parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'not sent · retry')));
         if (m.reason) parts.push(h('div', { className: 'told wrong' }, m.reason));
@@ -455,8 +452,10 @@ function chatView(sub) {
 
   // When the keyboard comes and goes, whoever was reading the end keeps reading the end.
   let atEnd = true;
-  talk.addEventListener('scroll', () => { atEnd = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 40; }, { passive: true });
-  new ResizeObserver(() => { if (atEnd) talk.scrollTop = talk.scrollHeight; }).observe(talk);
+  let tall;
+  // If the keyboard has just taken its part, this is not someone scrolling: what is below handles it.
+  talk.addEventListener('scroll', () => { if (talk.clientHeight === tall) atEnd = talk.scrollHeight - talk.scrollTop - tall < 40; }, { passive: true });
+  new ResizeObserver(() => { tall = talk.clientHeight; if (atEnd) talk.scrollTop = talk.scrollHeight; }).observe(talk);
 
   const seen = () => { if (here.messages.length && !document.hidden) client.seen(sub).then(refreshList, () => {}); };
   async function load() {

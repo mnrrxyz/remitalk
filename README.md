@@ -55,10 +55,10 @@ something arrived.
   everyone's picture, so that pictures do not say who you talk to.
 - Cloudflare lets the owner of the account take the database back to any moment of the last 30 days. Whatever is deleted takes
   that long to go. Comparing one moment with another would show when each box was used, though not, by itself, whose it is.
-- The server can hold messages back. If it skips one, the next one shows that it is missing. If it keeps back the last ones,
-  nobody can tell until another arrives.
+- The server can hold messages back, damage them, or change the order in which one person's arrived. The next one then shows that
+  one is missing. If it does it to the last ones, nobody can tell until another arrives.
 - The person you talk to can say that they had not seen your last answers when they wrote. Their message then goes above those
-  answers. It does not go above one of their own without a notice that it arrived later.
+  answers, but not above one of their own.
 
 **What is not claimed.** The cryptography has not been reviewed by anyone outside the project. Whoever gets a person's
 account key can read all of that person's messages, old ones included, if they also have a device let in or a copy of the
@@ -72,8 +72,9 @@ database. Until that person starts over, they could also pass for any of that pe
 - Messages are not signed. The reader knows who wrote, and cannot prove it to anyone else, since the reader could have
   locked the same message. Inside each one goes a mark that only its writer can make and check, so nobody can leave a message
   in your name on your own devices.
-- The name of a message is a hash of what it says. What takes its place can only say that it was deleted, by whoever wrote it.
-- What arrives with a key that its owner has replaced is shown with a warning.
+- The name of a message is a hash of what it says. Whatever its writer puts in its place later only deletes it.
+- What is not valid is not shown: what does not open, what someone else wrote in your name, and what comes with a key after its
+  owner replaced it and your app found out.
 - Who wrote, when, and in what order goes inside the message ([order.js](order.js)). Order does not depend on clocks: each
   message says a number higher than all its writer had seen. A clock that is wrong never shows a time to come, or one earlier
   than the message above.

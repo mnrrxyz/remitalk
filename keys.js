@@ -89,9 +89,8 @@ async function open(key, outside, data) {
 }
 
 // A message says inside who wrote it (`from`, a keyId), when (`at`), its place (`n` and `k`: see order.js), and something made
-// up for it (`once`). Its name (`id`) is a hash of all that, so not even its writer can change it later and have it pass for the
-// same one. Whoever only sees the name cannot try words until one fits, because of `once`.
-// Deleting is the exception: what takes the place of a message keeps its name, and can say nothing but that it was deleted.
+// up for it (`once`). Its name (`id`) is a hash of all that, so not even its writer can change it later: whatever they put in its
+// place, all it does is delete it. Whoever only sees the name cannot try words until one fits, because of `once`.
 // `own`, from ownOf, makes the mark of whoever writes, and checks the marks of whatever says it was written by `me`, a keyId.
 const whole = (x) => Number.isSafeInteger(x) && x > 0;
 const nameFor = (box, said) => sha256(`${TALK}name|${box}|${said}`);
@@ -105,9 +104,9 @@ export async function openMessage({ key, box }, own, me, { id, data }) {
   must(typeof said === 'string', 'unknown message');
   const { type, from, at, n, k, ...rest } = JSON.parse(said);
   must(typeof type === 'string' && typeof from === 'string' && [at, n, k].every(whole), 'unknown message');
-  must(type === 'deleted' || id === (await nameFor(box, said)), 'this was changed after it was sent');
   must(from !== me || mark === (await own.mark(box, id, said)), 'someone else wrote this');
-  return { type, from, at, n, k, ...(type !== 'deleted' && rest) };
+  const isWhole = type !== 'deleted' && id === (await nameFor(box, said));
+  return isWhole ? { type, from, at, n, k, ...rest } : { type: 'deleted', from, at, n, k };
 }
 // A slip is a note to one's own devices. The version is sealed, so an old one cannot pass for a new one.
 export const lockSlip = (key, { address, version }, content, block) => lock(key, ['slip', address, version], content, block);

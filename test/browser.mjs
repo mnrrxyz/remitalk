@@ -366,6 +366,15 @@ try {
   await fulano.js(`Object.assign(visualViewport, { height: 780, offsetTop: 24 }); visualViewport.dispatchEvent(new Event('resize'))`);
   await wait(150);
   assert.deepEqual(await layout(), before);
+  // Also in a long conversation, and if the keyboard comes up while it is still settling.
+  const height = (h, first = '') => fulano.js(`(() => { const talk = document.querySelector('#talk'); ${first} Object.assign(visualViewport, { height: ${h}, offsetTop: 0 }); visualViewport.dispatchEvent(new Event('resize')); })()`);
+  const below = `(() => { const t = document.querySelector('#talk'); return t.scrollHeight - t.scrollTop - t.clientHeight; })()`;
+  for (let i = 0; i < 10; i++) await fulano.say(`line ${i}`);
+  await fulano.until(`document.querySelector('#talk').scrollTop > 100 && ${below} < 2`, 'a long conversation, at its end');
+  await wait(300);
+  await height(420, 'talk.scrollTop -= 1;');
+  await wait(300);
+  assert.ok(await fulano.js(below) < 2, 'the last message is still in sight');
   step('with the keyboard up, who you talk to and the last message stay in sight');
 
   const problems = events.filter((e) => (e.method === 'Log.entryAdded' && e.params.entry.level === 'error') || e.method === 'Runtime.exceptionThrown').map((e) => e.params.entry?.text ?? e.params.exceptionDetails.exception?.description ?? e.params.exceptionDetails.text);

@@ -6,7 +6,7 @@ import { makeAccountKey } from '../keys.js';
 import { keyId } from '../proof.js';
 import { cover, uncover } from '../permits.js';
 
-const texts = (list) => list.messages.map((m) => m.content?.text ?? (m.deleted ? '(deleted)' : '(broken)'));
+const texts = (list) => list.messages.map((m) => m.content?.text ?? '(deleted)');
 const calm = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const given = (name, run) => test(name, async () => { const w = await world(); try { await run(w); assert.deepEqual(w.errors, []); } finally { w.end(); } });
 
@@ -489,19 +489,17 @@ given('nor change, move or forge a message without it showing', async (w) => {
   assert.deepEqual(texts({ messages: await read() }), ['one', 'two', 'three', 'four']);
   const rows = w.hub.rows('SELECT * FROM boxes ORDER BY seq');
   const put = (list) => { w.sql.exec('DELETE FROM boxes'); list.forEach((m, i) => w.sql.exec('INSERT INTO boxes VALUES (?, ?, ?, ?, ?)', m.box, i + 1, m.id, m.data, m.eraser)); };
-  // Another order: the messages say theirs.
-  put([rows[2], rows[0], rows[3], rows[1]]);
-  const mixed = await read();
-  assert.deepEqual(texts({ messages: mixed }), ['one', 'two', 'three', 'four']);
-  assert.deepEqual(mixed.map((m) => !!m.behind), [true, true, false, false]);      // and it shows
+  // Another order: it shows.
+  put([rows[1], rows[0], rows[2], rows[3]]);
+  assert.deepEqual((await read()).map((m) => !!m.missing), [true, false, false, false]);
   // One kept back: the next one shows it.
   put(rows.toSpliced(1, 1));
   assert.deepEqual((await read()).map((m) => !!m.missing), [false, true, false]);
-  // One said to be deleted, or in the place of another.
+  // One emptied, or in the place of another: it is as if it had not come.
   put(rows.with(1, { ...rows[1], data: '' }));
-  assert.deepEqual(texts({ messages: await read() }), ['one', '(broken)', 'three', 'four']);
+  assert.deepEqual((await read()).map((m) => [m.content.text, !!m.missing]), [['one', false], ['three', true], ['four', false]]);
   put(rows.with(1, { ...rows[1], data: rows[0].data }));
-  assert.deepEqual(texts({ messages: await read() }), ['one', '(broken)', 'three', 'four']);
+  assert.deepEqual((await read()).map((m) => [m.content.text, !!m.missing]), [['one', false], ['three', true], ['four', false]]);
 });
 
 given('a clock that is wrong does not change the order, and never shows a time to come', async (w) => {

@@ -318,23 +318,35 @@ export class Client extends EventTarget {
   // that listening says nothing about who talks to whom. Only with keys that were checked: the server could make someone up, and
   // whoever asked for their box would be giving themselves away.
   async follow(changed) {
-    const before = JSON.stringify([...this.known].map(([sub, k]) => [sub, k.current, k.name, k.keys.size]));
+    const print = () => JSON.stringify([...this.known].map(([sub, k]) => [sub, k.current, k.name, k.keys.size, k.until]));
+    const before = print();
     this.remember();
     for (const sub of new Set([...this.members?.all.keys() ?? [], ...this.known.keys()])) if (sub !== this.me.sub && (!changed || changed.has(sub) || !this.people.has(sub))) await this.look(sub);
     for (const sub of changed ?? []) if (!this.members?.all.has(sub) && !this.known.has(sub)) this.people.delete(sub);
     this.disown();
-    if (before !== JSON.stringify([...this.known].map(([sub, k]) => [sub, k.current, k.name, k.keys.size]))) await this.store.set('known', this.known);
-    const [addresses, fresh] = [[], []];
+    const addresses = [];
+    let fresh = false;
     for (const [sub, { person }] of this.people) {
       addresses.push((await this.about(sub)).address);
       for (const [id, { publicKey }] of person.keys) {
         const pair = await this.pair(sub, id, publicKey);
         if (this.boxes.has(pair.box)) continue;
         this.boxes.set(pair.box, { box: pair.box, sub, keyId: id, pair, first: 1, last: 0, messages: new Map() });
-        fresh.push(pair.box);
+        fresh = true;
       }
     }
-    if (fresh.length) await this.hearFrom([...addresses, ...fresh]);
+    // All of them again, and not only the new ones, which would say whose they are.
+    if (fresh) await this.hearFrom([...addresses, ...this.boxes.keys()]);
+    this.retire();
+    if (before !== print()) await this.store.set('known', this.known);
+  }
+  // A key can be replaced because someone else has it. What had arrived when this app found out stays; whatever is written with it
+  // after that does not count. `until` says how far it went.
+  retire() {
+    for (const { sub, keyId: id, last } of this.boxes.values()) {
+      const [known, person] = [this.known.get(sub), this.people.get(sub)?.person];
+      if (known && person?.keys.has(person.keyId) && id !== person.keyId && known.until?.[id] === undefined) known.until = { ...known.until, [id]: last };
+    }
   }
   // Listens, and brings whatever is new since the last time. In the order of the addresses, which is no order: the order of the
   // list of people would say whose box is each.
@@ -388,16 +400,8 @@ export class Client extends EventTarget {
     const [now, last] = [checked.get(person.keyId), checked.get(known?.current)];
     const stale = !!now && !!last && person.keyId !== known.current && (known.keys.has(person.keyId) || now.at < last.at);
     if (stale) return { sub, ...person, keyId: known.current, keys: checked, stale, settled: true };
-    if (checked.size) this.known.set(sub, { keys: checked, name, current: now ? person.keyId : known?.current, until: await this.retire(sub, now && last && person.keyId !== known.current) });
+    if (checked.size) this.known.set(sub, { keys: checked, name, current: now ? person.keyId : known?.current, until: known?.until });
     return { sub, ...person, keys: checked, settled };
-  }
-  // `until`: how far the conversation went with each key that this person saw being replaced. A key can be replaced because
-  // someone else has it, and whatever is written with it after that is shown with a warning.
-  async retire(sub, replaced) {
-    const { current, keys, until } = this.known.get(sub) ?? {};
-    if (!replaced || until?.[current] !== undefined) return until;
-    const { box } = await this.pair(sub, current, keys.get(current).publicKey);
-    return { ...until, [current]: this.boxes.get(box)?.last ?? (await this.about(sub)).data.boxes?.[box]?.seen ?? 0 };
   }
   // A key belongs to whoever RemiliaNET signed it for first. Everyone sees it after that, so anyone else can only have copied it.
   // The server does not take a key twice; this is in case it does.
@@ -504,7 +508,7 @@ export class Client extends EventTarget {
     for (const [sub, { keys, name, current, until }] of Object.entries(this.book.data.people ?? {})) {
       const mine = this.known.get(sub);
       const all = new Map([...keys, ...(mine?.keys ?? [])]);
-      this.known.set(sub, { keys: all, name: !mine?.name || name?.at > mine.name.at ? name : mine.name, current: mine?.current && (!current || mine.keys.has(current)) ? mine.current : current, until: { ...until, ...mine?.until } });
+      this.known.set(sub, { keys: all, name: !mine?.name || name?.at > mine.name.at ? name : mine.name, current: mine?.current && (!current || mine.keys.has(current)) ? mine.current : current, until: Object.fromEntries(Object.keys({ ...until, ...mine?.until }).map((id) => [id, Math.min(until?.[id] ?? Infinity, mine?.until?.[id] ?? Infinity)])) });
     }
   }
   // The book is put up to date when the app opens, and not when someone writes: what the server sees change at the same time
@@ -527,14 +531,15 @@ export class Client extends EventTarget {
     const place = (box) => (order.includes(box.keyId) ? order.indexOf(box.keyId) : order.length);
     return [...this.boxes.values()].filter((b) => b.sub === sub).sort((a, b) => place(a) - place(b));
   }
+  // What does not open, what someone else wrote in this person's name and what comes with a key that was replaced is as if it had
+  // not arrived. If it took the place of something real, the next message shows that one is missing.
   async unlock({ box, sub, keyId: theirKey, pair }, { seq, id, data }) {
     const message = { seq, id, data, box, theirKey };
     try {
       const { from, at, n, k, once, ...content } = await openMessage(pair, this.own, this.account.keyId, message);
-      if (![theirKey, this.account.keyId].includes(from)) throw new Error('someone else');
-      const old = from === theirKey && seq > (this.known.get(sub)?.until?.[theirKey] ?? Infinity);
-      return { ...message, from: from === theirKey ? sub : this.me.sub, at, n, k, once, ...(old && { old }), ...(content.type === 'deleted' ? { deleted: true } : { content }) };
-    } catch { return { ...message, broken: true }; }
+      if (from !== this.account.keyId && (from !== theirKey || seq > (this.known.get(sub)?.until?.[theirKey] ?? Infinity))) return null;
+      return { ...message, from: from === theirKey ? sub : this.me.sub, at, n, k, once, ...(content.type === 'deleted' ? { deleted: true } : { content }) };
+    } catch { return null; }
   }
   // One thing at a time in each box, so that what is loaded never has holes: it goes from `first` to `last`.
   inTurn(box, run) { const done = (box.busy ?? Promise.resolve()).then(run); box.busy = done.catch(() => {}); return done; }
@@ -545,7 +550,7 @@ export class Client extends EventTarget {
     const new_ = box.last ? top - box.last : Math.max(1, top - seen + 1);
     const { messages } = await this.quiet('read', { box: box.box, before: top + 1, limit: Math.min(100, new_) });
     if (!messages.length) return;
-    const opened = await Promise.all(messages.map((m) => this.unlock(box, m)));
+    const opened = (await Promise.all(messages.map((m) => this.unlock(box, m)))).filter(Boolean);
     if (messages[0].seq > box.last + 1) { box.messages.clear(); box.first = messages[0].seq; }
     box.last = top;
     for (const m of opened) box.messages.set(m.id, m);
@@ -553,7 +558,7 @@ export class Client extends EventTarget {
   goBack(box) {
     return this.inTurn(box, async () => {
       const { messages, more } = await this.quiet('read', { box: box.box, before: box.first, limit: PAGE });
-      const opened = await Promise.all(messages.map((m) => this.unlock(box, m)));
+      const opened = (await Promise.all(messages.map((m) => this.unlock(box, m)))).filter(Boolean);
       box.first = more ? messages[0].seq : 1;
       for (const m of opened) if (!box.messages.has(m.id)) box.messages.set(m.id, m);
     });
@@ -635,7 +640,7 @@ export class Client extends EventTarget {
       if (message.seq > box.last + 1) await this.reach(box, message.seq);
       const m = await this.unlock(box, message);
       box.last = Math.max(box.last, message.seq);
-      box.messages.set(message.id, m);
+      if (m) box.messages.set(message.id, m);
       return m;
     });
     return (await this.view(box.sub)).all.find((m) => m.id === message.id) ?? opened;
@@ -750,7 +755,8 @@ export class Client extends EventTarget {
     if (event.event === 'slip') { await this.absorb(this.slips.get(event.address), event.slip); this.hook(); return this.emit('seen'); }
     if (event.event === 'message') {
       const box = this.boxes.get(event.box);
-      if (box) this.emit('message', { with: box.sub, message: await this.arrived(box, event.message) });
+      const message = box && await this.arrived(box, event.message);
+      if (message) this.emit('message', { with: box.sub, message });
       return;
     }
     this.emit(event.event, event);

@@ -144,21 +144,28 @@ async function put(client, sub, content, line = client) {
   await calm();
   return message;
 }
-const shown = async (client, sub) => (await client.history(sub)).messages.map((m) => `${m.from === client.me.sub ? 'me' : 'them'}: ${m.deleted ? '(deleted)' : m.broken ? '(changed)' : m.content.text}${m.old ? ' (old key)' : ''}`);
+const shown = async (client, sub) => (await client.history(sub)).messages.map((m) => `${m.from === client.me.sub ? 'me' : 'them'}: ${m.deleted ? '(deleted)' : m.content.text}`);
 const elsewhere = async (w, client, handle) => { const phone = w.device(client.keys); await phone.start(); await w.login(phone, handle); await phone.open(); await phone.talk(); return phone; };
 
 given('nobody puts words in the mouth of whoever they are talking to', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   await a.send(b.me.sub, 'I lend you the bike');
+  const heard = [];
+  a.addEventListener('message', (e) => heard.push(e));
   await put(b, a.me.sub, { text: 'you can keep it', from: a.account.keyId, n: 2, k: 2 });
+  assert.deepEqual(heard, []);
   for (const client of [a, await elsewhere(w, a, 'fulano')]) {
-    assert.deepEqual(await shown(client, b.me.sub), ['me: I lend you the bike', 'them: (changed)']);
-    assert.ok(!(await client.everything(b.me.sub)).some((m) => m.content?.text.includes('keep it')));
+    assert.deepEqual(await shown(client, b.me.sub), ['me: I lend you the bike']);
+    assert.equal((await client.everything(b.me.sub)).length, 1);
   }
+  // Nor does a chat start with that alone.
+  const c = await w.join('zutano', a);
+  await put(b, c.me.sub, { text: 'I agree', from: c.account.keyId });
+  assert.deepEqual(await c.chats(), []);
 });
 
-given('nobody changes what they already said, nor has the other one say it was deleted', async (w) => {
+given('nobody changes what they already said: all they do is delete it', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const { id, once, at } = await b.send(a.me.sub, 'I will give it back on monday');
@@ -167,7 +174,7 @@ given('nobody changes what they already said, nor has the other one say it was d
   const { data } = await lockMessage(pair, b.own, { type: 'text', text: 'I never said when', from: b.account.keyId, at, n: 1, k: 1, once }, id);
   await b.quiet('erase', { box, id, code: await b.own.eraser(once), data });
   await calm();
-  for (const client of [a, await elsewhere(w, a, 'fulano')]) assert.deepEqual(await shown(client, b.me.sub), ['them: (changed)']);
+  for (const client of [a, await elsewhere(w, a, 'fulano')]) assert.deepEqual(await shown(client, b.me.sub), ['them: (deleted)']);
   // Deleting it for real still works.
   const other = await b.send(a.me.sub, 'oops');
   await b.erase(a.me.sub, other.id);
@@ -193,7 +200,7 @@ given('nobody slips a message in before one of their own', async (w) => {
   }
 });
 
-given('nor leaves room for it from the start without it being seen', async (w) => {
+given('nor by leaving room for it from the start', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   await put(b, a.me.sub, { text: 'hi', n: 2, k: 2 });
@@ -202,10 +209,10 @@ given('nor leaves room for it from the start without it being seen', async (w) =
   await calm();
   await put(b, a.me.sub, { text: 'I did tell you', n: 1, k: 1 });
   const { messages } = await a.history(b.me.sub);
-  assert.deepEqual(messages.map((m) => [m.content.text, !!m.behind]), [['I did tell you', true], ['hi', false], ['hello', false]]);
+  assert.deepEqual(messages.map((m) => [m.content.text, !!m.missing]), [['hi', true], ['hello', false], ['I did tell you', false]]);
 });
 
-given('what is written with a key that was replaced is shown as such', async (w) => {
+given('what is written with a key that was replaced does not count, once the app knows', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const c = await w.join('zutano', a);
@@ -214,6 +221,8 @@ given('what is written with a key that was replaced is shown as such', async (w)
   await a.seen(b.me.sub);
   const away = await elsewhere(w, a, 'fulano');
   away.stop();
+  await b.send(a.me.sub, 'I am going out');      // fulano's other device was off, and this is no less good for it
+  await calm();
   // Mengana loses the phone and starts over. Whoever has it still has the old key, and zutano lends them a line.
   const thief = { account: b.account, own: b.own, boxes: new Map(b.boxes) };
   const fresh = w.device(b.keys);
@@ -224,15 +233,15 @@ given('what is written with a key that was replaced is shown as such', async (w)
   await fresh.chats();
   await calm(80);
   await c.talk();
-  await put(thief, a.me.sub, { text: 'what is your address', n: 2, k: 2 }, c);
+  await put(thief, a.me.sub, { text: 'what is your address', n: 3, k: 3 }, c);
   await fresh.send(a.me.sub, 'I got a new phone');
   await calm();
-  const all = ['them: it is me', 'them: what is your address (old key)', 'them: I got a new phone'];
+  const all = ['them: it is me', 'them: I am going out', 'them: I got a new phone'];
   assert.deepEqual(await shown(a, b.me.sub), all);
   a.stop();
   const again = w.device(a.keys, a.store);      // today it opens the app again, and leaves it in its book
   await again.start();
-  await again.chats();
+  assert.equal((await again.chats())[0].unread, 2);
   assert.deepEqual(await shown(again, b.me.sub), all);
   assert.deepEqual(await shown(await elsewhere(w, a, 'fulano'), b.me.sub), all);
   const back = w.device(a.keys, away.store);      // this one was off meanwhile

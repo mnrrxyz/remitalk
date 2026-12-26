@@ -116,11 +116,14 @@ test('the server cannot move a message to another box, give it another name, or 
     await assert.rejects(openB({ ...message, data: toB64(bytes) }), /does not open/);
   }
 });
-test('its writer cannot change it either: all that can take its place is that it was deleted', async () => {
+test('its writer cannot change it either: whatever they put in its place, it only counts as deleted', async () => {
   const { said, lockA, openA, openB, ids } = await pair();
   const content = said('see you on monday');
   const { id } = await lockA(content);
-  for (const change of [{ text: 'I never said when' }, { at: 5 }, { n: 9 }, { type: 'other' }]) for (const open of [openA, openB]) await assert.rejects(lockA({ ...content, ...change }, id).then(open), /changed after it was sent/);
+  for (const change of [{ text: 'I never said when' }, { at: 5 }, { n: 9 }, { type: 'other' }]) for (const open of [openA, openB]) {
+    const { from, at, n, k } = { ...content, ...change };
+    assert.deepEqual(await open(await lockA({ ...content, ...change }, id)), { type: 'deleted', from, at, n, k });
+  }
   const deleted = { type: 'deleted', from: ids[0], at: 5, n: 1, k: 1 };
   for (const open of [openA, openB]) assert.deepEqual(await open(await lockA({ ...deleted, text: 'something else' }, id)), deleted);
 });
@@ -178,8 +181,11 @@ const said = (seq, from, n, k, at, more) => ({ seq, id: `m${seq}`, from, n, k, a
 const ids = (list) => list.map((m) => m.id).join(' ');
 test('the order comes from the messages, whatever the server or a clock says', () => {
   const real = [said(1, 'a', 1, 1, 100), said(2, 'b', 2, 1, 200), said(3, 'a', 3, 2, 300)];
-  const mixed = [{ ...real[2], seq: 1 }, { ...real[0], seq: 2 }, { ...real[1], seq: 3 }];
+  const mixed = [{ ...real[1], seq: 1 }, { ...real[0], seq: 2 }, { ...real[2], seq: 3 }];
   for (const list of [real, mixed]) assert.equal(ids(arrange(list)), 'm1 m2 m3');
+  // The order of one person's messages is the one they arrived in. If the server changes it, it shows.
+  const swapped = arrange([{ ...real[2], seq: 1 }, { ...real[0], seq: 2 }, { ...real[1], seq: 3 }], { whole: true });
+  assert.deepEqual(swapped.filter((m) => m.missing).map((m) => m.id), ['m3']);
   assert.equal(ids(arrange([said(1, 'a', 1, 1, 9000), said(2, 'b', 2, 1, 5)], { now: 10_000 })), 'm1 m2');
   const tie = [said(1, 'a', 1, 1, 100), said(2, 'b', 1, 1, 90)];
   assert.equal(ids(arrange(tie)), ids(arrange([...tie].reverse())));
@@ -200,7 +206,6 @@ test('a message that did not come is noticed, and nothing is made up when it can
   assert.deepEqual(missing(all.toSpliced(2, 1), { whole: true }), ['m4']);
   assert.deepEqual(missing(all.slice(1), { whole: true }), ['m3']);
   assert.deepEqual(missing(all.slice(1)), []);                                        // there are older ones to bring
-  assert.deepEqual(missing([all[0], all[1], { seq: 3, id: 'm3', broken: true }, all[3]], { whole: true }), []);      // that is the one
   assert.deepEqual(missing([all[0], said(2, 'a', 2, 2, 2), said(3, 'a', 2, 2, 2), said(4, 'a', 3, 3, 3)], { whole: true }), []);      // two devices at once
 });
 test('nobody slips a message in among their own old ones', () => {
@@ -213,26 +218,15 @@ test('nobody slips a message in among their own old ones', () => {
   }
   assert.equal(ids(arrange([...all, said(5, 'b', 1, 1, 5), said(6, 'b', 1, 1, 4), said(7, 'a', 5, 3, 500)], { whole: true, now })), 'm1 m2 m3 m4 m5 m6 m7');
 });
-test('leaving a place empty to fill it in later shows', () => {
-  const behind = (list) => arrange(list, { whole: true }).filter((m) => m.behind).map((m) => m.id);
-  const all = [said(1, 'b', 2, 2, 200), said(2, 'a', 3, 1, 300)];
-  assert.equal(arrange(all, { whole: true })[0].missing, true);
-  const filled = [...all, said(3, 'b', 1, 1, 100)];
-  assert.equal(ids(arrange(filled, { whole: true })), 'm3 m1 m2');
-  assert.deepEqual(behind(filled), ['m3']);
-  // Too early to be true: it goes last, and there is nothing to say about it.
-  const odd = [said(1, 'b', 1, 1, 100), said(2, 'b', 5, 4, 200), said(3, 'b', 1, 3, 50)];
-  assert.equal(ids(arrange(odd, { whole: true })), 'm1 m2 m3');
-  assert.deepEqual(behind(odd), []);
-  assert.deepEqual(behind([said(1, 'a', 1, 1, 1), said(2, 'b', 2, 1, 2), said(3, 'a', 3, 2, 3), said(4, 'a', 3, 2, 3), said(5, 'a', 4, 3, 4)]), []);      // two devices at once
-});
-test('one that does not open stays where the server put it', () => {
-  assert.equal(ids(arrange([said(1, 'a', 1, 1, 1), { seq: 2, id: 'm2', broken: true }, { seq: 3, id: 'm3', broken: true }, said(4, 'b', 2, 1, 4)])), 'm1 m2 m3 m4');
-  assert.deepEqual(arrange([{ seq: 1, id: 'm1', broken: true }]).map((m) => m.when), [0]);
+test('leaving a place empty does not help to fill it in later: it goes last, and the place stays empty', () => {
+  const shown = arrange([said(1, 'b', 2, 2, 200), said(2, 'a', 3, 1, 300), said(3, 'b', 1, 1, 100)], { whole: true });
+  assert.equal(ids(shown), 'm1 m2 m3');
+  assert.deepEqual(shown.map((m) => !!m.missing), [true, false, false]);
+  assert.equal(shown[2].when, 300);
 });
 test('whoever writes goes after everything they saw', () => {
   assert.deepEqual(next([], 'a', 5), { at: 5, n: 1, k: 1 });
-  assert.deepEqual(next([said(1, 'a', 1, 1, 1), said(2, 'b', 7, 3, 1), { seq: 3, id: 'x', broken: true }], 'a', 5), { at: 5, n: 8, k: 2 });
+  assert.deepEqual(next([said(1, 'a', 1, 1, 1), said(2, 'b', 7, 3, 1)], 'a', 5), { at: 5, n: 8, k: 2 });
 });
 
 // --- permits
