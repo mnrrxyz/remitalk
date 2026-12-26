@@ -39,7 +39,7 @@ export class Client extends EventTarget {
   emit(type, detail) { this.dispatchEvent(Object.assign(new Event(type), { detail })); }
 
   // --- the lines. If one falls, both do.
-  line() { return new Line(this.config.SERVER, { heard: (event) => this.heard(event), down: (line) => this.fell(line) }); }
+  line() { return new Line(this.config.SERVER, { heard: (event) => this.heard(event).catch(() => {}), down: (line) => this.fell(line) }); }
   fell(line) {
     if (line !== this.front && line !== this.back) return;
     const both = [this.front, this.back];
@@ -541,7 +541,8 @@ export class Client extends EventTarget {
   async chats() {
     await this.talk();
     const list = [];
-    for (const sub of new Set([...this.boxes.values()].filter((b) => b.last).map((b) => b.sub))) {
+    // By address, which is no order: see hearFrom.
+    for (const sub of new Set([...this.boxes.values()].filter((b) => b.last).sort((x, y) => (x.box < y.box ? -1 : 1)).map((b) => b.sub))) {
       await this.settle(sub);
       let { all, more } = await this.view(sub);
       while (!all.length && more) { await this.goBack(more); ({ all, more } = await this.view(sub)); }

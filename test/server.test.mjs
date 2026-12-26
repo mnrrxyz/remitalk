@@ -312,6 +312,41 @@ given('a retry does not send twice', async (w) => {
   assert.deepEqual(texts(await b.history(a.me.sub)), ['once']);
 });
 
+given('a long conversation comes in parts, in order, with nothing missing', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  await b.send((await b.find('fulano')).person.sub, 'first');
+  const all = ['first', ...Array.from({ length: 149 }, (_, i) => `number ${i + 2}`)];
+  b.stop();
+  await calm();
+  for (const text of all.slice(1)) await a.send(sub, text);
+  const again = await reopened(w, b);
+  assert.equal((await again.chats())[0].unread, 100);      // as many as are brought at once
+  await again.seen(a.me.sub);
+  assert.equal((await again.chats())[0].unread, 0);
+  const phone = await elsewhere(w, b, 'mengana');
+  assert.equal((await phone.chats())[0].unread, 0);
+  const sizes = [];
+  let part = await phone.history(a.me.sub);
+  for (; ; part = await phone.older(a.me.sub)) {
+    sizes.push(part.messages.length);
+    assert.deepEqual(texts(part), all.slice(-part.messages.length));
+    assert.deepEqual(part.messages.filter((m) => m.missing), []);
+    if (!part.more) break;
+  }
+  assert.ok(sizes.length > 1 && sizes[0] < 150 && sizes.at(-1) === 150, String(sizes));
+  // A device that has only the end of it still knows how many this person wrote.
+  const third = await elsewhere(w, b, 'mengana');
+  await third.send(a.me.sub, 'second of mine');
+  assert.deepEqual((await a.everything(sub)).filter((m) => m.missing), []);
+  assert.equal((await a.everything(sub)).at(-1).k, 2);
+  await a.send(sub, 'x'.repeat(4000));
+  await a.send(sub, '信'.repeat(4000));      // as long as the field lets anyone write, in any alphabet
+  await calm();
+  assert.equal((await third.history(a.me.sub)).messages.at(-1).content.text.length, 4000);
+});
+
 given('when the line drops, it comes back by itself and nothing is lost', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
@@ -823,4 +858,33 @@ given('an app asks about its own handle again after ten minutes, not before, and
     a.fetch = fetch;
   });
   assert.equal(await a.refreshLooks(), true);
+});
+
+given('what the server kept until December 26, 2026, goes away, and nobody has to log in again', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const c = await w.join('zutano', a);
+  for (const client of [a, b, c]) client.stop();
+  await calm();
+  // The same database, as that version had it.
+  for (const table of ['state', 'seals', 'spent', 'boxes', 'slips', 'bells']) w.sql.exec(`DROP TABLE ${table}`);
+  w.sql.exec('ALTER TABLE accounts DROP COLUMN turn');
+  for (const column of ['name TEXT', 'seen_at INTEGER']) w.sql.exec(`ALTER TABLE devices ADD COLUMN ${column}`);
+  w.sql.exec(`UPDATE devices SET name = 'iPhone, app', seen_at = 1798263077476`);
+  for (const table of ['notices (device TEXT PRIMARY KEY, sub TEXT, address TEXT, at INTEGER DEFAULT 0)', 'messages (chat TEXT, seq INTEGER, id TEXT, sender TEXT, at INTEGER, envelope TEXT, PRIMARY KEY (chat, seq), UNIQUE (chat, id))', 'sides (chat TEXT, sub TEXT, other TEXT, seen INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0, blocked INTEGER DEFAULT 0, PRIMARY KEY (chat, sub))', 'unwanted (chat TEXT, seq INTEGER, PRIMARY KEY (chat, seq))']) w.sql.exec(`CREATE TABLE ${table}`);
+  w.sql.exec(`INSERT INTO messages VALUES ('chat', 1, 'id', ?, 1798263077476, '{}')`, a.me.sub);
+  w.sql.exec(`INSERT INTO sides (chat, sub, other) VALUES ('chat', ?, ?)`, a.me.sub, b.me.sub);
+  w.sql.exec(`INSERT INTO notices (device, sub, address) VALUES ('d', ?, 'https://web.push.apple.com/x')`, a.me.sub);
+  w.sql.exec(`UPDATE accounts SET status = 'gone', vault = NULL, profile = NULL WHERE sub = ?`, c.me.sub);
+  for (const time of [1, 2]) {      // and it only happens once
+    new w.hub.constructor({ sql: w.sql, env: w.hub.env });
+    assert.deepEqual(w.hub.rows(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('messages', 'sides', 'unwanted', 'notices')`), []);
+    assert.deepEqual(Object.keys(w.hub.row('SELECT * FROM devices')), ['id', 'sub', 'public_key']);
+    assert.deepEqual(w.hub.rows('SELECT handle, turn FROM accounts ORDER BY turn').map((x) => [x.handle, x.turn]), [['fulano', 1], ['mengana', 2]], `time ${time}`);
+  }
+  for (const table of ['keys', 'names', 'devices']) assert.equal(w.hub.row(`SELECT COUNT(*) AS n FROM ${table} WHERE sub = ?`, c.me.sub).n, 0);
+  const [one, two] = [await reopened(w, a), await reopened(w, b)];
+  assert.deepEqual([await one.where(), await two.where()], ['ready', 'ready']);
+  await one.send(two.me.sub, 'still me');
+  assert.deepEqual(texts(await two.history(one.me.sub)), ['still me']);
 });
