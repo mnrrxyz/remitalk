@@ -1,64 +1,62 @@
-// A stand-in for RemiliaNET's login. It has no screen: it approves at once, for a made-up account.
+// A stand-in for RemiliaNET, with made-up people. It approves every login at once: the address you come from says who
+// you are (mengana.localhost logs in as ~mengana).
 import { createServer } from 'node:http';
-import { random, sha256, toB64, utf8 } from '../bytes.js';
+import { random, sha256, toB64 } from '../bytes.js';
+import { halfHash } from '../server/hub.js';
+import { makeIssuer } from './issuer.mjs';
 
-const RSA = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) };
-const b64 = (o) => toB64(utf8(JSON.stringify(o)));
+export const people = Object.fromEntries([
+  ['fulano', 'Fulano', 215, 'runs this trial.'], ['mengana', 'Mengana', 285, 'collects beetles. loses phones.'],
+  ['zutano', 'Zutano', 20, 'hunting since this morning.'], ['perengano', 'Perengano', 159, 'ok sending it later'], ['sultana', 'Sultana', 350, ''],
+].map(([handle, displayName, color, bio], i) => [handle, { userId: 1000001 + i, username: handle, displayName, color, bio, sub: `00000000-0000-4000-8000-00000000000${i}` }]));
 
-export async function makeIssuer(issuer) {
-  const pair = await crypto.subtle.generateKey(RSA, true, ['sign', 'verify']);
-  const { kty, n, e } = await crypto.subtle.exportKey('jwk', pair.publicKey);
-  return {
-    jwks: { keys: [{ kid: 'test', use: 'sig', alg: 'RS256', kty, n, e }] },
-    async sign(claims, header = { alg: 'RS256', kid: 'test' }) {
-      const now = Math.floor(Date.now() / 1000);
-      const body = `${b64(header)}.${b64({ iss: issuer, sub: 'made-up-account', iat: now, exp: now + 300, ...claims })}`;
-      return `${body}.${toB64(await crypto.subtle.sign(RSA.name, pair.privateKey, utf8(body)))}`;
-    },
-  };
+export async function makeRemilia(origin) {
+  const issuer = `${origin}/oidc/realms/remilia`;
+  const { jwks, sign } = await makeIssuer(issuer);
+  const [codes, access, sessions] = [new Map(), new Map(), new Map()];
+  const shown = ({ sub, ...user }) => ({ user: { ...user, pfpUrl: `${origin}/pfp/${user.username}.svg` } });
+  // (method, path, query, body, authorization) -> [status, body, headers]
+  async function answer(path, query, body, authorization) {
+    const end = path.split('/').pop();
+    if (path.endsWith('/auth')) {
+      const back = new URL(query.redirect_uri);
+      if (!/(^|\.)localhost$/.test(back.hostname) || back.pathname !== '/callback') return [400, { error: 'invalid_redirect_uri' }];
+      const code = toB64(random());
+      codes.set(code, { ...query, who: query.login_hint ?? back.hostname.split('.')[0] });
+      return [302, null, { Location: `${query.redirect_uri}?${new URLSearchParams({ code, state: query.state })}` }];
+    }
+    if (path.endsWith('/token')) {
+      const q = codes.get(body.code);
+      codes.delete(body.code);
+      if (!q || q.client_id !== body.client_id || q.code_challenge !== (await sha256(body.code_verifier))) return [400, { error: 'invalid_grant' }];
+      const person = people[q.who] ?? people.fulano;
+      const access_token = toB64(random());
+      const id_token = await sign({ aud: q.client_id, azp: q.client_id, sub: person.sub, nonce: q.nonce, at_hash: await halfHash('EdDSA', access_token), rich_data: JSON.stringify({ userHandle: person.username, displayName: person.displayName }) });
+      access.set(access_token, person);
+      sessions.set(id_token, person);
+      return [200, { access_token, id_token, refresh_token: 'fake', expires_in: 900, scope: 'openid' }];
+    }
+    if (path.endsWith('/certs')) return [200, jwks];
+    if (path.endsWith('/logout')) { sessions.delete(body.id_token_hint); return [200, {}]; }
+    if (path.endsWith('/api/v1/me')) { const person = access.get(authorization?.replace('Bearer ', '')); return person ? [200, shown(person)] : [401, {}]; }
+    if (path.includes('/api/v1/users/')) { const person = people[decodeURIComponent(end).toLowerCase()]; return person ? [200, shown(person)] : [404, {}]; }
+    if (path.startsWith('/pfp/')) {
+      const h = people[end.replace('.svg', '')]?.color ?? 0;
+      return [200, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><rect width="36" height="36" fill="hsl(${h} 60% 90%)"/><path d="M5 36V17a13 13 0 0 1 26 0v19z" fill="hsl(${h} 35% 42%)"/><ellipse cx="18" cy="21" rx="9" ry="8.5" fill="#fbe6d6"/><path d="M8 19q3-9 10-8 8-1 10 8-5-4-10-4-6 0-10 4z" fill="hsl(${h} 35% 42%)"/><circle cx="14.5" cy="22" r="1.7" fill="#333"/><circle cx="21.5" cy="22" r="1.7" fill="#333"/><path d="M10 36q8-8 16 0z" fill="hsl(${(h + 180) % 360} 45% 70%)"/></svg>`, { 'Content-Type': 'image/svg+xml' }];
+    }
+    return [404, {}];
+  }
+  return { issuer, api: `${origin}/api/v1`, answer, sessions, people };
 }
 
 export async function start(port) {
-  const issuer = `http://localhost:${port}/oidc/realms/remilia`;
-  const { jwks, sign } = await makeIssuer(issuer);
-  const codes = new Map();
-  const sessions = new Map();   // refresh token -> id_token
+  const remilia = await makeRemilia(`http://localhost:${port}`);
   createServer(async (req, res) => {
-    const url = new URL(req.url, issuer);
-    const json = (status, o) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(o));
-    res.setHeader('Access-Control-Allow-Origin', 'http://localhost:3000');
+    const url = new URL(req.url, 'http://x');
     let raw = '';
     for await (const part of req) raw += part;
-    const body = Object.fromEntries(new URLSearchParams(raw));
-    if (url.pathname.endsWith('/auth')) {
-      const q = Object.fromEntries(url.searchParams);
-      if (q.redirect_uri !== 'http://localhost:3000/callback') return json(400, { error: 'invalid_redirect_uri' });
-      const code = toB64(random());
-      codes.set(code, q);
-      return res.writeHead(302, { Location: `${q.redirect_uri}?${new URLSearchParams({ code, state: q.state })}` }).end();
-    }
-    if (url.pathname.endsWith('/token')) {
-      const answer = (id_token) => {
-        const refresh_token = toB64(random());
-        sessions.set(refresh_token, id_token);
-        return json(200, { access_token: 'fake', expires_in: 300, scope: 'openid', refresh_token, id_token });
-      };
-      if (body.grant_type === 'refresh_token') {
-        const id_token = sessions.get(body.refresh_token);
-        sessions.delete(body.refresh_token);
-        return id_token ? answer(id_token) : json(400, { error: 'invalid_grant' });
-      }
-      const q = codes.get(body.code);
-      codes.delete(body.code);
-      if (!q || q.client_id !== body.client_id || q.code_challenge !== (await sha256(body.code_verifier))) return json(400, { error: 'invalid_grant' });
-      return answer(await sign({ aud: q.client_id, nonce: q.nonce, rich_data: JSON.stringify({ userHandle: 'fulano', displayName: 'Someone Else' }) }));
-    }
-    // Like Keycloak: a valid id_token is enough to end its session, with no cookies involved.
-    if (url.pathname.endsWith('/logout')) {
-      for (const [refresh, id_token] of sessions) if (id_token === body.id_token_hint) sessions.delete(refresh);
-      return res.writeHead(200).end();
-    }
-    if (url.pathname.endsWith('/certs')) return json(200, jwks);
-    json(404, {});
+    const [status, body, headers] = await remilia.answer(url.pathname, Object.fromEntries(url.searchParams), Object.fromEntries(new URLSearchParams(raw)), req.headers.authorization);
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', ...headers }).end(typeof body === 'string' ? body : JSON.stringify(body));
   }).listen(port, 'localhost');
+  return remilia;
 }
