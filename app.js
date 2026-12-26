@@ -57,6 +57,12 @@ function face({ profile, person }, size = '') {
   if (!profile?.picture) return h('span', { className: `face ${size}`, hue, 'aria-hidden': 'true' }, (person?.handle ?? '?')[0].toUpperCase());
   return h('img', { className: `face ${size}`, hue, src: profile.picture, alt: '', referrerPolicy: 'no-referrer', onerror: (e) => e.target.replaceWith(face({ person: person ?? profile }, size)) });
 }
+// Pictures come from RemiliaNET. If the app only asked for those of the people in the list of chats, RemiliaNET would learn who
+// they are. So it asks for everyone's at once, and keeps them.
+const pictures = new Map();
+function bringPictures() {
+  for (const address of client.pictures()) if (!pictures.has(address)) pictures.set(address, Object.assign(new Image(), { referrerPolicy: 'no-referrer', src: address }));
+}
 const chip = (who) => (who.profile ? h('span', { className: 'chip', hue: who.profile.hue }, who.profile.name) : h('span', { className: 'handle' }, `~${who.person?.handle ?? '…'}`));
 const card = (who) => h('div', { className: 'card' }, face(who), h('span', {}, chip(who), who.profile && h('span', { className: 'handle' }, `~${who.profile.handle}`)));
 
@@ -96,7 +102,7 @@ function when(at) {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
   return days === 0 ? clock(at) : days < 7 ? new Date(at).toLocaleDateString('en', { weekday: 'short' }) : new Date(at).toLocaleDateString('en', { month: 'numeric', day: 'numeric' });
 }
-const gist = (m) => (m.deleted ? 'Message deleted' : m.broken ? 'This message was changed' : m.unchecked ? 'This could not be checked yet' : m.content.type === 'text' ? m.content.text : 'This needs a newer RemiTalk');
+const gist = (m) => (m.deleted ? 'Message deleted' : m.broken ? 'This message was changed' : m.content.type === 'text' ? m.content.text : 'This needs a newer RemiTalk');
 
 // --- getting in
 function alone(...children) { screenIs('alone'); root.replaceChildren(win(...children)); }
@@ -169,6 +175,7 @@ async function show() {
   if (where === 'login' && isApplePhone && !installed && !state.inBrowser) return doors.install();
   if (where !== 'ready') return doors[where]();
   [state.chats, state.ways] = await Promise.all([client.chats(), client.ways()]);
+  bringPictures();
   notices.refresh().catch(() => {});
   checkName();
   looking();
@@ -200,6 +207,7 @@ function list() {
     offline(),
     state.renamed && h('div', { className: 'notice' }, 'Your handle changed on RemiliaNET. Log in again so that friends can find you. Your messages stay.',
       h('div', {}, loginButton(act(async () => location.assign(await client.loginAddress()), wrong), 'remilia-login--sm')), wrong),
+    client.unsettled().length > 0 && h('div', { className: 'notice' }, 'Someone here could not be checked with RemiliaNET yet. What they write will show up after that.'),
     late && h('div', { className: 'notice' }, 'This device’s clock is wrong. Your messages carry the wrong time.'),
     offer && h('div', { className: 'notice' }, 'Know when a message arrives? The notice never says who or what.',
       h('div', {}, button('Turn on', act(async () => { await notices.start(); draw(); }, wrong)), button('No', () => { localStorage.setItem('no notices', 1); draw(); })), wrong),
@@ -235,6 +243,7 @@ function timeToRemind() {
 }
 async function refreshList() {
   state.chats = await client.chats();
+  bringPictures();
   if (root.classList.contains('two')) root.firstChild.replaceWith(list());
 }
 
@@ -296,7 +305,7 @@ const views = {
         h('div', { className: 'group' }, h('h2', {}, 'Devices'), ...devices.map((d) => line(d.name || 'Device', d.here && 'This one', !d.here && sure('Remove', 'Tap again', async () => { await client.forget(d.id); draw(); }, wrong)))),
         blocked.length > 0 && h('div', { className: 'group' }, h('h2', {}, 'Blocked'), ...blocked.map((b) => line(`~${b.handle}`, '', button('Unblock', act(async () => { await client.block(b.sub, false); await refreshList(); draw(); }, wrong))))),
         h('div', { className: 'group' }, h('h2', {}, 'What the server keeps'), h('ul', { className: 'sees' }, ...['That you are here, and how many devices you use', 'Not who you talk to, nor when', 'Not what you write', 'Not your passkey or your backup key'].map((t) => h('li', {}, t))),
-          h('small', {}, 'A server changed to spy could still guess who talks to whom, by watching who connects and when.')),
+          h('small', {}, 'Whoever runs the server could change it to find out who talks to whom, but not to read. And RemiliaNET sees who you look up the first time you write to them.')),
         h('div', { className: 'group' },
           line('Export messages', 'A text file, not locked', button('Export', act(() => exportChats(state.chats.map((c) => c.with)), wrong))),
           line('Log out', 'Your messages stay on the server, locked', sure('Log out', 'Tap again', async () => { await client.logOut(); state.view = { name: 'list' }; show(); }, wrong)),
@@ -389,11 +398,11 @@ function chatView(sub) {
     let previous;
     all.forEach((m, i) => {
       if (m.when && (!previous?.when || day(previous.when) !== day(m.when))) parts.push(h('div', { className: 'cut' }, day(m.when)));
-      if (previous?.theirKey && m.theirKey && previous.theirKey !== m.theirKey && !m.unchecked && !previous.unchecked) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
+      if (previous?.theirKey && m.theirKey && previous.theirKey !== m.theirKey) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
       if (m.id === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
       if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing here.'));
       const [own, next] = [m.from === mine, all[i + 1]];
-      const odd = m.deleted || m.broken || m.unchecked;
+      const odd = m.deleted || m.broken;
       parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, hue: own ? here.hue : undefined },
         odd ? h('div', { className: 'bubble gone' }, `${gist(m)}${m.broken ? '. Do not trust it.' : ''}`)
           : holdable(h('div', { className: 'bubble', tabIndex: 0 }, gist(m)), () => real([
@@ -408,7 +417,8 @@ function chatView(sub) {
       previous = m;
     });
     const last = previous?.theirKey;
-    if (last && !previous.unchecked && here.who?.person.keys.has(here.who.person.keyId) && last !== here.who.person.keyId && !here.who.person.gone) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
+    if (last && here.who?.person.keys.has(here.who.person.keyId) && last !== here.who.person.keyId && !here.who.person.gone) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} started over with a new key.`));
+    if (here.who && !here.who.person.settled && !here.waiting.some((m) => m.failed) && !here.who.person.keys.has(here.who.person.keyId)) parts.push(h('div', { className: 'told' }, `Could not check ~${here.who.person.handle}’s key with RemiliaNET yet. What they write will show up after that.`));
     talk.replaceChildren(...parts);
     if (stay === 'top') talk.scrollTop = at + talk.scrollHeight - height;
     else if (stay && height - at - talk.clientHeight > 80) talk.scrollTop = at;

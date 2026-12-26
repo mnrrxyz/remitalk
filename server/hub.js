@@ -13,7 +13,7 @@ import { fromB64, must, random, sha256, toB64, utf8 } from '../bytes.js';
 import { bellOf, openAddress, slotOf } from '../bells.js';
 import { checkEntry, loginCode, makeLoginKey } from '../keys.js';
 import { checkPermit, makeSeal, signCovered } from '../permits.js';
-import { checkProof, handleOf, keyId } from '../proof.js';
+import { checkProof, handleOf, hashOfList, keyId } from '../proof.js';
 
 // WITHOUT ROWID: otherwise SQLite numbers the rows as they come, and the numbers would say what happened before what.
 const TABLES = `
@@ -211,6 +211,12 @@ export class Hub {
     if (sub) this.sql.exec('UPDATE accounts SET turn = ? WHERE sub = ?', turn, sub);
     this.say({ event: 'people', turn }, (s) => s.sub);
   }
+  // The list everyone has to have, in one number. See `list` below.
+  async listed() {
+    const turn = this.turn();
+    if (this.whole?.turn !== turn) this.whole = { turn, hash: hashOfList(turn, this.rows(`SELECT sub FROM accounts WHERE ${HERE}`).map(({ sub }) => this.person(sub).person)) };
+    return { turn, hash: await this.whole.hash };
+  }
   isHere(sub) { return !!this.row(`SELECT 1 FROM accounts WHERE sub = ? AND ${HERE}`, sub); }
   // Closes the lines of a person's devices, and forgets them. Not the one asking.
   shut(sub, session, device) {
@@ -343,11 +349,13 @@ const ASKS = {
     this.changed(session.sub);
     return this.me(this.account(session.sub));
   }],
-  addBox: ['someone', function (session, { box }) {
-    const vault = JSON.parse(this.account(session.sub).vault);
-    need(['passkey', 'backup'].includes(box?.kind) && JSON.stringify(box).length < 1500 && vault.boxes.length < 10, 'That box does not fit.');
-    vault.boxes = [...vault.boxes.filter((b) => b.kind !== 'backup' || box.kind !== 'backup'), box];   // one backup key at a time
-    this.sql.exec('UPDATE accounts SET vault = ? WHERE sub = ?', JSON.stringify(vault), session.sub);
+  // The same key in another vault. `was`: the one it takes the place of, in case another device was faster.
+  relock: ['someone', function (session, { vault, was }) {
+    const { vault: old } = this.account(session.sub);
+    need(old && JSON.parse(old).sealed.iv === was, 'Your vault changed meanwhile. Try again.');
+    const text = JSON.stringify(vault);
+    need(vault?.sealed?.iv && vault.boxes?.length > 0 && vault.boxes.length < 10 && text.length < 8000, 'That is not a vault.');
+    this.sql.exec('UPDATE accounts SET vault = ? WHERE sub = ?', text, session.sub);
   }],
 
   // --- people. Always the whole list, or what changed in it: never one person, which would say who someone is looking for.
@@ -395,7 +403,11 @@ const ASKS = {
     session.permit = kind;
   }],
 
-  // --- without a name from here on. Listening to an address: a box, or a slip.
+  // --- without a name from here on. The server could give someone a list of people of their own, and recognize them here by what
+  // they do with it. So the app asks again which list it is, where the server cannot tell who wants to know.
+  list: ['holder', function () { return this.listed(); }],
+
+  // Listening to an address: a box, or a slip.
   listen: ['holder', function (session, { to, ear }) {
     listOf(to, EARS, isCode);
     session.hears = listOf([...new Set([...(session.hears ?? []), ...to])], EARS, isCode);

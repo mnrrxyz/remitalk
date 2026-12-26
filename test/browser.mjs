@@ -189,7 +189,7 @@ try {
   await mengana.js(`document.querySelector('.bar .who').click()`);
   await mengana.tap('Show');
   await mengana.sees('nobody is in the middle');
-  const code = (p) => p.js(`document.body.innerText.match(/(\\d{5} ){5}\\d{5}/)[0]`);
+  const code = (p) => p.js(`document.body.innerText.match(/(\\d{5} ){11}\\d{5}/)[0]`);
   assert.equal(await code(fulano), await code(mengana));
   step('both see the same safety code');
 
@@ -271,11 +271,14 @@ try {
   await zutano.type('fulano');
   await zutano.tapRow('Fulano');
   await zutano.say('hi, it is zutano');
+  // RemiliaNET is asked for everyone's picture, not only for those zutano talks to.
+  await zutano.until(`performance.getEntriesByType('resource').some((r) => r.name.endsWith('/pfp/mengana.svg'))`, 'a picture of someone else');
   await fulano.visit();
-  await fulano.sees('This could not be checked yet');
+  await fulano.sees('Someone here could not be checked with RemiliaNET yet');
   await fulano.shot('15-unchecked-list');
-  await fulano.tapRow('Zutano');
-  await fulano.sees('This could not be checked yet');
+  assert.doesNotMatch(await fulano.text(), /Zutano/);
+  await fulano.js(`history.pushState({ name: 'chat', with: '00000000-0000-4000-8000-000000000002' }, ''); dispatchEvent(new PopStateEvent('popstate', { state: history.state }))`);
+  await fulano.sees('Could not check ~zutano’s key with RemiliaNET yet');
   await fulano.say('hello?');
   await fulano.sees('Could not check ~zutano’s key with RemiliaNET. Try again later.');
   assert.doesNotMatch(await fulano.text(), /started over|Do not trust|missing/);

@@ -4,9 +4,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { world } from './helpers.mjs';
 import { random, sha256, toB64 } from '../bytes.js';
-import { lockMessage, loginCode, makeAccountKey, makeDeviceKey, signEntry } from '../keys.js';
-import { checkPermit } from '../permits.js';
+import { holdAccountKey, lockMessage, loginCode, makeAccountKey, makeDeviceKey, pairOf, signEntry } from '../keys.js';
+import { checkPermit, cover } from '../permits.js';
 import { commitment, keyId } from '../proof.js';
+import { backupSecret, openBox, openVault } from '../vault.js';
 
 const calm = (ms = 40) => new Promise((ok) => setTimeout(ok, ms));
 const given = (name, run) => test(name, async () => { const w = await world(); try { await run(w); assert.deepEqual(w.errors, []); } finally { w.end(); } });
@@ -242,6 +243,89 @@ given('a permit is good once, however it is written', async (w) => {
     line.close();
   }
   assert.equal(entered, 1);
+});
+
+// --- a server that was changed to find out whose is each line without a name
+// Changes what the server answers to one person's requests for the list of people.
+function lieTo(w, who, change) {
+  const open = w.hub.open.bind(w.hub);
+  w.hub.open = (socket) => {
+    const send = socket.send;
+    socket.send = (text) => { const said = JSON.parse(text); if (said.ok?.people && w.hub.sockets.get(socket)?.sub === who) change(said.ok); send(JSON.stringify(said)); };
+    open(socket);
+  };
+}
+const marks = {
+  'a number of its own for the list': (list) => { list.turn += 1000; },
+  'a list with someone made up': (list) => { list.people.push({ person: { sub: 'nobody', userId: 7, handle: 'nobody', keyId: 'x', keys: [] }, profile: {} }); list.here.push('nobody'); },
+  'a list with someone missing': (list) => { const gone = '00000000-0000-4000-8000-000000000002'; list.people = list.people.filter((p) => p.person.sub !== gone); list.here = list.here.filter((s) => s !== gone); },
+};
+for (const [name, change] of Object.entries(marks)) given(`the app does not go on if the server gives someone ${name}`, async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await w.join('zutano', a);
+  b.stop();
+  lieTo(w, b.me.sub, change);
+  const again = w.device(b.keys, b.store);
+  await again.start();
+  b.store.map.delete('members');
+  await assert.rejects(again.chats(), /same list of people. Nothing was sent/);
+  assert.equal([...w.hub.sockets.values()].filter((s) => s.permit && s.hears).length, 2);      // the other two
+  await a.chats();
+});
+given('nor if it starts to do it later, when a message is about to go', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  b.members.turn += 1000;
+  b.turn += 1000;
+  const receive = w.hub.receive.bind(w.hub);
+  const sent = [];
+  w.hub.receive = (socket, text) => { if (JSON.parse(text).ask === 'post') sent.push(JSON.parse(text).turn); return receive(socket, text); };
+  await b.send(a.me.sub, 'hi');
+  assert.deepEqual(sent, [w.hub.turn()]);
+});
+given('nobody asks for the box of someone RemiliaNET did not sign for, even if everyone has them in the list', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const made = await makeAccountKey();
+  const id = await keyId(made.publicKey);
+  const proof = { idToken: `${toB64(new TextEncoder().encode('{"kid":"nobody"}'))}.e30.x`, ticket: 't', salt: 's', deviceKey: made.publicKey, accountKey: made.publicKey };
+  w.sql.exec(`INSERT INTO accounts (sub, user_id, handle, status, key_id, vault, profile) VALUES ('made-up', 7, 'madeup', 'in', ?, '{}', '{}')`, id);
+  w.sql.exec('INSERT INTO keys VALUES (?, ?, ?, ?)', id, 'made-up', JSON.stringify(proof), 1);
+  w.hub.changed('made-up');
+  await calm(80);
+  const held = await holdAccountKey(made.privateJwk);
+  for (const client of [a, b]) {
+    await client.chats();
+    assert.deepEqual(client.unsettled(), ['made-up']);
+    const { box } = await pairOf(held, client.me.publicKey, [['made-up', id], [client.me.sub, client.me.keyId]]);
+    assert.ok(![...w.hub.sockets.values()].some((s) => s.hears?.includes(box)));
+    await assert.rejects(client.send('made-up', 'hi'), /Could not check/);
+  }
+  await a.send(b.me.sub, 'the rest works');
+});
+
+// --- the rest
+given('a new backup key leaves the one before with nothing to open', async (w) => {
+  const a = await w.join('fulano');
+  const first = await a.addBackupKey();
+  const before = await a.ask('vault');
+  const second = await a.addBackupKey();
+  const now = await a.ask('vault');
+  const old = await openBox(before.boxes.find((b) => b.kind === 'backup'), backupSecret(first));
+  await assert.rejects(openVault(old, now.sealed), /does not open/);
+  for (const typed of [second, undefined]) {
+    const phone = w.device(a.keys);
+    await phone.start();
+    await w.login(phone, 'fulano');
+    if (typed) await assert.rejects(phone.open(first), /not the backup key/);
+    assert.equal(await phone.open(typed), 'ready');
+  }
+  await assert.rejects(a.ask('relock', { vault: now, was: before.sealed.iv }), /changed meanwhile/);
+});
+
+test('a key for permits that would never end is refused at once', async () => {
+  for (const n of [new Uint8Array(256), new Uint8Array(256).fill(255, 255), new Uint8Array(1024).fill(255), new Uint8Array(256).fill(254)]) await assert.rejects(cover(toB64(n)), /not a key to sign with/);
 });
 
 given('a line that sends nonsense is closed, and nothing else happens', async (w) => {

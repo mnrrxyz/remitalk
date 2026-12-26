@@ -73,9 +73,10 @@ export async function checkPermit(n, { token, signature }) {
 }
 
 // --- the browser's side
-export async function cover(n, token = random(), { salt, r = below(number(n)) } = {}) {
+export async function cover(n, token = random(), { salt, r } = {}) {
   const N = number(n);
-  must(size(N) * 8 >= BITS && N & 1n, 'not a key to sign with');
+  must(size(N) * 8 >= BITS && size(N) <= 512 && N & 1n, 'not a key to sign with');      // before anything else: with some numbers this would never end
+  r ??= below(N);
   const message = toInt(await encode(token, size(N), salt));
   return { token: toB64(token), covered: toB64(toBytes((message * power(r, E, N)) % N, N)), under: toB64(toBytes(inverse(r, N), N)) };
 }

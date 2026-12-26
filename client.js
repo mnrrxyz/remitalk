@@ -7,7 +7,7 @@
 
 import { bellOf, lockAddress, slotOf } from './bells.js';
 import { fromB64, random, sha256, toB64, toText, utf8 } from './bytes.js';
-import { checkProof, commitment, handleOf, keyId } from './proof.js';
+import { checkProof, commitment, handleOf, hashOfList, keyId } from './proof.js';
 import { holdAccountKey, lockMessage, lockSlip, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry, together } from './keys.js';
 import { Line } from './line.js';
 import { arrange, next } from './order.js';
@@ -196,11 +196,16 @@ export class Client extends EventTarget {
     return this.hold(await openVault(await this.vaultKey(vault, typed), vault.sealed));
   }
   async ways() { return (await this.ask('vault')).boxes.map((b) => b.kind); }
+  // The vault gets a new lock too: otherwise the backup key of before would still lead to it.
   async addBackupKey() {
     const vault = await this.ask('vault');
-    const vaultKey = await this.vaultKey(vault);
+    const boxes = vault.boxes.filter((b) => b.kind === 'passkey');
+    if (!boxes.length) throw new Error('This account has no passkey. Use the backup key.');
+    const { id, secret } = await this.passkeys.use(boxes.map((b) => b.id));
+    const privateJwk = await openVault(await openBox(boxes.find((b) => b.id === id) ?? boxes[0], secret), vault.sealed);
+    const { vaultKey, sealed } = await makeVault(privateJwk);
     const backupKey = makeBackupKey();
-    await this.ask('addBox', { box: await makeBox('backup', backupSecret(backupKey), vaultKey) });
+    await this.ask('relock', { vault: { sealed, boxes: [await makeBox('passkey', secret, vaultKey, { id }), await makeBox('backup', backupSecret(backupKey), vaultKey)] }, was: vault.sealed.iv });
     return backupKey;
   }
   async startOver() { this.me = await this.ask('startOver'); return this.where(); }
@@ -215,11 +220,11 @@ export class Client extends EventTarget {
     await this.store.set('ear', this.ear);
     this.known ??= (await this.store.get('known')) ?? new Map();
     this.kept ??= (await this.store.get('slips')) ?? new Map();
-    if (this.me.status === 'in') await this.bring();
     if (this.back) this.back.close();
     this.back = this.line();
     await this.back.up;
     await this.present();
+    if (this.me.status === 'in') await this.bring();
     this.boxes = new Map();
     this.book = await this.slip('book', 4096);
     await this.hearFrom([this.book.address]);
@@ -275,17 +280,26 @@ export class Client extends EventTarget {
     this.members ??= (await this.store.get('members')) ?? { turn: 0, all: new Map() };
     const { members } = this;
     const changed = new Set();
-    for (let more = true; more;) {
-      const answer = await this.ask('people', { since: members.turn });
-      if (answer.again) members.all.clear();
-      for (const one of answer.people) { members.all.set(one.person.sub, one); changed.add(one.person.sub); }
-      for (const sub of members.all.keys()) if (!answer.here.includes(sub)) { members.all.delete(sub); changed.add(sub); }
-      members.turn = answer.turn;
-      more = answer.more;
+    for (let tries = 0; ; tries++) {
+      for (let more = true; more;) {
+        const answer = await this.ask('people', { since: members.turn });
+        if (answer.again) members.all.clear();
+        for (const one of answer.people) { members.all.set(one.person.sub, one); changed.add(one.person.sub); }
+        for (const sub of members.all.keys()) if (!answer.here.includes(sub)) { members.all.delete(sub); changed.add(sub); }
+        members.turn = answer.turn;
+        more = answer.more;
+      }
+      members.hash = await hashOfList(members.turn, [...members.all.values()].map((one) => one.person));
+      if (await this.isEveryones(members)) break;
+      // Either it has just changed, or this one is only for this person: with it, the server could tell which line is theirs.
+      if (tries > 2) { this.members = null; throw new Error('The server does not give everyone the same list of people. Nothing was sent.'); }
+      if (tries) members.turn = -1;      // all of it again
     }
     if (changed.size) await this.store.set('members', members);
     return changed;
   }
+  // Asked on the line without a name, where the server cannot tell who wants to know.
+  async isEveryones({ turn, hash }) { const list = await this.quiet('list'); return list.turn === turn && list.hash === hash; }
   // One at a time, and once more if something changed meanwhile.
   update() {
     this.stale = true;
@@ -301,7 +315,8 @@ export class Client extends EventTarget {
     })().finally(() => { this.updating = null; });
   }
   // Checks everyone, or only those who changed, and listens to the box this person has with each. All of them, used or not: so
-  // that listening says nothing about who talks to whom.
+  // that listening says nothing about who talks to whom. Only with keys that were checked: the server could make someone up, and
+  // whoever asked for their box would be giving themselves away.
   async follow(changed) {
     const before = JSON.stringify([...this.known].map(([sub, k]) => [sub, k.current, k.name, k.keys.size]));
     this.remember();
@@ -312,7 +327,7 @@ export class Client extends EventTarget {
     const [addresses, fresh] = [[], []];
     for (const [sub, { person }] of this.people) {
       addresses.push((await this.about(sub)).address);
-      for (const [id, publicKey] of [...person.keys].map(([k, { publicKey: key }]) => [k, key]).concat(person.claimed)) {
+      for (const [id, { publicKey }] of person.keys) {
         const pair = await this.pair(sub, id, publicKey);
         if (this.boxes.has(pair.box)) continue;
         this.boxes.set(pair.box, { box: pair.box, sub, keyId: id, pair, first: 1, last: 0, messages: new Map() });
@@ -339,9 +354,9 @@ export class Client extends EventTarget {
     const raw = this.members?.all.get(sub);
     const known = this.known.get(sub);
     const profile = raw?.profile ?? null;
-    if (!raw) return this.people.set(sub, { person: { sub, handle: known.name?.handle, keyId: known.current, keys: known.keys, claimed: [], gone: true, settled: true }, profile });
+    if (!raw) return this.people.set(sub, { person: { sub, handle: known.name?.handle, keyId: known.current, keys: known.keys, gone: true, settled: true }, profile });
     try { this.people.set(sub, { person: await this.check(raw.person), profile }); } catch (wrong) {
-      this.people.set(sub, { person: { sub, handle: known?.name?.handle ?? raw.person.handle, keyId: known?.current, keys: known?.keys ?? new Map(), claimed: [], settled: true }, profile, wrong });
+      this.people.set(sub, { person: { sub, handle: known?.name?.handle ?? raw.person.handle, keyId: known?.current, keys: known?.keys ?? new Map(), settled: true }, profile, wrong });
     }
   }
   // A key is only used after checking RemiliaNET's signature here, with keys asked from RemiliaNET itself.
@@ -350,7 +365,6 @@ export class Client extends EventTarget {
   async check({ sub, keys, named, ...person }) {
     const known = this.known.get(sub);
     const checked = new Map(known?.keys);
-    const claimed = [];
     let settled = true;
     let name = known?.name ?? [...checked.values()].sort((a, b) => b.at - a.at)[0];
     const print = named && await sha256(String(named.idToken));
@@ -361,8 +375,6 @@ export class Client extends EventTarget {
       if (id && (await keyId(proof.accountKey)) !== id) throw new Error('The server gave a key that is not this person’s.');
       if (!signers.some((k) => k.kid === kid)) {      // cannot tell yet: ask again next time
         settled = false;
-        this.jwks = null;
-        if (id) claimed.push([id, proof.accountKey]);
         continue;
       }
       const { claims } = await checkProof(proof, { jwks: { keys: signers }, issuer: this.config.ISSUER, clientId: this.config.CLIENT_ID });
@@ -375,9 +387,9 @@ export class Client extends EventTarget {
     // A key that was replaced does not come back: it may have been replaced because someone else had it.
     const [now, last] = [checked.get(person.keyId), checked.get(known?.current)];
     const stale = !!now && !!last && person.keyId !== known.current && (known.keys.has(person.keyId) || now.at < last.at);
-    if (stale) return { sub, ...person, keyId: known.current, keys: checked, claimed, stale, settled: true };
+    if (stale) return { sub, ...person, keyId: known.current, keys: checked, stale, settled: true };
     if (checked.size) this.known.set(sub, { keys: checked, name, current: now ? person.keyId : known?.current, until: await this.retire(sub, now && last && person.keyId !== known.current) });
-    return { sub, ...person, keys: checked, claimed, settled };
+    return { sub, ...person, keys: checked, settled };
   }
   // `until`: how far the conversation went with each key that this person saw being replaced. A key can be replaced because
   // someone else has it, and whatever is written with it after that is shown with a warning.
@@ -404,14 +416,13 @@ export class Client extends EventTarget {
     if (!today) this.jwks = null;
     return [...(today ?? []), ...(this.config.REMILIA_KEYS ?? [])];
   }
-  // Someone who could not be checked is tried again, and what they wrote opens then.
-  async settle(sub) {
-    if (this.people.get(sub)?.person.settled !== false) return;
-    await this.look(sub);
-    this.disown();
-    if (!this.people.get(sub).person.settled) return;
-    await this.store.set('known', this.known);
-    for (const box of this.boxesOf(sub)) for (const m of box.messages.values()) box.messages.set(m.id, await this.unlock(box, m));
+  // Everyone's pictures, in an order that says nothing.
+  pictures() { return [...this.people.keys()].sort().map((sub) => this.people.get(sub).profile?.picture).filter(Boolean); }
+  // Whoever could not be checked is tried again, and what they wrote comes then.
+  unsettled() { return [...this.people].filter(([, { person }]) => !person.settled).map(([sub]) => sub); }
+  async settle() {
+    if (!this.settling && !this.unsettled().length) return;
+    await (this.settling ??= (async () => { this.jwks = null; await this.follow(new Set(this.unsettled())); this.hook(); })().finally(() => { this.settling = null; }));
   }
   // The key to write to someone with, or the reason not to.
   keyFor(person) {
@@ -421,7 +432,7 @@ export class Client extends EventTarget {
   }
   async person(sub) {
     await this.talk();
-    await this.settle(sub);
+    await this.settle();
     const found = this.people.get(sub);
     if (!found) throw new Error('That person is not here.');
     if (found.wrong) throw found.wrong;
@@ -436,7 +447,7 @@ export class Client extends EventTarget {
       .sort((a, b) => a.person.handle.length - b.person.handle.length || (a.person.handle < b.person.handle ? -1 : 1)).slice(0, 20);
   }
   // Handles change hands. Before writing to someone for the first time, this browser asks RemiliaNET whose the handle is
-  // today, and does not take the server's word for it. Two people here can have had it, if one dropped it and never came back.
+  // today. RemiliaNET says it with a userId, and which userId a person here has, only the server says. Two people here can have had it, if one dropped it and never came back.
   async find(handle) {
     await this.talk();
     const typed = handle.trim().replace(/^~/, '').toLowerCase();
@@ -518,7 +529,6 @@ export class Client extends EventTarget {
   }
   async unlock({ box, sub, keyId: theirKey, pair }, { seq, id, data }) {
     const message = { seq, id, data, box, theirKey };
-    if (!this.people.get(sub)?.person.keys.has(theirKey)) return { ...message, unchecked: true };
     try {
       const { from, at, n, k, once, ...content } = await openMessage(pair, this.own, this.account.keyId, message);
       if (![theirKey, this.account.keyId].includes(from)) throw new Error('someone else');
@@ -567,10 +577,10 @@ export class Client extends EventTarget {
   }
   async chats() {
     await this.talk();
+    await this.settle();
     const list = [];
     // By address, which is no order: see hearFrom.
     for (const sub of new Set([...this.boxes.values()].filter((b) => b.last).sort((x, y) => (x.box < y.box ? -1 : 1)).map((b) => b.sub))) {
-      await this.settle(sub);
       let { all, more } = await this.view(sub);
       while (!all.length && more) { await this.goBack(more); ({ all, more } = await this.view(sub)); }
       if (!all.length) continue;
@@ -582,7 +592,7 @@ export class Client extends EventTarget {
   // The end of a conversation, and `older` for more of it.
   async history(sub, count = PAGE) {
     await this.talk();
-    await this.settle(sub);
+    await this.settle();
     let { all, more } = await this.view(sub);
     while (all.length < count && more) { await this.goBack(more); ({ all, more } = await this.view(sub)); }
     return { messages: all, more: !!more, newFrom: (await this.unread(sub, all))[0]?.id ?? null, blocked: !!(await this.about(sub)).data.blocked };
@@ -608,6 +618,7 @@ export class Client extends EventTarget {
       const box = this.boxesOf(sub).find((b) => b.keyId === person.keyId);
       const { keyId: from } = this.account;
       while (box.first > 1 && ![...box.messages.values()].some((m) => m.from === this.me.sub)) await this.goBack(box);      // to know how many I wrote
+      if (!(await this.isEveryones({ turn, hash: this.members.hash }))) { if (tries > 5) throw new Error('The list of people keeps changing. Try again.'); await this.update(); continue; }
       const locked = await lockMessage(box.pair, this.own, { ...content, from, ...next([...box.messages.values()], this.me.sub) });
       const message = { ...locked, eraser: await sha256(await this.own.eraser(content.once)) };
       try {

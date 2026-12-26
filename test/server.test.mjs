@@ -6,7 +6,7 @@ import { makeAccountKey } from '../keys.js';
 import { keyId } from '../proof.js';
 import { cover, uncover } from '../permits.js';
 
-const texts = (list) => list.messages.map((m) => m.content?.text ?? (m.deleted ? '(deleted)' : m.unchecked ? '(unchecked)' : '(broken)'));
+const texts = (list) => list.messages.map((m) => m.content?.text ?? (m.deleted ? '(deleted)' : '(broken)'));
 const calm = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const given = (name, run) => test(name, async () => { const w = await world(); try { await run(w); assert.deepEqual(w.errors, []); } finally { w.end(); } });
 
@@ -618,16 +618,16 @@ given('messages open and go out while RemiliaNET does not answer', async (w) => 
   await w.login(phone, 'fulano');
   await phone.open();
   w.remilia.down = true;
-  assert.deepEqual(texts(await phone.history(sub)), ['(unchecked)']);
-  assert.deepEqual([(await phone.chats())[0].last.unchecked, (await phone.chats())[0].last.when], [true, 0]);
+  assert.deepEqual([texts(await phone.history(sub)), await phone.chats(), phone.unsettled()], [[], [], [sub]]);      // nothing was even asked for
+  await assert.rejects(phone.send(sub, 'x'), /Could not check ~mengana’s key/);
+  await assert.rejects(phone.safetyCode(sub), /Could not check/);
   const again = await reopened(w, a);
   await again.send(sub, 'two');
   assert.deepEqual(texts(await again.history(sub)), ['one', 'two']);
-  await assert.rejects(phone.send(sub, 'x'), /Could not check ~mengana’s key/);
-  await assert.rejects(phone.safetyCode(sub), /Could not check/);
+  await calm();
+  assert.deepEqual(texts(await phone.history(sub)), ['one', 'two']);      // its other device had checked her, and left a note
   await assert.rejects(again.find('mengana'), /RemiliaNET did not answer/);
   w.remilia.down = false;
-  assert.deepEqual(texts(await phone.history(sub)), ['one', 'two']);      // by itself, without opening the app again
   const third = w.device(a.keys);
   await third.start();
   await w.login(third, 'fulano');
@@ -637,6 +637,26 @@ given('messages open and go out while RemiliaNET does not answer', async (w) => 
   w.remilia.down = false;
   await phone.send(sub, 'three');
   assert.deepEqual(texts(await b.history(a.me.sub)), ['one', 'two', 'three']);
+});
+
+given('whoever could not be checked is tried again by itself, and what they wrote comes then', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  a.stop();
+  a.store.map.delete('known');
+  w.remilia.down = true;
+  const again = await reopened(w, a);
+  assert.deepEqual([await again.chats(), again.unsettled()], [[], [b.me.sub]]);
+  const heard = [];
+  again.addEventListener('message', () => heard.push(1));
+  await b.send(a.me.sub, 'hello?');
+  await calm();
+  assert.deepEqual(heard, []);
+  w.remilia.down = false;
+  assert.equal((await again.chats())[0].last.content.text, 'hello?');
+  await b.send(a.me.sub, 'there you are');
+  await calm();
+  assert.deepEqual([heard.length, again.unsettled()], [1, []]);
 });
 
 given('RemiliaNET can retire the key it signs with', async (w) => {
@@ -653,7 +673,7 @@ given('RemiliaNET can retire the key it signs with', async (w) => {
   assert.deepEqual(texts(await phone.history(sub)), ['signed before']);
   const c = await w.join('zutano', again);
   await again.send((await again.find('zutano')).person.sub, 'signed after');
-  assert.deepEqual(texts(await c.history(a.me.sub)), ['(unchecked)']);
+  assert.deepEqual([texts(await c.history(a.me.sub)), c.unsettled().sort()], [[], [a.me.sub, sub]]);
   await startOver(w, b, 'mengana');
   await phone.send(sub, 'to the new one');
   assert.deepEqual(texts(await phone.history(sub)), ['signed before', 'to the new one']);

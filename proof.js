@@ -20,6 +20,9 @@ export const keyId = async (publicKey) => (await sha256(PREFIX + 'key|' + JSON.s
 export const commitment = ({ ticket, salt, deviceKey, accountKey }) =>
   sha256(PREFIX + 'nonce|' + JSON.stringify([ticket, salt, plain(deviceKey), plain(accountKey)]));
 
+// One number for a whole list of people, so that two can tell whether they have the same.
+export const hashOfList = (turn, people) => sha256(PREFIX + 'list|' + JSON.stringify([turn, ...people.sort((a, b) => (a.sub < b.sub ? -1 : 1))]));
+
 async function signedByRemilia(header, data, signature, jwks) {
   const jwk = jwks.keys.find((k) => k.kid === header.kid && (k.use ?? 'sig') === 'sig');
   must(jwk, 'the signing key is not one of RemiliaNET’s');
