@@ -121,7 +121,7 @@ try {
   await phone.call('ServiceWorker.deliverPushMessage', { origin: PAGE.slice(0, -1), registrationId: registration.registrationId, data: '' });
   await phone.until(`document.querySelector('#summary').textContent.includes('"arrived": true')`, 'push');
   const shown = await phone.js(`navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((n) => n.map((x) => x.title + '|' + x.body))`);
-  assert.deepEqual(shown, ['RemiTalk|You have a new message']);
+  assert.deepEqual(shown, ['You have a new message|']);
   step('an empty push shows the notice, with no name and no text');
 
   await phone.click('login');
