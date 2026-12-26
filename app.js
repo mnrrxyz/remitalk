@@ -15,6 +15,18 @@ const client = new Client({ config, store, origin: location.origin, deviceName: 
 const root = document.querySelector('#app');
 const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', 'backup'] };
 
+// The part of the page that can be seen. With the keyboard up, iPhone keeps the page as tall as before and pushes it out of
+// sight; so the app is made as tall as what is left, and put where it can be seen.
+function fitScreen() {
+  const { height, offsetTop } = visualViewport;
+  const typing = document.documentElement.clientHeight - height > 120;
+  root.style.setProperty('--tall', `${height}px`);
+  root.style.setProperty('--down', `${typing ? offsetTop : 0}px`);      // some iPhones forget to put it back to 0
+  root.classList.toggle('typing', typing);
+}
+for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, fitScreen);
+const screenIs = (kind) => { root.className = kind; fitScreen(); };
+
 // --- building blocks
 function h(tag, props = {}, ...children) {
   const element = document.createElement(tag);
@@ -87,7 +99,7 @@ function when(at) {
 const gist = (m) => (m.deleted ? 'Message deleted' : m.lost ? 'Locked with an old key' : m.broken ? 'This message was changed on the way' : m.content.type === 'text' ? m.content.text : 'This needs a newer RemiTalk');
 
 // --- getting in
-function alone(...children) { root.className = 'alone'; root.replaceChildren(win(...children)); }
+function alone(...children) { screenIs('alone'); root.replaceChildren(win(...children)); }
 const words = (...children) => h('div', { className: 'words' }, ...children);
 const me = () => card({ person: client.me, profile: client.me.profile });
 
@@ -149,7 +161,7 @@ function go(view, replace) {
   draw();
 }
 addEventListener('popstate', (event) => { state.view = event.state ?? { name: 'list' }; draw(); });
-wide.addEventListener('change', () => { if (root.className === 'two') draw(); });
+wide.addEventListener('change', () => { if (root.classList.contains('two')) draw(); });
 
 async function show() {
   let where;
@@ -163,7 +175,7 @@ async function show() {
   draw();
 }
 function draw() {
-  root.className = 'two';
+  screenIs('two');
   const { name } = state.view;
   const main = name === 'list' ? (wide.matches ? win(h('div', { className: 'scroll dots' })) : null) : views[name](state.view);
   root.replaceChildren(...[list(), main].filter(Boolean));
@@ -215,7 +227,7 @@ function timeToRemind() {
 }
 async function refreshList() {
   state.chats = await client.chats();
-  if (root.className === 'two') root.firstChild.replaceWith(list());
+  if (root.classList.contains('two')) root.firstChild.replaceWith(list());
 }
 
 const views = {
@@ -304,9 +316,9 @@ async function exportChats(subs) {
 
 // --- the menu of a message: right click, or press and hold
 let closeMenu = () => {};
-function openMenu(bubble, at, items) {
+function openMenu(bubble, at, items, byTouch) {
   closeMenu();
-  const menu = h('div', { className: 'menu', role: 'menu' }, items);
+  const menu = h('div', { className: 'menu', role: 'menu', onmousedown: (e) => e.preventDefault() }, items);
   bubble.classList.add('held');
   document.body.append(menu);
   const [w, height, edge] = [menu.offsetWidth, menu.offsetHeight, 8];
@@ -324,7 +336,7 @@ function openMenu(bubble, at, items) {
   addEventListener('pointerdown', away, { capture: true, signal: gone.signal });
   addEventListener('keydown', keys, { capture: true, signal: gone.signal });
   for (const type of ['resize', 'blur', 'popstate', 'wheel']) addEventListener(type, () => closeMenu(), { signal: gone.signal });
-  menu.firstChild.focus({ preventScroll: true });
+  if (!byTouch) menu.firstChild.focus({ preventScroll: true });      // with a finger, moving the focus would close the keyboard
 }
 const HOLD = 420;
 function holdable(bubble, items) {
@@ -335,13 +347,13 @@ function holdable(bubble, items) {
     if (getSelection().toString() && e.pointerType === 'mouse') return;      // with text selected, the browser's own menu
     e.preventDefault();
     stop();
-    if (!bubble.classList.contains('held')) openMenu(bubble, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : bubble.getBoundingClientRect(), items());
+    if (!bubble.classList.contains('held')) openMenu(bubble, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : bubble.getBoundingClientRect(), items(), e.pointerType === 'touch');
   });
   // iPhone does not turn a long press into a right click.
   bubble.addEventListener('touchstart', (e) => {
     if (e.touches.length > 1) return stop();
     from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-    timer = setTimeout(() => { navigator.vibrate?.(8); openMenu(bubble, from, items()); }, HOLD);
+    timer = setTimeout(() => { navigator.vibrate?.(8); openMenu(bubble, from, items(), true); }, HOLD);
   }, { passive: true });
   bubble.addEventListener('touchmove', (e) => { if (Math.hypot(e.touches[0].clientX - from.x, e.touches[0].clientY - from.y) > 9) stop(); }, { passive: true });
   bubble.addEventListener('touchend', (e) => { stop(); if (bubble.classList.contains('held')) e.preventDefault(); });
@@ -420,6 +432,11 @@ function chatView(sub) {
   const grow = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 3}px`; };
   input.addEventListener('input', grow);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); write(); } });
+
+  // When the keyboard comes and goes, whoever was reading the end keeps reading the end.
+  let atEnd = true;
+  talk.addEventListener('scroll', () => { atEnd = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 40; }, { passive: true });
+  new ResizeObserver(() => { if (atEnd) talk.scrollTop = talk.scrollHeight; }).observe(talk);
 
   const seen = () => { const last = here.messages.at(-1); if (last && !document.hidden) client.ask('seen', { with: sub, seq: last.seq }).then(refreshList, () => {}); };
   async function load() {

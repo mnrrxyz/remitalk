@@ -6,12 +6,14 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { height: 100%; margin: 0; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--back); color: var(--ink); font: 15px/20px var(--type); overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+/* As tall as what can be seen. On iPhone the keyboard covers the page instead of shrinking it: see fitScreen in app.js. */
 #app {
-  height: 100dvh; display: grid; gap: 14px; margin: 0 auto; max-width: 1000px;
+  position: fixed; top: 0; left: 0; right: 0; height: var(--tall, 100dvh); transform: translateY(var(--down, 0)); display: grid; gap: 14px; margin: 0 auto; max-width: 1000px;
   padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
 }
+#app.typing { padding-bottom: 12px; }
 #app.alone { place-items: center; }
 #app.alone .win { width: min(100%, 360px); height: auto; max-height: 100%; }
 @media (min-width: 760px) { .bar.chat { padding-left: 14px; } .bar.chat > .icon { display: none; } #app.two { grid-template-columns: 310px minmax(0, 1fr); padding: 26px 22px 34px; } }

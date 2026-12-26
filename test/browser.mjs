@@ -243,6 +243,24 @@ try {
   await fulano.shot('14-settings');
   step('no stray words on the screens, and no name cut short');
 
+  // iPhone's keyboard: the page stays as tall, and only this says how much of it can be seen.
+  await fulano.call('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window, 'visualViewport', { value: Object.assign(new EventTarget(), { height: 780, width: 390, offsetTop: 0, offsetLeft: 0, scale: 1 }) })` });
+  await fulano.visit();
+  await fulano.tapRow('Mengana');
+  await fulano.until(`document.querySelectorAll('#talk .bubble').length > 3`, 'the conversation');
+  const layout = () => fulano.js(`(() => { const y = (q) => { const r = [...document.querySelectorAll(q)].at(-1).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; }; return { bar: y('.bar.chat'), talk: y('#talk'), last: y('#talk .bubble'), write: y('.write') }; })()`);
+  const before = await layout();
+  await fulano.js(`Object.assign(visualViewport, { height: 420, offsetTop: 300 }); visualViewport.dispatchEvent(new Event('resize'))`);
+  await wait(150);
+  const typing = await layout();
+  assert.ok(typing.bar[0] >= 300 && typing.write[1] <= 720, `inside what can be seen: ${JSON.stringify(typing)}`);
+  assert.equal(typing.bar[1] - typing.bar[0], before.bar[1] - before.bar[0]);
+  assert.ok(typing.last[1] <= typing.talk[1] && typing.last[0] >= typing.talk[0], 'the last message can be seen');
+  await fulano.js(`Object.assign(visualViewport, { height: 780, offsetTop: 24 }); visualViewport.dispatchEvent(new Event('resize'))`);
+  await wait(150);
+  assert.deepEqual(await layout(), before);
+  step('with the keyboard up, who you talk to and the last message stay in sight');
+
   const problems = events.filter((e) => (e.method === 'Log.entryAdded' && e.params.entry.level === 'error') || e.method === 'Runtime.exceptionThrown').map((e) => e.params.entry?.text ?? e.params.exceptionDetails.exception?.description ?? e.params.exceptionDetails.text);
   assert.deepEqual(problems.filter((t) => !/404/.test(t)), []);
   step('no errors in the console');
