@@ -28,6 +28,24 @@ given('getting in: invitation, request, approval, passkey', async (w) => {
   assert.equal(await client.where(), 'ready');
 });
 
+given('whoever is invited does not have to ask, and whoever was taken off stays out', async (w) => {
+  const owner = await w.join('fulano');
+  w.hub.env.invited = [w.remilia.people.mengana.userId, w.remilia.people.perengano.userId];
+  const b = w.device({ create: async () => ({ id: 'p', secret: new Uint8Array(32) }) });
+  await b.start();
+  assert.equal(await w.login(b, 'mengana'), 'lock');
+  await b.lock('passkey');
+  const c = w.device(owner.keys);
+  await c.start();
+  assert.equal(await w.login(c, 'zutano'), 'invite');
+  await c.request();
+  w.hub.env.invited.push(w.remilia.people.zutano.userId);       // invited after asking: gets in the next time it opens
+  assert.equal(await c.start(), 'lock');
+  await owner.ask('remove', { sub: b.me.sub });
+  await b.start();
+  assert.equal(b.me.status, 'removed');
+});
+
 given('two people write to each other, and it arrives by itself', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);

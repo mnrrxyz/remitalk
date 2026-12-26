@@ -30,7 +30,8 @@ const refuse = (reason) => { throw new Refusal(reason); };
 const need = (ok, reason) => { if (!ok) refuse(reason); };
 
 export class Hub {
-  // env: { issuer, api, clientId, owner } — owner is the userId of whoever lets people in.
+  // env: { issuer, api, clientId, owner, invited } — owner is the userId of whoever lets people in; invited, a list of
+  // userIds that do not have to ask.
   // notify(address): sends an empty push, and says whether the address still exists.
   constructor({ sql, env, fetch = (...a) => globalThis.fetch(...a), now = Date.now, onError, notify = async () => true }) {
     Object.assign(this, { sql, env, fetch, now, onError, notify });
@@ -102,6 +103,11 @@ export class Hub {
     need(response.ok, response.status === 404 ? 'Nobody has that handle.' : 'RemiliaNET did not answer.');
     return response.json();
   }
+  // Lets in whoever was invited. Someone taken off the list stays out.
+  welcome(sub) {
+    const account = this.account(sub);
+    if (['out', 'asked'].includes(account?.status) && this.env.invited?.includes(account.user_id)) this.sql.exec(`UPDATE accounts SET status = 'in' WHERE sub = ?`, sub);
+  }
   // How a person looks: the parts anyone can change on RemiliaNET, and that prove nothing.
   looks({ displayName, username, pfpUrl, bio, color }) {
     const text = (s, max) => (typeof s === 'string' ? s.slice(0, max) : '');
@@ -155,6 +161,7 @@ const ASKS = {
     need(known && isText(signature, 200) && await checkEntry(JSON.parse(known.public_key), session.challenge, signature), 'Log in again.');
     this.sql.exec('UPDATE devices SET seen_at = ? WHERE id = ?', this.now(), known.id);
     Object.assign(session, { sub: known.sub, device: known.id });
+    this.welcome(known.sub);
     return this.me(this.account(known.sub));
   }],
   login: ['anyone', async function (session, { proof, accessToken, name }) {
@@ -173,6 +180,7 @@ const ASKS = {
     const profile = { userId: user.userId, handle: user.username, ...this.looks(user) };
     this.sql.exec(`INSERT INTO accounts (sub, user_id, handle, status, profile) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (sub) DO UPDATE SET handle = excluded.handle, profile = excluded.profile, status = CASE status WHEN 'gone' THEN 'out' ELSE status END`, sub, user.userId, user.username, user.userId === this.env.owner ? 'in' : 'out', JSON.stringify(profile));
+    this.welcome(sub);
     const device = await keyId(proof.deviceKey);
     this.sql.exec('INSERT OR REPLACE INTO devices VALUES (?, ?, ?, ?, ?)', device, sub, JSON.stringify(proof.deviceKey), String(name ?? '').slice(0, 40), this.now());
     Object.assign(session, { sub, device });

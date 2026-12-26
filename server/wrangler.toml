@@ -1,5 +1,6 @@
 # RemiTalk's server. Publish with: wrangler deploy --config server/wrangler.toml
-# The one secret is PUSH_KEY, which signs notifications. It is not a key to anyone's messages; the server has none.
+# Two values are kept out of this public file. PUSH_KEY signs notifications; it is not a key to anyone's messages, and the
+# server has none. INVITED is a list of userIds, separated by spaces, that do not have to ask for access.
 name = "remitalk"
 main = "worker.js"
 compatibility_date = "2026-12-01"
