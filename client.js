@@ -113,6 +113,18 @@ export class Client extends EventTarget {
     await this.fetch(`${this.oidc}/logout`, { method: 'POST', mode: 'no-cors', credentials: 'omit', body: new URLSearchParams({ id_token_hint: tokens.id_token }) }).catch(() => {});
     return this.where();
   }
+  // Once a day, this browser asks RemiliaNET how its own person looks now. Says false if the handle is not theirs any more.
+  async refreshLooks() {
+    if (Date.now() - ((await this.store.get('looked')) ?? 0) < 20 * 3_600_000) return true;
+    const response = await this.fetch(`${this.api}/users/${encodeURIComponent(this.me.handle)}`);
+    if (!response.ok && response.status !== 404) return true;
+    const user = response.ok ? (await response.json()).user : null;
+    if (user?.userId !== this.me.profile.userId) return false;
+    const { displayName, pfpUrl, bio, color } = user;
+    this.me = await this.ask('looks', { user: { displayName, pfpUrl, bio, color } });
+    await this.store.set('looked', Date.now());
+    return true;
+  }
   async request() { this.me = await this.ask('request'); return this.where(); }
 
   // --- vault

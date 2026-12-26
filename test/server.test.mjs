@@ -145,6 +145,24 @@ given('a handle that changed hands does not lead to whoever had it before', asyn
   } finally { w.remilia.people.mengana = mengana; }
 });
 
+given('a person’s app brings today’s name and picture, but cannot change whose account it is', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const before = w.remilia.people.mengana;
+  try {
+    w.remilia.people.mengana = { ...before, displayName: 'Mengana 2027', color: 90 };
+    assert.equal(await b.refreshLooks(), true);
+    assert.deepEqual([b.me.profile.name, b.me.profile.hue, b.me.profile.userId], ['Mengana 2027', 90, before.userId]);
+    assert.equal((await a.find('mengana')).profile.name, 'Mengana 2027');
+    await b.ask('looks', { user: { displayName: 'x', pfpUrl: 'https://example.com/spy.png', username: 'fulano', userId: 1, handle: 'fulano' } });
+    const { profile, handle } = await b.ask('looks', { user: { pfpUrl: 'https://example.com/spy.png', userId: 1, handle: 'fulano' } });
+    assert.deepEqual([profile.picture, profile.userId, profile.handle, handle, profile.name], ['', before.userId, 'mengana', 'mengana', 'mengana']);
+    await b.store.delete('looked');
+    delete w.remilia.people.mengana;
+    assert.equal(await b.refreshLooks(), false);
+  } finally { w.remilia.people.mengana = before; }
+});
+
 given('pushes go only to devices that are not looking, and forgotten addresses are dropped', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);

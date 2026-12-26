@@ -102,6 +102,14 @@ export class Hub {
     need(response.ok, response.status === 404 ? 'Nobody has that handle.' : 'RemiliaNET did not answer.');
     return response.json();
   }
+  // How a person looks: the parts anyone can change on RemiliaNET, and that prove nothing.
+  looks({ displayName, username, pfpUrl, bio, color }) {
+    const text = (s, max) => (typeof s === 'string' ? s.slice(0, max) : '');
+    let picture = '';
+    try { picture = pfpUrl ? new URL(pfpUrl, this.env.api) : ''; } catch { /* no picture */ }
+    const ours = picture && (picture.origin === new URL(this.env.api).origin || picture.href.startsWith('https://pfp.remilia.net/'));
+    return { name: text(displayName, 80) || username, bio: text(bio, 500), picture: ours ? picture.href.slice(0, 500) : '', hue: Number(color) || 0 };
+  }
   // All of a person's keys, each with the proof that it is theirs. The old ones still open old messages.
   person(sub) {
     const account = this.account(sub);
@@ -162,7 +170,7 @@ const ASKS = {
     need(handle && same(handle, user.username), 'Login refused: the handles do not match.');
 
     const { sub } = claims;
-    const profile = { userId: user.userId, handle: user.username, name: user.displayName || user.username, bio: String(user.bio ?? '').slice(0, 500), picture: user.pfpUrl ? new URL(user.pfpUrl, this.env.api).href : '', hue: Number(user.color) || 0 };
+    const profile = { userId: user.userId, handle: user.username, ...this.looks(user) };
     this.sql.exec(`INSERT INTO accounts (sub, user_id, handle, status, profile) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (sub) DO UPDATE SET handle = excluded.handle, profile = excluded.profile, status = CASE status WHEN 'gone' THEN 'out' ELSE status END`, sub, user.userId, user.username, user.userId === this.env.owner ? 'in' : 'out', JSON.stringify(profile));
     const device = await keyId(proof.deviceKey);
@@ -178,6 +186,12 @@ const ASKS = {
       this.adopt(sub, offered);
     }
     return { me: this.me(this.account(sub)), device };
+  }],
+  // The person's own app brings today's looks. The handle and the userId only change by logging in.
+  looks: ['someone', function (session, { user }) {
+    const { sub, profile, handle } = this.account(session.sub);
+    this.sql.exec('UPDATE accounts SET profile = ? WHERE sub = ?', JSON.stringify({ ...JSON.parse(profile), ...this.looks({ ...user, username: handle }) }), sub);
+    return this.me(this.account(sub));
   }],
   startOver: ['someone', function (session) {
     const offer = this.row('DELETE FROM offers WHERE device = ? AND until >= ? RETURNING *', session.device, this.now());

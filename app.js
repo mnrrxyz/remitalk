@@ -155,6 +155,7 @@ async function show() {
   if (where !== 'ready') return doors[where]();
   [state.chats, state.ways] = await Promise.all([client.chats(), client.ways()]);
   notices.refresh().catch(() => {});
+  client.refreshLooks().then((mine) => { if (!mine && !state.renamed) { state.renamed = true; draw(); } }, () => {});
   looking();
   draw();
 }
@@ -175,6 +176,8 @@ function list() {
   return win(
     top('私信', 'Messages', client.me.status === 'in' && button('+', () => go({ name: 'find' }), { className: 'btn icon', 'aria-label': 'Find a friend' }), button('⚙︎', () => go({ name: 'settings' }), { className: 'btn icon', 'aria-label': 'Settings' })),
     offline(),
+    state.renamed && h('div', { className: 'notice' }, 'Your handle changed on RemiliaNET. Log in again so that friends can find you. Your messages stay.',
+      h('div', {}, button('Log in again', act(async () => location.assign(await client.loginAddress()), wrong))), wrong),
     offer && h('div', { className: 'notice' }, 'Know when a message arrives? The notice never says who or what.',
       h('div', {}, button('Turn on', act(async () => { await notices.start(); draw(); }, wrong)), button('No', () => { localStorage.setItem('no notices', 1); draw(); })), wrong),
     !offer && remind && h('div', { className: 'notice' }, 'Save a backup key. If you lose your passkey, it brings your messages back.',
