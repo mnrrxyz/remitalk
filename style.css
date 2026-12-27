@@ -76,8 +76,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .said { display: flex; margin-top: 4px; } .said.first { margin-top: 12px; } .said.mine { justify-content: flex-end; }
 .bubble { max-width: 82%; padding: 6px 10px; background: #fff; border: 1.5px solid var(--line); border-radius: 6px; box-shadow: 0 2px 0 rgb(0 0 0 / .18); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; transition: scale .12s; }
 .bubble.held { scale: 1.03; border-color: var(--title); }
-/* On a touch screen, holding opens the menu instead of selecting text. */
-@media (pointer: coarse) { .bubble, .row { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } } .row img { pointer-events: none; }
+/* With a finger, holding is for menus. iPhone also selects whatever text it finds under the finger, even in a menu that has just
+   opened there. So nothing is selected, but for what one writes, and what is there to be copied. */
+@media (pointer: coarse) {
+  body, .bubble { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .field, .portrait p { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+}
+.row img { pointer-events: none; }
 .menu { position: fixed; z-index: 9; min-width: 190px; display: grid; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); overflow: hidden; }
 .menu button { all: unset; box-sizing: border-box; cursor: pointer; padding: 11px 16px; border-bottom: 1px solid #ddd; } .menu button:last-child { border: 0; } .menu button:is(:hover, :focus-visible) { background: #eeeef7; } .menu .danger { color: var(--bad); }
 @media (pointer: coarse) { .menu button { padding: 14px 18px; font-size: 16px; } }

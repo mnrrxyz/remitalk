@@ -560,6 +560,11 @@ try {
   await wait(100);
   assert.deepEqual([await menu(), await fulano.js(`history.state.name`)], [['Mark as unread', 'Mute', 'Delete'], 'list']);      // and the chat does not open
   await fulano.shot('25-hold');
+  // iPhone selects the text under a finger that stays, and by then that is the menu. Chrome does not: this only sees that it could not.
+  await fulano.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  const selectable = await fulano.js(`(() => { const all = [...document.querySelectorAll('body *')].filter((e) => e.offsetParent && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())); return [matchMedia('(pointer: coarse)').matches, all.filter((e) => getComputedStyle(e).webkitUserSelect !== 'none').map((e) => e.textContent), getComputedStyle(document.querySelector('.field')).webkitUserSelect, document.querySelector('.menu button').dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }))]; })()`);
+  await fulano.call('Emulation.setTouchEmulationEnabled', { enabled: false });
+  assert.deepEqual(selectable, [true, [], 'text', false]);
   await fulano.tap('Mark as unread');
   await fulano.until(`document.querySelector('.row.unread .num')?.getAttribute('aria-label') === 'Unread'`, 'the mark');
   const right = async () => { const at = await spot('Mengana'); await fulano.mouse('mousePressed', at, 'right'); await fulano.mouse('mouseReleased', at, 'right'); await fulano.until(`!!document.querySelector('.menu')`, 'the menu'); };

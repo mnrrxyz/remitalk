@@ -554,6 +554,7 @@ function openMenu(bubble, at, items, byTouch) {
   closeMenu = () => { gone.abort(); menu.remove(); bubble.classList.remove('held'); closeMenu = () => {}; before?.focus?.({ preventScroll: true }); };
   addEventListener('pointerdown', away, { capture: true, signal: gone.signal });
   addEventListener('keydown', keys, { capture: true, signal: gone.signal });
+  document.addEventListener('selectstart', (e) => e.preventDefault(), { capture: true, signal: gone.signal });      // the finger is still there
   for (const type of ['resize', 'blur', 'popstate', 'wheel']) addEventListener(type, () => closeMenu(), { signal: gone.signal });
   if (!byTouch) menu.firstChild.focus({ preventScroll: true });      // with a finger, moving the focus would close the keyboard
 }
