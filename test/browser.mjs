@@ -474,12 +474,16 @@ try {
   assert.deepEqual(await fulano.js(`[...document.querySelectorAll('.menu button')].map((b) => b.textContent)`), ['Reply', 'Copy']);
   await fulano.tap('Reply');
   await fulano.sees('Message');
+  // Not even when the app is closed right after: without the wait that follows each key, leaving is what writes it down.
+  await fulano.js(`(() => { const later = window.setTimeout; window.setTimeout = (f, ms, ...rest) => (ms === 200 ? 0 : later(f, ms, ...rest)); })()`);
+  await wait(250);                                                  // the ones already running
   await fulano.type('this one');
   await fulano.shot('20-answering');
   // Leaving does not lose it, nor what it answers.
   await fulano.tap('Back');
   await fulano.sees('Draft: this one');
   await fulano.shot('21-draft');
+  await fulano.until(`(async () => [...(await (await import('/store.js')).store.get('drafts')).values()].some((d) => d.text === 'this one'))()`, 'the draft on the disk');
   await fulano.visit();
   await fulano.sees('Draft: this one');
   await fulano.tapRow('Mengana');

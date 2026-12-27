@@ -226,6 +226,7 @@ const checkName = () => client.refreshLooks().then((mine) => {
   return refreshList();
 }).catch(() => {});
 function draw() {
+  client.saveDrafts().catch(() => {});                              // whoever leaves a chat may close the app right after
   screenIs('two');
   const { name } = state.view;
   const main = name === 'list' ? (wide.matches ? win(h('div', { className: 'scroll dots' })) : null) : views[name](state.view);
