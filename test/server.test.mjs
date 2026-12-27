@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { memory, world } from './helpers.mjs';
 import { makeAccountKey } from '../keys.js';
+import { Line } from '../line.js';
 import { keyId } from '../proof.js';
 import { cover, uncover } from '../permits.js';
 
@@ -536,6 +537,36 @@ given('a contact’s copy of a proof does not let them in', async (w) => {
   await thief.start();
   await assert.rejects(thief.ask('login', { proof, accessToken: 'x' }), /took too long/);
   await assert.rejects(thief.ask('login', { proof: { ...proof, ticket: (await thief.ask('ticket')).ticket }, accessToken: 'x' }), /signed other keys/);
+});
+
+given('a line that never opens, or that stops answering, is given up, and what was being sent can go out again', async (w) => {
+  const usual = { ...Line.patience };
+  try {
+    const a = await w.join('fulano');
+    const b = await w.join('mengana', a);
+    await calm(80);
+    const { receive, open } = w.hub;
+    Object.assign(Line.patience, { open: 150, answer: 150, long: 150 });
+    const back = () => new Promise((ok) => a.addEventListener('line', ({ detail }) => { if (detail.up) ok(); }));
+    // It stops answering, and says nothing.
+    w.hub.receive = () => {};
+    let up = back();
+    await assert.rejects(a.send(b.me.sub, 'one'), /No connection/);
+    w.hub.receive = receive;
+    await up;
+    await a.send(b.me.sub, 'two');
+    // It falls, and the new one never opens.
+    w.hub.open = () => {};
+    up = back();
+    a.back.socket.close();
+    await calm(20);
+    await assert.rejects(a.send(b.me.sub, 'three'), /No connection/);
+    w.hub.open = open;
+    await up;
+    await a.send(b.me.sub, 'four');
+    await calm(80);
+    assert.deepEqual((await b.history(a.me.sub)).messages.map((m) => m.content.text), ['two', 'four']);
+  } finally { Object.assign(Line.patience, usual); }
 });
 
 given('logging in leaves one RemiliaNET session, and logging out ends it there too', async (w) => {

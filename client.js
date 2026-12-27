@@ -218,7 +218,11 @@ export class Client extends EventTarget {
   async startOver() { this.me = await this.ask('startOver'); return this.where(); }
 
   // --- talking: the list of people, a line without a name, and this person's boxes and slips
-  talk() { return this.talking ??= this.begin().catch((error) => { this.talking = null; throw error; }); }
+  talk() {
+    if (this.talking) return this.talking;
+    const mine = this.begin().catch((error) => { if (this.talking === mine) this.talking = null; throw error; });
+    return this.talking = mine;
+  }
   async begin() {
     if (!this.account || this.account.keyId !== this.me?.keyId) throw new Error('This trial is by invitation.');
     if ((await keyId(this.me.publicKey)) !== this.account.keyId) throw new Error('The server gave a key that is not yours.');
@@ -229,7 +233,9 @@ export class Client extends EventTarget {
     this.kept ??= (await this.store.get('slips')) ?? new Map();
     this.drafts ??= (await this.store.get('drafts')) ?? new Map();
     await this.friends.load();
-    if (this.back) this.back.close();
+    const { back } = this;
+    this.back = null;
+    back?.close();
     this.back = this.line();
     await this.back.up;
     await this.present();
