@@ -39,12 +39,14 @@ async function person(handle, { context, keys = true } = {}) {
   };
   const sees = (words) => until(`document.body.innerText.includes(${JSON.stringify(words)})`, words);
   const tap = async (label) => {
-    const found = `[...document.querySelectorAll('button')].find((b) => !b.disabled && b.offsetParent && (b.textContent.trim() === ${JSON.stringify(label)} || b.ariaLabel === ${JSON.stringify(label)}))`;
+    const found = `[...(document.querySelector('dialog[open]') ?? document).querySelectorAll('button')].find((b) => !b.disabled && b.offsetParent && (b.textContent.trim() === ${JSON.stringify(label)} || b.ariaLabel === ${JSON.stringify(label)}))`;
     await until(`!!${found}`, `button ${label}`);
     await js(`${found}.click()`);
   };
   // A line of Settings, by how it starts. `now` is what it says at the end.
   const line = (label, now = '') => { const found = `[...document.querySelectorAll('.opt')].find((o) => o.firstChild.textContent.startsWith(${JSON.stringify(label)}) && o.lastChild.textContent.includes(${JSON.stringify(now)}))`; return until(`!!${found}`, `the line ${label} ${now}`).then(() => js(`${found}.click()`)); };
+  // A question on top of everything: what it asks, and what is answered.
+  const answer = async (question, action, picture) => { await until(`document.querySelector('dialog[open] h2')?.textContent === ${JSON.stringify(question)}`, question); if (picture) { await js('document.activeElement.blur()'); await shot(picture); } await tap(action); await until(`!document.querySelector('dialog')`, `${question} goes away`); };
   const type = (words) => js(`(() => { const f = document.querySelector('textarea.field') ?? document.querySelector('input.field'); f.value = ${JSON.stringify(words)}; f.dispatchEvent(new Event('input')); })()`);
   const say = async (words) => { await type(words); await tap('Send'); };
   const size = (width, height) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width < 760 });
@@ -58,7 +60,7 @@ async function person(handle, { context, keys = true } = {}) {
   await size(390, 780);
   await call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } });      // an iPhone's clock and home bar
   await visit();
-  return { call, js, until, sees, tap, line, tapRow, type, say, size, shot, visit, said, text, where, mouse, touch, context: { browserContextId }, sessionId };
+  return { call, js, until, sees, tap, line, answer, tapRow, type, say, size, shot, visit, said, text, where, mouse, touch, context: { browserContextId }, sessionId };
 }
 
 const step = (text) => console.log(`ok  ${text}`);
@@ -80,30 +82,30 @@ try {
   ['Log in with RemiliaNET', true, true, true, true, 40, true, '8px']);
   await mengana.shot('1-login');
   await Promise.all([fulano, mengana].map((p) => p.tap('Log in with RemiliaNET')));
-  await fulano.sees('One more tap');
+  await fulano.sees('Create a passkey');
   await fulano.shot('2-passkey');
   await fulano.tap('Create passkey');
   await fulano.sees('No messages yet');
   step('whoever lets people in logs in and makes a passkey');
 
-  await mengana.sees('by invitation');
+  await mengana.sees('invite-only');
   assert.ok(await mengana.js(`(() => { const r = document.querySelector('.alone .win').getBoundingClientRect(); return r.left >= 10 && r.top > 100 && r.bottom < 700; })()`), 'getting in stays in a window');
   await mengana.shot('3-invitation');
   await mengana.tap('Request access');
-  await mengana.sees('Thank you for your patience');
+  await mengana.sees('Request sent');
   await fulano.tap('Settings');
   await fulano.line('Requests');
   await fulano.sees('~mengana');
   await fulano.shot('4-requests');
   await fulano.tap('Approve');
-  await mengana.sees('One more tap');
+  await mengana.sees('Create a passkey');
   await mengana.tap('Create passkey');
   await mengana.sees('No messages yet');
   step('someone else asks, is approved, and gets in without reloading');
 
-  await mengana.tap('Find a friend');
+  await mengana.tap('New message');
   await mengana.type('~zutano');
-  await mengana.sees('Nobody here goes by zutano');
+  await mengana.sees('No results for “zutano”');
   await mengana.type('LAN');
   await mengana.sees('~fulano');
   await mengana.shot('5-find');
@@ -146,7 +148,7 @@ try {
   assert.deepEqual(await menu(mengana), []);
   await mengana.mouse('mousePressed', at, 'right');
   await mengana.mouse('mouseReleased', at, 'right');
-  assert.deepEqual(await menu(mengana), ['Copy', 'Delete for both']);
+  assert.deepEqual(await menu(mengana), ['Copy', 'Delete']);
   await mengana.shot('7b-menu');
   await mengana.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
   assert.deepEqual(await menu(mengana), []);
@@ -176,23 +178,25 @@ try {
   await mengana.touch('touchStart', at);
   await wait(600);
   await mengana.touch('touchEnd');
-  assert.deepEqual(await menu(mengana), ['Copy', 'Delete for both']);
-  await mengana.tap('Delete for both');
-  await mengana.tap('Tap again to delete');
+  assert.deepEqual(await menu(mengana), ['Copy', 'Delete']);
+  await mengana.tap('Delete');
+  await mengana.answer('Delete this message?', 'Delete', '7c-delete');
   await fulano.sees('Message deleted');
   await mengana.call('Emulation.setTouchEmulationEnabled', { enabled: false });
   step('press and hold opens it on a phone, a short touch or a scroll does not; deleting works for both');
 
   await fulano.js(`document.querySelector('.bar .who').click()`);
   await fulano.sees('collects beetles');
-  await fulano.tap('Show');
-  await fulano.sees('nobody is in the middle');
   await fulano.shot('8-profile');
+  await fulano.line('Safety code');
+  await fulano.sees('only the two of you can read this chat');
+  await fulano.shot('8b-code');
   await mengana.js(`document.querySelector('.bar .who').click()`);
-  await mengana.tap('Show');
-  await mengana.sees('nobody is in the middle');
-  const code = (p) => p.js(`document.body.innerText.match(/(\\d{5} ){11}\\d{5}/)[0]`);
+  await mengana.line('Safety code');
+  await mengana.sees('only the two of you can read this chat');
+  const code = (p) => p.js(`document.body.innerText.match(/(\\d{5}\\s){11}\\d{5}/)[0]`);
   assert.equal(await code(fulano), await code(mengana));
+  await Promise.all([fulano, mengana].map((p) => p.answer('Safety code', 'OK')));
   step('both see the same safety code');
 
   await fulano.visit();
@@ -203,22 +207,21 @@ try {
   await fulano.sees('Mengana');
   await fulano.js(`localStorage.setItem('no notices', 1)`);
   await fulano.visit();
-  await fulano.tap('Save it');
+  await fulano.tap('Save');
   await fulano.sees('REMITALK-');
   await fulano.shot('9-backup');
   const backup = await fulano.js(`document.querySelector('.code').textContent`);
-  await fulano.tap('I saved it');
+  await fulano.tap('Done');
   await fulano.sees('Messages');
   const laptop = await person('fulano');
   await laptop.tap('Log in with RemiliaNET');
-  await laptop.sees('Your messages are here, locked');
+  await laptop.sees('Welcome back');
   await laptop.shot('10-new-device');
-  await laptop.tap('Open my messages');
-  await laptop.until(`!!document.querySelector('.wrong')?.textContent`, 'no passkey here');
-  await laptop.tap('I have a backup key');
+  await laptop.tap('Unlock with passkey');      // there is none here
+  await laptop.tap('Use backup key');
   await laptop.type(backup.toLowerCase());
   await laptop.shot('10b-by-hand');
-  await laptop.tap('Open with the backup key');
+  await laptop.tap('Unlock');
   await laptop.sees('one ladybug');
   await laptop.size(1000, 640);
   await laptop.tapRow('Mengana');
@@ -227,38 +230,40 @@ try {
   step('a new device opens the same messages with the backup key');
 
   await fulano.tap('Settings');
-  await fulano.until(`[...document.querySelectorAll('.now')].filter((n) => n.textContent).length === 3`, 'how things are');
+  await fulano.until(`[...document.querySelectorAll('.now')].filter((n) => n.textContent).length === 3`, 'how things are');      // nobody is asking to get in
   await fulano.shot('12-settings');
+  if (process.env.SHOTS) { await fulano.js(`document.querySelector('[role=switch]').ariaChecked = 'true'`); await fulano.shot('12z-switch-on'); await fulano.js(`document.querySelector('[role=switch]').ariaChecked = 'false'`); }
   await fulano.line('Devices', '2');
   await fulano.sees('Last active today');
   await fulano.sees('This device');
-  assert.equal(await fulano.js(`document.querySelectorAll('.group .btn').length`), 2);      // the other one, and all the others
   await fulano.shot('12c-devices');
   await laptop.tap('Settings');
   await laptop.line('Devices', '2');
   await laptop.sees('Other devices');
   await laptop.shot('12d-devices-desktop');
-  await fulano.tap('Log out');
-  await fulano.tap('Tap again');
+  await fulano.js(`document.querySelectorAll('.opts')[1].querySelector('.opt').click()`);
+  await fulano.answer('Log out Chrome on Mac?', 'Cancel', '12g-logout-one');
+  await fulano.js(`document.querySelectorAll('.opts')[1].querySelector('.opt').click()`);
+  await fulano.answer('Log out Chrome on Mac?', 'Log out');
   await laptop.sees('Log in with RemiliaNET');
-  await fulano.sees('You are not logged in anywhere else');
+  await fulano.until(`!document.body.innerText.includes('Other devices')`, 'no other devices');
   // Someone who logged in and did not open the messages has no name.
   await laptop.tap('Log in with RemiliaNET');
-  await laptop.sees('Your messages are here, locked');
+  await laptop.sees('Welcome back');
   await fulano.tap('Back');
   await fulano.line('Devices', '2');
   await fulano.sees('Unknown device');
   await fulano.shot('12e-unknown');
-  await fulano.tap('Log out all other devices');
-  await fulano.tap('Tap again to log them out');
+  await fulano.line('Log out all other devices');
+  await fulano.answer('Log out all other devices?', 'Log out', '12h-logout-all');
   await laptop.sees('Log in with RemiliaNET');
-  await fulano.sees('You are not logged in anywhere else');
+  await fulano.until(`!document.body.innerText.includes('Other devices')`, 'no other devices');
   step('each device can be told apart, and removing one, or all the others, throws them out');
 
   // The arrow, and the phone's own way back, lead to the same place and leave nothing behind.
   await fulano.tap('Back');
   const deep = await fulano.js('history.length');
-  for (const [name, words] of [['Notifications', 'They never say who or what'], ['Ways back', 'Passkey'], ['Blocked', 'You have not blocked anyone'], ['Privacy', 'What the server keeps'], ['Export messages', 'whoever has it can read it'], ['Devices', 'This device']]) {
+  for (const [name, words] of [['Blocked', 'No one is blocked'], ['Devices', 'This device'], ['Requests', '~mengana']]) {
     for (const goBack of [() => fulano.tap('Back'), () => fulano.js('history.back()')]) {
       await fulano.line(name);
       await fulano.sees(words);
@@ -269,22 +274,33 @@ try {
     }
   }
   assert.ok(await fulano.js('history.length') <= deep + 1);
+  // Everything that cannot be undone asks first, and leaving the screen takes the question away.
+  for (const [name, question] of [['Backup key', 'Replace your backup key?'], ['Export chats', 'Export all your chats?'], ['Log out', 'Log out?'], ['Delete account', 'Delete your account?']]) {
+    await fulano.line(name);
+    await fulano.answer(question, 'Cancel', `12i-${name.toLowerCase().replace(' ', '-')}`);
+  }
+  await fulano.line('Blocked');
+  await fulano.sees('No one is blocked');
+  await fulano.tap('Back');
+  await fulano.line('Delete account');
+  await fulano.until(`!!document.querySelector('dialog[open]')`, 'a question');
   await fulano.js('history.back()');
   await fulano.sees('Mengana');
+  await fulano.until(`!document.querySelector('dialog')`, 'no question left behind');
   await fulano.tap('Settings');
   await fulano.sees('Delete account');
   step('Settings is a menu, and going back works the same from the screen and from the phone');
 
   const lost = await person('mengana');
   await lost.tap('Log in with RemiliaNET');
-  await lost.tap('Start over');
-  await lost.tap('Tap again to start over');
+  await lost.tap('Can’t unlock?');
+  await lost.answer('Start over?', 'Start over', '13b-start-over');
   await lost.tap('Create passkey');
   await lost.sees('No messages yet');
   await mengana.sees('Log in with RemiliaNET');      // the device from before is out
   await fulano.visit();
   await fulano.tapRow('Mengana');
-  await fulano.sees('Mengana started over with a new key');
+  await fulano.sees('Mengana’s safety code changed');
   await fulano.say('new phone?');
   await lost.tapRow('Fulano');
   await lost.sees('new phone?');
@@ -303,44 +319,48 @@ try {
   const zutano = await person('zutano');
   await zutano.tap('Log in with RemiliaNET');
   await zutano.tap('Request access');
-  await zutano.sees('Thank you for your patience');
+  await zutano.sees('Request sent');
   await fulano.tap('Back');
   await fulano.tap('Settings');
   await fulano.line('Requests');
   await fulano.tap('Approve');
   await zutano.tap('Create passkey');
-  await zutano.tap('Find a friend');
+  await zutano.tap('New message');
   await zutano.type('fulano');
   await zutano.tapRow('Fulano');
   await zutano.say('hi, it is zutano');
   // RemiliaNET is asked for everyone's picture, not only for those zutano talks to.
   await zutano.until(`performance.getEntriesByType('resource').some((r) => r.name.endsWith('/pfp/mengana.svg'))`, 'a picture of someone else');
   await fulano.visit();
-  await fulano.sees('Someone here could not be checked with RemiliaNET yet');
+  await fulano.sees('Waiting for RemiliaNET');
   await fulano.shot('15-unchecked-list');
   assert.doesNotMatch(await fulano.text(), /Zutano/);
   await fulano.js(`history.pushState({ name: 'chat', with: '00000000-0000-4000-8000-000000000002' }, ''); dispatchEvent(new PopStateEvent('popstate', { state: history.state }))`);
-  await fulano.sees('Could not check ~zutano’s key with RemiliaNET yet');
+  await fulano.sees('Waiting for RemiliaNET. Some messages may not show yet.');
   await fulano.say('hello?');
-  await fulano.sees('Could not check ~zutano’s key with RemiliaNET. Try again later.');
-  assert.doesNotMatch(await fulano.text(), /started over|Do not trust|missing/);
+  await fulano.sees('RemiliaNET isn’t answering. Try again later.');
+  assert.doesNotMatch(await fulano.text(), /safety code|missing/);
   await fulano.shot('16-unchecked');
   await fulano.call('Network.setBlockedURLs', { urls: [] });
-  await fulano.tap('not sent · retry');
+  await fulano.tap('Not sent · Retry');
   await zutano.sees('hello?');
   await fulano.sees('hi, it is zutano');
   await fulano.visit();
   await fulano.tapRow('Mengana');
   await fulano.sees('new phone?');
-  await fulano.sees('started over with a new key');
+  await fulano.sees('safety code changed');
   step('when RemiliaNET does not answer, checked keys keep working, and the rest says so and opens later');
 
   // Blocking, and a chat deleted only for one.
   await fulano.js(`document.querySelector('.bar .who').click()`);
-  await fulano.tap('Block');
-  await fulano.sees('Unblock ~mengana');
+  await fulano.line('Block');
+  await fulano.answer('Block Mengana?', 'Block', '18b-block');
+  await fulano.line('Unblock');      // and back again, which asks nothing
+  await fulano.line('Block');
+  await fulano.answer('Block Mengana?', 'Block');
+  await fulano.sees('Unblock');
   await fulano.tap('Back');
-  await fulano.sees('You blocked this person.');
+  await fulano.sees('You blocked Mengana');
   await fulano.shot('18-blocked');
   await lost.say('are you there?');
   await lost.sees('are you there?');
@@ -349,8 +369,9 @@ try {
   await fulano.line('Blocked', '1');
   await fulano.sees('~mengana');
   await fulano.shot('12b-settings-blocked');
-  await fulano.tap('Unblock');
-  await fulano.sees('You have not blocked anyone');
+  await fulano.js(`document.querySelector('#app > .win:last-child .row').click()`);
+  await fulano.answer('Unblock Mengana?', 'Unblock');
+  await fulano.sees('No one is blocked');
   await fulano.tap('Back');
   await fulano.sees('Delete account');
   await fulano.tap('Back');
@@ -361,8 +382,8 @@ try {
   await fulano.say('now');
   await lost.sees('now');
   await lost.js(`document.querySelector('.bar .who').click()`);
-  await lost.tap('Delete');
-  await lost.tap('Tap again');
+  await lost.line('Delete chat');
+  await lost.answer('Delete this chat?', 'Delete', '19-delete-chat');
   await lost.sees('No messages yet');
   await fulano.say('and one more');
   await lost.sees('and one more');
