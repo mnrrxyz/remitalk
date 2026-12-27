@@ -84,19 +84,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .field, .portrait p { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
 }
 .row img { pointer-events: none; }
-.over-all { position: fixed; z-index: 9; display: grid; gap: 6px; justify-items: start; }
+.over-all { position: fixed; z-index: 9; display: grid; gap: 10px; justify-items: start; }
 .menu { min-width: 190px; display: grid; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); overflow: hidden; }
 .menu button { all: unset; box-sizing: border-box; cursor: pointer; padding: 11px 16px; border-bottom: 1px solid #ddd; } .menu button:last-child { border: 0; } .menu button:is(:hover, :focus-visible) { background: #eeeef7; } .menu .danger { color: var(--bad); }
 @media (pointer: coarse) { .menu button { padding: 14px 18px; font-size: 16px; } }
-/* Reactions. Colours and measures come from RemiliaNET's global chat. The shadow is for the white heart, which cannot be seen without it. */
-.strip { display: flex; gap: 2px; background: #e8e8e8; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; box-shadow: 0 2px 4px rgb(0 0 0 / .12); }
-:is(.strip, .chips, .tools) button { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-auto-flow: column; place-content: center; place-items: center; gap: 4px; min-width: 32px; height: 24px; padding: 0 7px; font-size: 12px; background: #e8e8e8; border: 1px solid var(--line); border-radius: 4px; transition: background-color .1s, border-color .1s; }
+/* Reactions, after RemiliaNET's global chat. The strip has one border, its own, like the menu under it: inside, only what was chosen has
+   one. The shadow of the emojis is for the white heart, which cannot be seen without it. */
+.strip { display: flex; padding: 2px; background: #fff; border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 2px 4px rgb(0 0 0 / .12); }
+:is(.strip, .chips, .tools) button { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-auto-flow: column; place-content: center; place-items: center; gap: 4px; min-width: 32px; height: 24px; padding: 0 7px; font-size: 12px; border: 1px solid transparent; border-radius: 4px; transition: background-color .1s, border-color .1s; }
 :is(.strip, .chips) span { font-size: 14px; line-height: 18px; filter: drop-shadow(0 0 .6px rgb(0 0 0 / .55)); }
-:is(.strip, .chips, .tools) button:is(:hover, :focus-visible):not(:disabled) { background: #dfdfdf; } :is(.strip, .chips) button[aria-pressed="true"]:not(:hover) { background: #d8dcf0; border-color: #6a73b8; } :is(.strip, .chips) button[aria-pressed="true"]:hover { background: #d0d5ee; border-color: #6a73b8; }
-:is(.strip, .chips, .tools) button:focus-visible { outline: 2px solid var(--title); outline-offset: -2px; } .chips button:disabled { cursor: default; }
-.chips { display: flex; gap: 4px; margin: 4px 0 2px; } .chips.mine { justify-content: flex-end; }
-.tools { position: absolute; top: -20px; left: 0; z-index: 2; display: flex; gap: 4px; } .mine .tools { left: auto; right: 0; } .tools > button { min-width: 28px; height: 26px; padding: 0 5px; border-radius: 7px; box-shadow: 0 2px 4px rgb(0 0 0 / .12); } .tools svg { width: 16px; stroke-width: 1.8; }
-@media (pointer: coarse) { .strip { gap: 3px; border-radius: 9px; } .strip button { min-width: 46px; height: 44px; padding: 0; border-radius: 7px; } .strip span { font-size: 23px; line-height: 28px; } .chips button { height: 28px; } }
+.chips { display: flex; gap: 4px; margin: 4px 0 2px; } .chips.mine { justify-content: flex-end; } .chips button { background: #e8e8e8; border-color: var(--line); } .chips button:disabled { cursor: default; }
+.tools { position: absolute; top: -24px; left: 0; z-index: 2; display: flex; gap: 4px; } .mine .tools { left: auto; right: 0; } .tools > button { height: 30px; padding: 0 6px; background: #fff; border-color: var(--line); border-radius: 7px; box-shadow: 0 2px 4px rgb(0 0 0 / .12); } .tools svg { width: 16px; stroke-width: 1.8; }
+:is(.strip, .chips, .tools) button:is(:hover, :focus-visible):not(:disabled) { background: #eeeef7; } :is(.strip, .chips) button[aria-pressed="true"] { background: #d8dcf0; border-color: #6a73b8; } :is(.strip, .chips) button[aria-pressed="true"]:hover { background: #d0d5ee; }
+:is(.strip, .chips, .tools) button:focus-visible { outline: 2px solid var(--title); outline-offset: -2px; }
+@media (pointer: coarse) { .strip { padding: 3px; border-width: 1.5px; border-radius: 9px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); } .strip button { min-width: 46px; height: 44px; padding: 0; border-radius: 6px; } .strip span { font-size: 23px; line-height: 28px; } .chips button { height: 28px; } }
 .mine .bubble { background: hsl(var(--h) 70% 94%); border-color: hsl(var(--h) 30% 72%); }
 .bubble.gone { font-style: italic; color: var(--soft); box-shadow: none; background: transparent; border-style: dashed; }
 .under { margin: 5px 0 4px; font-size: 12px; line-height: 16px; color: var(--soft); display: flex; gap: 12px; } .under.mine { justify-content: flex-end; } .under button { all: unset; cursor: pointer; color: var(--title); text-decoration: underline; text-underline-offset: 2px; } .under .wrong { color: var(--bad); text-decoration: none; }
