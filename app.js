@@ -12,7 +12,7 @@ import { canRecord, isWebm, record, soundOnly, spoken } from './voice.js';
 const agent = navigator.userAgent;
 const isApplePhone = /iPhone|iPad|iPod/.test(agent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-const wide = matchMedia('(min-width: 760px)');
+const wide = matchMedia('(min-width: 760px) and (min-device-width: 500px)');      // a phone on its side is still a phone. An iPhone cannot be asked not to turn
 const system = /iPhone|iPod/.test(agent) ? 'iPhone' : isApplePhone ? 'iPad' : /Android/.test(agent) ? 'Android' : /Mac/.test(agent) ? 'Mac' : /Windows/.test(agent) ? 'Windows' : /Linux/.test(agent) ? 'Linux' : 'a computer';
 const browser = [['Edg', 'Edge'], ['Firefox', 'Firefox'], ['FxiOS', 'Firefox'], ['Chrome', 'Chrome'], ['CriOS', 'Chrome'], ['Safari', 'Safari']].find(([mark]) => agent.includes(mark))?.[1] ?? 'Browser';
 
@@ -29,18 +29,38 @@ function fitScreen() {
   const { clientWidth, clientHeight } = document.documentElement;
   whole = { width: clientWidth, height: Math.max(clientHeight, whole.width === clientWidth ? whole.height : 0) };
   const typing = whole.height - height > 120;
-  if (lifted) return;
-  if (still) return root.style.setProperty('--down', `${typing ? offsetTop : 0}px`);      // still to the eye: the page itself may move
+  const down = sunk ? scrollY : typing ? offsetTop : 0;
+  if (still) return root.style.setProperty('--down', `${down}px`);      // still to the eye: the page itself may move
   const turned = typing !== root.classList.contains('typing');
-  root.style.setProperty('--down', `${typing ? offsetTop : 0}px`);      // some iPhones forget to put it back to 0
+  root.style.setProperty('--down', `${down}px`);      // some iPhones forget to put it back to 0
   root.classList.toggle('typing', typing);
-  if (turned && offsetTop < 60 && isApplePhone && !wide.matches && root.querySelector('.foot')) followKeyboard(height);
+  if (turned && (sunk || offsetTop < 60) && isApplePhone && !wide.matches && root.classList.contains('two')) followKeyboard(height);
   else if (following) following.to = height;
   else root.style.setProperty('--tall', `${height}px`);
+  settle();
 }
 for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, fitScreen);
+// While there is a keyboard, and once all is quiet, the page is further down by as much as the keyboard takes, and the app with it, in the same
+// frame: that is not seen. It is for openMenuOf. The app is tied to the page and not to the screen, because iPhone moves what is tied to the
+// screen when the keyboard goes. If iPhone moves the page by itself, as it does when the emojis make the keyboard taller, the app goes along.
+let sunk = 0;
+let quiet;
+function sinkPage(by) {
+  if (sunk === by && scrollY === by) return;      // turning an iPhone leaves the page out of place, and then touches land somewhere else
+  sunk = by;
+  document.body.style.height = by ? `${whole.height + by}px` : '';
+  root.classList.toggle('sunk', by > 0);
+  scrollTo(0, by);
+  root.style.setProperty('--down', `${by}px`);
+}
+function settle() {
+  clearTimeout(quiet);
+  if (!isApplePhone || following || still || opening) return;
+  if (!root.classList.contains('typing')) return sinkPage(0);
+  if (document.activeElement?.closest('.write')) quiet = setTimeout(() => sinkPage(Math.round(whole.height - visualViewport.height)), 120);
+}
 // iPhone moves the keyboard little by little, but says at once how much is left. So the app gets there little by little too: who one talks to
-// stays where it is, and the field and the end of the conversation go with the keyboard. It is the height that changes, every frame, and not
+// stays where it is, and what is below goes with the keyboard. It is the height that changes, every frame, and not
 // each part by itself: iPhone does not begin to move all of them in the same frame. The curve is that of the keyboard, a spring that does not
 // bounce, taken from a video; when the page gets to know, it has been going for some 30 ms.
 let following = null;
@@ -53,7 +73,7 @@ function followKeyboard(to) {
     const left = (1 + x) * Math.exp(-x);
     if (left < .003) following = null;
     root.style.setProperty('--tall', `${mine.to + (following ? left * (mine.from - mine.to) : 0)}px`);
-    if (following) requestAnimationFrame(step);
+    if (following) requestAnimationFrame(step); else settle();
   };
   requestAnimationFrame(step);
 }
@@ -67,54 +87,27 @@ function focusStill(field) {
   });
   return field;
 }
-const screenIs = (kind) => { root.className = kind; still = false; following = null; fitScreen(); };
+const screenIs = (kind) => { sinkPage(0); root.className = kind; still = false; following = null; fitScreen(); };
 // iPhone puts its menu for choosing files where the finger was, or next to `picker`, and takes the keyboard away as soon as the menu is there:
 // it would be left floating, or over an empty space. So the keyboard goes first, and the bar with it. The menu takes iPhone some
 // 100 ms to begin to show, and it goes by where things are going to be: it is asked for on the way, to be there when the bar gets down.
-// Where the finger was is for iPhone a point of the page, and not of the screen, taken when it is lifted: it has to be where the clip ends up.
-// So while the finger is down the page is moved up as much as the bar will go down, and the app the other way, in the same frame: nothing is
-// seen to move. iPhone does not take that for a tap any more, so what the tap does is done from here.
+// Where the finger was is for iPhone a point of the page, and not of the screen, and it has to be where the clip ends up: see sinkPage. When the
+// page goes back to its place, that point is as much lower as the bar.
 let opening = false;
-let lifted = 0;
-function liftPage(by) {
-  lifted = by;
-  document.body.style.height = by ? `calc(100% + ${by}px)` : '';
-  scrollTo(0, by);
-  root.style.setProperty('--down', `${by}px`);
-}
-function touchClip(clip, picker) {
-  let from = null;
-  clip.addEventListener('touchstart', ({ touches: [{ clientX, clientY }], touches }) => {
-    if (!isApplePhone || opening || still || lifted || touches.length > 1 || !root.classList.contains('typing') || visualViewport.offsetTop > 1) return;
-    from = { x: clientX, y: clientY };
-    liftPage(whole.height - visualViewport.height);
-  }, { passive: true });
-  for (const type of ['touchend', 'touchcancel']) clip.addEventListener(type, (event) => {
-    if (!from) return;
-    const [{ clientX, clientY }] = event.changedTouches;
-    const stayed = Math.hypot(clientX - from.x, clientY - from.y) < 40;
-    const there = visualViewport.offsetTop >= lifted - 1;      // iPhone says so once the page has moved. A very quick finger may be before
-    from = null;
-    liftPage(0);
-    event.preventDefault();
-    if (type === 'touchend' && stayed) openMenuOf(picker, there);
-  });
-}
-// Safari takes a `click()` from here for one that nobody asked for; `showPicker()` is good for some seconds after the finger.
-function pickFrom(picker) { try { if (picker.isConnected) { picker.showPicker(); choosing = true; } } catch { } }
-// `there`: whether the finger was where the clip ends up. If not, the menu would be left floating: better not to move.
-async function openMenuOf(picker, there) {
+async function openMenuOf(picker) {
   if (opening) return;
   if (!root.classList.contains('typing')) return picker.click();
-  if (!there) { stayFor(picker); return pickFrom(picker); }
+  // If the page is not there yet, the menu would be left floating: better not to move.
+  if (!sunk || Math.abs(whole.height - visualViewport.height - scrollY) > 2) { stayFor(picker); return picker.click(); }
   opening = true;
-  const until = async (done, most) => { const from = performance.now(); do await new Promise((ok) => setTimeout(ok, 16)); while (!done() && performance.now() - from < most); };
-  await until(() => visualViewport.offsetTop < 1, 200);      // the page is back in its place. Not together with the keyboard, or it would be seen
   document.activeElement?.blur();
-  await until(() => !root.classList.contains('typing'), 1200);
+  const from = performance.now();
+  do await new Promise((ok) => setTimeout(ok, 16)); while (root.classList.contains('typing') && performance.now() - from < 1200);
+  sinkPage(0);
   await new Promise((ok) => setTimeout(ok, 50));
   opening = false;
-  pickFrom(picker);
+  // Safari takes a late `click()` for one that nobody asked for; `showPicker()` is good for some seconds after the finger.
+  try { if (picker.isConnected) { picker.showPicker(); choosing = true; } } catch { }
 }
 // The other way: all stays where it is until something is chosen, or nothing is, and then it goes down gently.
 function stayFor(picker) {
@@ -124,7 +117,7 @@ function stayFor(picker) {
     over.abort();
     if (!still) return;
     still = false;
-    root.classList.add('easing');
+    if (!isApplePhone) root.classList.add('easing');
     fitScreen();
     setTimeout(() => root.classList.remove('easing'), 320);
   };
@@ -401,7 +394,11 @@ function leaveSearch() {
   fillList();
 }
 finder.typed.addEventListener('input', lookFor);
-for (const type of ['focus', 'blur']) finder.typed.addEventListener(type, () => fillList());
+finder.typed.addEventListener('focus', () => fillList());
+// What is touched takes the focus away before it gets the click. If the list were painted again right then, there would be nobody to get it.
+let pressing = false;
+for (const type of ['pointerdown', 'pointerup', 'pointercancel']) addEventListener(type, () => { pressing = type === 'pointerdown'; }, true);
+finder.typed.addEventListener('blur', () => { if (pressing) addEventListener('pointerup', () => setTimeout(fillList), { once: true }); else setTimeout(fillList); });
 finder.typed.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') leaveSearch();
   if (e.key === 'Enter' && !e.isComposing) root.querySelector('#chats .row')?.click();
@@ -712,6 +709,9 @@ function beside(layer, at) {
 // The strip casts a shadow of 4 under it, and a message one of 2: what is seen between them is the same above and below.
 const swift = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1;
 function lift(layer, what, strip, menu, byTouch) {
+  // With a keyboard, what iPhone calls the top of the screen may be out of sight, over it.
+  const { top: off } = layer.getBoundingClientRect();
+  if (off) Object.assign(layer.style, { top: `${-off}px`, bottom: `${off}px` });
   const [was, screen, around, mine] = [what.getBoundingClientRect(), root.getBoundingClientRect(), what.closest('.scroll'), !!what.closest('.mine')];
   const copy = what.cloneNode(true);
   copy.inert = true;
@@ -939,7 +939,6 @@ function chatView(sub) {
   const [chosen, taken] = [picker({ className: 'unseen' }), picker({ accept: 'image/*', capture: 'environment', hidden: true })];
   const tool = (label, look, onclick, ...paths) => h('button', { type: 'button', className: `btn icon tool ${look}`, 'aria-label': label, onclick }, icon(...paths));
   const clip = tool('Add a photo or a file', '', () => openMenuOf(chosen), 'M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6');
-  touchClip(clip, chosen);
   const camera = tool('Take a photo', 'camera', () => taken.click(), 'M4 7.5h3.6L9.2 5h5.6l1.6 2.5H20A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5z', 'M12 9.8a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7');
   const mic = tool('Record a voice message', 'mic', (e) => { if (e.detail) return; listen(); if (here.voice) here.voice.held = false; }, 'M12 3.5a2.8 2.8 0 0 0-2.8 2.8v5.4a2.8 2.8 0 0 0 5.6 0V6.3A2.8 2.8 0 0 0 12 3.5', 'M5.8 11.5a6.2 6.2 0 0 0 12.4 0', 'M12 17.7v3');
   const bin = tool('Discard', 'danger', () => hush(), 'M4.5 7h15', 'M9 7V4.5h6V7', 'M6.5 7l.9 12.5h9.2L17.5 7');

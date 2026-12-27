@@ -1038,6 +1038,13 @@ try {
   await zutano.until(`!!document.querySelector('.bar .who .chip')`, 'the conversation');
   await zutano.tap('Back');
   assert.equal(await zutano.js(`document.querySelector('.finder input').value`), '');
+  // Touching what was found takes the focus from the field, and still opens it at the first try.
+  await fulano.js(`(() => { const f = document.querySelector('.finder input'); f.focus(); f.value = 'meng'; f.dispatchEvent(new Event('input')); })()`);
+  await fulano.sees('Chats');
+  await wait(300);
+  const found = await fulano.js(`(() => { const r = document.querySelector('#chats .row').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) { await fulano.call('Input.dispatchMouseEvent', { type, ...found, button: 'left', clickCount: 1 }); await wait(60); }
+  await fulano.until(`!!document.querySelector('#talk')`, 'the chat, at the first touch');
   step('one box finds chats and people, and is left alone while the list changes');
 
   // iPhone's keyboard: the page stays as tall, and only this says how much of it can be seen.
@@ -1048,7 +1055,8 @@ try {
   await fulano.until(`document.querySelectorAll('#talk .bubble').length > 3`, 'the conversation');
   const layout = () => fulano.js(`(() => { const y = (q) => { const r = [...document.querySelectorAll(q)].at(-1).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; }; return { bar: y('.bar.chat'), talk: y('#talk'), last: y('#talk .bubble'), write: y('.write') }; })()`);
   const before = await layout();
-  await fulano.js(`Object.assign(visualViewport, { height: 420, offsetTop: 300 }); visualViewport.dispatchEvent(new Event('resize'))`);
+  // If iPhone pushed the page up all the same, for something else that is being written, the app goes where it can be seen.
+  await fulano.js(`document.activeElement.blur(); Object.assign(visualViewport, { height: 420, offsetTop: 300 }); visualViewport.dispatchEvent(new Event('resize'))`);
   await wait(400);
   const typing = await layout();
   assert.ok(typing.bar[0] >= 300 && typing.write[1] <= 720, `inside what can be seen: ${JSON.stringify(typing)}`);
@@ -1101,40 +1109,30 @@ try {
   // down. iPhone puts it next to the field for files, or where the finger was: a point of the page, that has to be where the clip ends up.
   await fulano.call('Page.setInterceptFileChooserDialog', { enabled: true });
   const menus = () => events.filter((e) => e.method === 'Page.fileChooserOpened').length;
-  // A finger on the clip. `told`: iPhone has moved the page by the time it is lifted.
-  const pressClip = (told, end = 'touchend') => fulano.js(`(async () => {
-    const [clip, pick, field] = ['[aria-label="Add a photo or a file"]', '.unseen', '.write textarea'].map((q) => document.querySelector(q));
+  // Once the keyboard is quiet the page is moved by as much as it takes, and the app with it, so that the finger is where the clip ends up.
+  const pressClip = () => fulano.js(`(async () => {
+    const [clip, pick, field, app] = ['[aria-label="Add a photo or a file"]', '.unseen', '.write textarea', '#app'].map((q) => document.querySelector(q));
     const at = () => { const r = clip.getBoundingClientRect(); return r.top + r.height / 2; };
     const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
-    const view = (now) => { Object.assign(visualViewport, now); visualViewport.dispatchEvent(new Event('resize')); };
-    const touch = (type) => { const t = new Touch({ identifier: 1, target: clip, clientX: 30, clientY: 400 }); return clip.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchstart' ? [t] : [], changedTouches: [t] })); };
-    field.focus({ preventScroll: true });
-    const top = at();
-    touch('touchstart');
-    const down = document.querySelector('#app').style.getPropertyValue('--down');
-    const lift = [scrollY, down, at() - parseFloat(down) - top];
-    if (${told}) view({ offsetTop: scrollY });
-    const finger = top + scrollY;
+    const page = () => [scrollY, app.classList.contains('sunk'), app.style.getPropertyValue('--down'), Math.round(app.getBoundingClientRect().top)].join();
+    const before = page(), finger = at() + scrollY;
     const open = pick.showPicker; let there;
-    pick.showPicker = function () { there = { scroll: scrollY, bar: document.querySelector('.foot').getBoundingClientRect().bottom, took: performance.now() - from }; open.call(this); };
-    field.addEventListener('blur', () => setTimeout(() => view({ height: 780, offsetTop: 0 }), 40), { once: true });
+    pick.showPicker = function () { there = { page: page(), took: performance.now() - from }; open.call(this); };
+    field.addEventListener('blur', () => setTimeout(() => { Object.assign(visualViewport, { height: 780, offsetTop: 0 }); visualViewport.dispatchEvent(new Event('resize')); }, 40), { once: true });
     const from = performance.now();
-    const goes = touch('${end}');
-    setTimeout(() => view({ offsetTop: 0 }), 30);
+    clip.click();
     while (!there && performance.now() - from < 600) await wait(10);
     await wait(500);
     pick.showPicker = open;
-    return { ...there, lift, goes, finger, end: at(), left: [scrollY, document.body.style.height, document.querySelector('#app').style.getPropertyValue('--down')].join() };
+    return { ...there, before, finger, end: at(), after: page() };
   })()`);
-  const opened = await pressClip(true);
+  await fulano.js(`document.querySelector('.write textarea').focus({ preventScroll: true })`);
+  await wait(250);
+  const opened = await pressClip();
   assert.equal(menus(), 1);
-  assert.deepEqual([opened.lift, opened.goes, opened.left, opened.scroll], [[360, '360px', 0], false, '0,,0px', 0], 'moving the page is not seen, and it goes back to its place');
+  assert.deepEqual([opened.before, opened.page, opened.after], ['360,true,360px,0', '0,false,0px,0', '0,false,0px,0'], 'the page moves and comes back, and what is seen does not');
   assert.ok(Math.abs(opened.finger - opened.end) < 30, `the menu comes out at the clip: ${JSON.stringify(opened)}`);
   assert.ok(opened.took > 50 && opened.took < 220, `on the way, for the menu to be there when the bar gets down: ${opened.took}`);
-  // The finger slid away: the page goes back, and nothing opens.
-  await height(420); await wait(500);
-  const slid = await pressClip(true, 'touchcancel');
-  assert.deepEqual([menus(), slid.left, (await layout()).write[1]], [1, '0,,0px', 420]);
   await height(780); await wait(500);
   // If the page had not moved yet, the menu would be left floating: then the bar stays under it until something is chosen, or not.
   await height(420);
@@ -1142,9 +1140,10 @@ try {
   const up = await layout();
   const unseen = await fulano.js(`(() => { const [a, b] = ['.unseen', '.slot button'].map((q) => document.querySelector(q).getBoundingClientRect()); return [a.x - b.x, a.y - b.y, a.width - b.width].map(Math.round); })()`);
   assert.deepEqual(unseen, [0, 0, 0]);      // iPhone puts its menu where this is
-  const soon = await pressClip(false);
+  await fulano.js(`document.activeElement.blur()`);
+  await height(780); await wait(500); await height(420); await wait(500);      // nobody is writing, and the page stays
+  await fulano.tap('Add a photo or a file');
   assert.equal(menus(), 2);
-  assert.equal(soon.bar, 420);
   await height(780);
   await wait(150);
   assert.deepEqual((await layout()).write, up.write);

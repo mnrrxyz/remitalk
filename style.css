@@ -13,11 +13,12 @@ body { background: var(--back); color: var(--ink); font: 15px/20px var(--type); 
   position: fixed; top: 0; left: 0; right: 0; height: var(--tall, 100dvh); transform: translateY(var(--down, 0)); display: grid; gap: 14px; margin: 0 auto; max-width: 1000px;
   padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
 }
+#app.sunk { position: absolute; }
 #app.typing { padding-bottom: 12px; }
 #app.alone { place-items: center; }
 #app.alone .win { width: min(100%, 363px); height: auto; max-height: 100%; overflow-y: auto; }      /* 320 inside, like RemiliaNET's button */
-@media (min-width: 760px) { .bar.chat { padding-left: 14px; } .bar.chat > .icon { display: none; } #app.two { grid-template-columns: 310px minmax(0, 1fr); padding: 26px 22px 34px; } }
-@media (max-width: 759px) { #app.two > .win:first-child:not(:last-child) { display: none; } }
+@media (min-width: 760px) and (min-device-width: 500px) { .bar.chat { padding-left: 14px; } .bar.chat > .icon { display: none; } #app.two { grid-template-columns: 310px minmax(0, 1fr); padding: 26px 22px 34px; } }
+@media (max-width: 759px), (max-device-width: 499px) { #app.two > .win:first-child:not(:last-child) { display: none; } }
 
 .win { min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 3px rgb(0 0 0 / .14); overflow: hidden; }
 .bar { flex: none; display: flex; align-items: center; gap: 9px; min-height: 46px; padding: 6px 8px 6px 14px; background: var(--bar); border-bottom: 1.5px solid var(--line); font-size: 16px; }
@@ -184,7 +185,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 /* On a phone, what fills the screen goes from edge to edge: the list, a conversation, the settings. The bar reaches the top,
    behind the clock. iPhone fades whatever is up there into the colour of the page, so the page is the colour of the bar.
    Getting in is a notice with a button, and stays in a window. */
-@media (max-width: 759px) {
+@media (max-width: 759px), (max-device-width: 499px) {
   body:has(#app.two), #app.two { background: var(--bar); }
   #app.two, #app.two.typing { padding: 0; gap: 0; max-width: none; }
   .two .win { border: 0; border-radius: 0; box-shadow: none; }
@@ -202,3 +203,10 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
   .bar + .write, .typing .write { padding-bottom: 9px; }      /* the search field, or the keyboard is there */
   .shut { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 }
+/* A finger is not a mouse: what it was over is not chosen, and there is no key to say where one is. */
+@media (hover: none) and (pointer: coarse) {
+  .menu button:hover:not(:active) { background: none; }
+  dialog button:focus-visible { outline: none; }
+}
+/* On its side and with the keyboard there is only room for the field. */
+@media (max-height: 499px) and (max-device-width: 499px) { .typing .bar.chat { display: none; } .typing .write .field { max-height: 62px; } }
