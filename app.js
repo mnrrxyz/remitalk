@@ -1004,7 +1004,7 @@ function chatView(sub) {
       const [own, next] = [m.from === mine, all[i + 1]];
       const thing = brings(m.content) && thingOf(m);
       // What did not go says so under it; a photo, on top of itself.
-      const again = m.failed && m.content.type === 'photo' && h('button', { type: 'button', className: 'again', onclick: () => deliver(m) }, icon('M19 12a7 7 0 1 1-2.1-5', 'M17.5 3.5v4h-4'), 'Retry');
+      const again = m.failed && m.content.type === 'photo' && h('button', { type: 'button', className: 'btn again', onclick: () => deliver(m) }, icon('M19 12a7 7 0 1 1-2.1-5', 'M17.5 3.5v4h-4'), 'Retry');
       const bubble = () => (thing ? h('div', { className: `bubble ${m.content.type}`, tabIndex: 0 }, again ? h('div', { className: 'unsent' }, thing.show(false), again) : thing.show(here.shy && !own), m.content.text && h('div', { className: 'words-of' }, linked(m.content.text)))
         : h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? linked(m.content.text) : gist(m)));
       const { to } = m.content ?? {};
