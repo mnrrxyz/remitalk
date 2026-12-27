@@ -792,6 +792,21 @@ try {
     await fulano.sees('Files can be up to 10 MB.');
     await fulano.tap('OK');
     await fulano.until(`!document.querySelector('.sending')`, 'sent');
+    // A photo that did not go says so on top of itself, and one touch sends it.
+    const said = events.length;
+    await fulano.js(`(() => { window.wire = WebSocket; window.WebSocket = function () { const s = { readyState: 3, send() {}, close() {} }; setTimeout(() => s.onclose?.(), 10); return s; }; lines.forEach((l) => { l.onclose(); l.close(); }); })()`);
+    await pick(fulano, 1200, 1600, '#b9a2e0');
+    await fulano.until(`!document.querySelector('.send').disabled`, 'ready');
+    await fulano.tap('Send');
+    await fulano.until(`!!document.querySelector('.bubble.photo .again')`, 'said on the photo');
+    assert.equal(await fulano.js(`document.body.innerText.includes('Not sent')`), false);
+    await wait(300);
+    await fulano.shot('36b-photo-not-sent');
+    await fulano.js(`window.WebSocket = wire`);
+    await fulano.js(`document.querySelector('.again').click()`);
+    await fulano.until(`!document.querySelector('.again') && !document.querySelector('.sending')`, 'gone out');
+    // What the app was asking when the line was pulled from under it is left unanswered, and says so.
+    for (let i = events.length - 1; i >= said; i--) if (/^Error: (No connection|Log in first)/.test(events[i].params?.exceptionDetails?.exception?.description)) events.splice(i, 1);
     await fulano.tap('Back');
     step('a photo goes with nothing on it but the picture, opens by itself, and has its menu; a file goes as it is');
   }
@@ -1037,7 +1052,7 @@ try {
   const layout = () => fulano.js(`(() => { const y = (q) => { const r = [...document.querySelectorAll(q)].at(-1).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; }; return { bar: y('.bar.chat'), talk: y('#talk'), last: y('#talk .bubble'), write: y('.write') }; })()`);
   const before = await layout();
   await fulano.js(`Object.assign(visualViewport, { height: 420, offsetTop: 300 }); visualViewport.dispatchEvent(new Event('resize'))`);
-  await wait(150);
+  await wait(400);
   const typing = await layout();
   assert.ok(typing.bar[0] >= 300 && typing.write[1] <= 720, `inside what can be seen: ${JSON.stringify(typing)}`);
   assert.equal(typing.bar[1] - typing.bar[0], before.bar[1] - before.bar[0]);
@@ -1096,6 +1111,40 @@ try {
   const kept = range((await slide(`document.activeElement.blur();`)).map(([,, read]) => read));
   assert.ok(kept[1] - kept[0] < 40, `what is being read: ${kept}`);
   assert.equal(await fulano.js(`document.querySelector('#app').className`), 'two');
+  await fulano.js(`document.querySelector('#talk').scrollTop = 1e6`);
+  // The other way: iPhone says at once where the page will be, and takes it there with the keyboard, this much left every frame.
+  const coming = () => fulano.js(`(async () => {
+    const left = [.99, .9, .79, .67, .54, .41, .29, .19, .11, .05, .01, 0];
+    const [bar, talk] = ['.bar.chat', '#talk'].map((q) => document.querySelector(q));
+    const frame = () => new Promise((ok) => requestAnimationFrame(ok));
+    const from = await frame(), film = [];
+    Object.assign(visualViewport, { height: 420, offsetTop: 360 }); visualViewport.dispatchEvent(new Event('resize'));
+    for (let now = from; now - from < 420;) {
+      now = await frame();
+      const i = Math.max(0, (now - from) / 16.67), [a, b] = [Math.floor(i), Math.floor(i) + 1].map((k) => left[Math.min(k, left.length - 1)]);
+      const onScreen = 360 * (a + (b - a) * (i % 1));      // how far down the whole page still is
+      const r = bar.getBoundingClientRect();
+      film.push([r.top - 360 + onScreen, talk.getBoundingClientRect().top - r.bottom].map(Math.round));
+    }
+    return film;
+  })()`);
+  await height(780);
+  await wait(200);
+  for (const further of [0, 250]) {
+    await fulano.js(`document.querySelector('#talk').scrollTop = 1e6`);
+    await wait(100);
+    await fulano.js(`document.querySelector('#talk').scrollTop -= ${further}`);
+    await wait(150);
+    const up = await coming();
+    const [a, z] = range(up.map(([top]) => top));
+    assert.ok(a > -60 && z < 60, `who it is stays at the top when the keyboard comes: ${up.map(([top]) => top)}`);
+    assert.ok(up.every(([, gap]) => gap <= 1), `and there is no gap under it: ${up.map(([, gap]) => gap)}`);
+    await wait(100);
+    assert.equal(await fulano.js(`document.querySelector('#talk').style.cssText + document.querySelector('.rising')`), 'null');
+    if (!further) assert.ok(await fulano.js(below) < 2, 'the last message is in sight');
+    await height(780);
+    await wait(500);
+  }
   await fulano.js(`document.querySelector('#talk').scrollTop = 1e6`);
   // With the page pushed up by another amount, the menu would be left floating: then the bar stays under it until something is chosen, or not.
   await height(420);

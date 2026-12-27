@@ -849,9 +849,12 @@ export class Client extends EventTarget {
     return (await this.ask('devices')).map(({ id, here }) => ({ id, here, name: notes[id]?.name ?? '', day: notes[id]?.day ?? '' }))
       .sort((a, b) => b.here - a.here || !!b.name - !!a.name || (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
   }
-  // Logs out one of this person's other devices, or all of them. Nothing rings on them any more. All of them takes the passkey, or
+  // Logs out one of this person's other devices, or all of them. Nothing rings on them any more. It takes the passkey, or
   // the backup key: otherwise, whoever picks up one device could leave its owner without the rest.
-  async forget(device) { return this.forgetThese([device], { device }); }
+  async forget(device, typed) {
+    await this.prove(typed);
+    return this.forgetThese([device], { device });
+  }
   async forgetOthers(typed) {
     await this.prove(typed);
     const { id } = await this.store.get('device');
@@ -871,8 +874,9 @@ export class Client extends EventTarget {
     await this.ask('forget', { device: id });
     await this.forgetEverything();
   }
-  // The other people keep the conversations. What was only this person's goes.
-  async leave() {
+  // The other people keep the conversations. What was only this person's goes. It takes the passkey, or the backup key.
+  async leave(typed) {
+    await this.prove(typed);
     if (await this.where() === 'ready') {
       await this.talk();
       await this.unhook();

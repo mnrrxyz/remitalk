@@ -26,11 +26,14 @@ let still = false;
 function fitScreen() {
   const { height, offsetTop } = visualViewport;
   const typing = document.documentElement.clientHeight - height > 120;
-  if (!typing && root.classList.contains('typing')) keepTop(parseFloat(root.style.getPropertyValue('--down')));
+  const down = parseFloat(root.style.getPropertyValue('--down')) || 0;
+  if (!typing && root.classList.contains('typing')) keepTop(down);
+  const rising = typing && !still && !down && offsetTop > 60 && meetTop(offsetTop);
   if (still) return root.style.setProperty('--down', `${typing ? offsetTop : 0}px`);      // still to the eye: the page itself may move
   root.style.setProperty('--tall', `${height}px`);
   root.style.setProperty('--down', `${typing ? offsetTop : 0}px`);      // some iPhones forget to put it back to 0
   root.classList.toggle('typing', typing);
+  if (rising) rising();
 }
 for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, fitScreen);
 // When the keyboard goes, iPhone says at once that the page is back in its place, but takes it there little by little. What is at the bottom
@@ -50,6 +53,28 @@ function keepTop(pushed) {
     return back.finished;
   });
   Promise.all(all).catch(() => {}).then(() => root.classList.remove('settling'));
+}
+// When the keyboard comes it is the other way round: iPhone says at once where the page will be, and the app is put there, but the page is
+// still on its way up with the keyboard: what is at the top would show up low and climb. How much is left every frame, taken from a video.
+const rise = [.99, .9, .79, .67, .54, .41, .29, .19, .11, .05, .01, 0];
+// It looks before the app gets its new height, and gives back what to do after.
+function meetTop(pushed) {
+  const [bar, talk] = ['.bar.chat', '#talk'].map((part) => root.querySelector(part));
+  if (!bar || !isApplePhone || matchMedia('(min-width: 760px)').matches) return null;
+  const reading = talk.scrollHeight - talk.scrollTop - talk.clientHeight >= 40;
+  return () => {
+    // While the bar climbs, the conversation is taller by what the bar has to go up, so that there is no gap under it. Whoever is at the end
+    // gets it at the top, and the messages come up with the keyboard; whoever is further up gets it at the bottom, and they stay put.
+    const win = talk.closest('.win');
+    win.classList.add('rising');
+    talk.style[reading ? 'marginBottom' : 'marginTop'] = `${-pushed}px`;
+    const all = [bar, reading && talk].filter(Boolean).map((part) => {
+      const up = part.animate(rise.map((left) => ({ transform: `translateY(${-left * pushed}px)` })), { duration: (rise.length - 1) * 1000 / 60, fill: 'backwards' });
+      up.startTime = document.timeline.currentTime;
+      return up.finished;
+    });
+    Promise.all(all).catch(() => {}).then(() => { win.classList.remove('rising'); talk.style.marginTop = talk.style.marginBottom = ''; });
+  };
 }
 const screenIs = (kind) => { root.className = kind; still = false; fitScreen(); };
 // iPhone puts its menu for choosing files where the finger was, or next to `picker`, and takes the keyboard away as soon as the menu is there:
@@ -182,11 +207,11 @@ function ask(title, text, action, run, more = 'danger', field, link) {
     button(action, act(async () => { await run(); close(); }, wrong), { className: `btn ${more}` })), link);
 }
 // The same, for what takes the passkey. `run` gets what was typed, if it was the backup key.
-function askWithKey(title, action, run) {
+function askWithKey(title, action, run, text = '') {
   const [passkey, backup] = ['passkey', 'backup'].map((way) => state.ways.includes(way));
   const typed = keyField({ placeholder: 'Backup key', hidden: passkey });
   const instead = passkey && backup && h('button', { type: 'button', className: 'link', onclick: () => { typed.hidden = false; instead.remove(); typed.focus(); } }, 'Use backup key');
-  ask(title, '', action, () => run(typed.hidden ? undefined : typed.value), 'danger', typed, instead);
+  ask(title, text, action, () => run(typed.hidden ? undefined : typed.value), 'danger', typed, instead);
 }
 function tell(title, ...text) { const close = open(h('h2', {}, title), text.map((t) => (typeof t === 'string' ? h('p', {}, t) : t)), h('div', { className: 'two-buttons' }, button('OK', () => close()))); }
 // One of a few. The one in use has a mark.
@@ -565,7 +590,7 @@ const views = {
         h('a', { className: 'opt goes', href: 'https://github.com/mnrrxyz/remitalk#readme', target: '_blank', rel: 'noopener noreferrer' }, h('span', {}, 'About RemiTalk'))),
       lines(
         line('Log out', { run: () => ask('Log out?', 'You’ll need your passkey or your backup key to read your messages here again.', 'Log out', async () => { await client.logOut(); state.view = { name: 'list' }; show(); }) }),
-        line('Delete account', { look: 'danger', run: () => ask('Delete your account?', 'This can’t be undone. The people you wrote to will still have those chats.', 'Delete', async () => { await client.leave(); state.view = { name: 'list' }; show(); }) })));
+        line('Delete account', { look: 'danger', run: () => askWithKey('Delete your account?', 'Delete', async (typed) => { await client.leave(typed); state.view = { name: 'list' }; show(); }, 'This can’t be undone. The people you wrote to will still have those chats.') })));
     const from = () => end.from.replaceChildren(client.only ? 'Friends' : 'Everyone');
     from();
     const say = (where, what) => what().then((text) => where.replaceChildren(text), () => {});
@@ -584,7 +609,7 @@ const views = {
         heading('This device'),
         lines(h('div', { className: 'opt' }, h('span', {}, mine.name))),
         others.length > 0 && [heading('Other devices'), lines(others.map((d) => line(d.name || 'Unknown device', { look: 'goes', under: d.name && lastUsed(d.day),
-          run: () => ask(d.name ? `Log out ${d.name}?` : 'Log out this device?', d.name ? '' : 'If you don’t recognize it, someone else may be in your account.', 'Log out', async () => { await client.forget(d.id); draw(); }) }))),
+          run: () => askWithKey(d.name ? `Log out ${d.name}?` : 'Log out this device?', 'Log out', async (typed) => { await client.forget(d.id, typed); draw(); }, d.name ? '' : 'If you don’t recognize it, someone else may be in your account.') }))),
           h('button', { type: 'button', className: 'apart danger', onclick: () => askWithKey('Log out all other devices?', 'Log out', async (typed) => { await client.forgetOthers(typed); draw(); }) }, 'Log out all other devices')],
       ];
     });
@@ -978,7 +1003,9 @@ function chatView(sub) {
       if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing'));
       const [own, next] = [m.from === mine, all[i + 1]];
       const thing = brings(m.content) && thingOf(m);
-      const bubble = () => (thing ? h('div', { className: `bubble ${m.content.type}`, tabIndex: 0 }, thing.show(here.shy && !own), m.content.text && h('div', { className: 'words-of' }, linked(m.content.text)))
+      // What did not go says so under it; a photo, on top of itself.
+      const again = m.failed && m.content.type === 'photo' && h('button', { type: 'button', className: 'again', onclick: () => deliver(m) }, icon('M19 12a7 7 0 1 1-2.1-5', 'M17.5 3.5v4h-4'), 'Retry');
+      const bubble = () => (thing ? h('div', { className: `bubble ${m.content.type}`, tabIndex: 0 }, again ? h('div', { className: 'unsent' }, thing.show(false), again) : thing.show(here.shy && !own), m.content.text && h('div', { className: 'words-of' }, linked(m.content.text)))
         : h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? linked(m.content.text) : gist(m)));
       const { to } = m.content ?? {};
       if (to) parts.push(quote(quoted(to), () => show(to), own ? 'mine' : ''));
@@ -991,7 +1018,7 @@ function chatView(sub) {
             own && m.seq && item('Delete', () => ask('Delete this message?', `It will be deleted for you and ${nameOf(here.who)}.`, 'Delete', async () => { await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger' }),
           ]), () => canReact(m) && strip(m))), !m.deleted && chips(m, own));
       if (m.failed) {
-        parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'Not sent · Retry')));
+        if (!again) parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'Not sent · Retry')));
         if (m.reason) parts.push(h('div', { className: 'told wrong' }, m.reason));
       } else if (m.when && (!next || next.from !== m.from || !next.seq !== !m.seq || clock(next.when) !== clock(m.when))) {
         // A little clock until it is sent, and then the time. If it is quick, as it almost always is, the clock is never seen.

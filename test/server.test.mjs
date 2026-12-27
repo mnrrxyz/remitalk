@@ -539,6 +539,24 @@ given('logging out all the other devices leaves this one, and nothing rings on t
   assert.equal((await b.devices()).length, 1);      // nobody else's
 });
 
+given('logging out one device, and deleting the account, take the passkey or the backup key too', async (w) => {
+  const a = await w.join('fulano');
+  await a.addBackupKey();
+  await elsewhere(w, a, 'fulano');
+  const { id } = (await a.devices()).find((d) => !d.here);
+  const use = a.keys.use;
+  const cancelled = Object.assign(new Error('cancelled'), { name: 'NotAllowedError' });
+  a.keys.use = async () => { throw cancelled; };
+  await assert.rejects(a.forget(id), cancelled);
+  await assert.rejects(a.leave(), cancelled);
+  await assert.rejects(a.leave(makeBackupKey()), /not the backup key/);
+  await calm();
+  assert.equal((await a.devices()).length, 2);      // nothing happened
+  a.keys.use = use;
+  await a.forget(id);
+  assert.equal((await a.devices()).length, 1);
+});
+
 given('logging out all the other devices takes the passkey, or the backup key', async (w) => {
   const a = await w.join('fulano');
   const backup = await a.addBackupKey();
