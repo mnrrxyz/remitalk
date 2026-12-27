@@ -43,6 +43,26 @@ function h(tag, props = {}, ...children) {
 function real(children) { return children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false); }
 const fill = (element, ...children) => element.replaceChildren(...real(children));
 const button = (text, onclick, more = {}) => h('button', { type: 'button', className: 'btn', onclick, ...more }, text);
+// What is worth feeling under the finger: a choice in a menu, a switch, a poke, a new friend. Not what is done all the time.
+// Android vibrates whenever it is asked. iPhone only when a finger is lifted off one of its own switches, so there is one on top, that
+// nobody sees. It takes a finger that slid away for a tap: that one does not go through. If one day it does not vibrate, the rest works.
+const buzz = (ms) => navigator.vibrate?.(ms);
+const hasSwitch = isApplePhone && 'switch' in HTMLInputElement.prototype;
+function felt(control) {
+  control.addEventListener('click', () => buzz(12));
+  if (!hasSwitch) return control;
+  let from;
+  let slid = false;
+  const at = (e) => ({ x: e.touches[0].clientX, y: e.touches[0].clientY });
+  const over = h('input', { type: 'checkbox', className: 'over', tabIndex: -1, 'aria-hidden': 'true' });
+  over.switch = true;
+  over.addEventListener('touchstart', (e) => { from = at(e); slid = false; }, { passive: true });
+  over.addEventListener('touchmove', (e) => { const now = at(e); slid ||= Math.hypot(now.x - from.x, now.y - from.y) > 9; }, { passive: true });
+  over.addEventListener('click', (e) => { if (slid) e.stopPropagation(); slid = false; });
+  control.classList.add('felt');
+  control.append(over);
+  return control;
+}
 // RemiliaNET's own button, as its guide asks: docs.remilia.net/brand/login-button. The label and the mark stay as shipped.
 const loginButton = (onclick, size = 'remilia-login--block remilia-login--logo-center') => h('button', { type: 'button', className: `remilia-login remilia-login--spin ${size}`, onclick },
   h('img', { className: 'remilia-login__mark', src: '/brand/mark/remilianet-mark.svg', alt: '' }), h('span', { className: 'remilia-login__label' }, 'Log in with RemiliaNET'));
@@ -396,7 +416,7 @@ const line = (text, { to, run, end, under, look = '' }) => h('button', { type: '
 function toggle(text, now, run) {
   const flip = async () => { const on = it.ariaChecked !== 'true'; it.ariaChecked = String(on); try { await run(on); } catch (error) { it.ariaChecked = String(!on); throw error; } };
   const it = line(text, { end: h('i', { className: 'switch' }, h('i')), run: act(flip) });
-  return Object.assign(it, { role: 'switch', ariaChecked: String(now) });
+  return felt(Object.assign(it, { role: 'switch', ariaChecked: String(now) }));
 }
 const lines = (...all) => h('div', { className: 'opts' }, all);
 const heading = (text) => h('h2', { className: 'heading' }, text);
@@ -418,7 +438,7 @@ function lastUsed(date) {
 // Under someone's name: whether they are a friend, and what one can do about it.
 function friendship(sub) {
   const f = client.friends.of(sub) ?? { friend: client.isFriend(sub) };
-  const does = (text, what, off) => h('button', { type: 'button', className: 'btn', disabled: !!off, onclick: act(() => withFriends({ what, sub })) }, text);
+  const does = (text, what, off) => { const b = button(text, act(() => withFriends({ what, sub })), { disabled: !!off }); return !off && ['poke', 'accept'].includes(what) ? felt(b) : b; };
   // Always two places of the same size, whatever they say.
   return h('div', { className: 'friendship' }, !f.friend && f.from ? [does('Accept request', 'accept'), does('Decline', 'decline')]
     : [f.friend ? h('span', { className: 'tag' }, 'Friends') : does(f.to ? 'Requested' : 'Add friend', 'add', f.to), f.poke > Date.now() ? does('Poked', 'poke', true) : does('Poke', 'poke')]);
@@ -533,7 +553,7 @@ async function exportChats(subs) {
 }
 
 // --- the menu of a message or of a chat: right click, or press and hold
-const item = (text, onclick, more) => h('button', { type: 'button', role: 'menuitem', onclick: (event) => { closeMenu(); onclick(event); }, ...more }, text);
+const item = (text, onclick, more) => felt(h('button', { type: 'button', role: 'menuitem', onclick: (event) => { closeMenu(); onclick(event); }, ...more }, text));
 let closeMenu = () => {};
 function openMenu(bubble, at, items, byTouch) {
   closeMenu();
@@ -574,7 +594,7 @@ function holdable(bubble, items) {
   bubble.addEventListener('touchstart', (e) => {
     if (e.touches.length > 1) return stop();
     from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-    timer = setTimeout(() => { navigator.vibrate?.(8); openMenu(bubble, from, items(), true); }, HOLD);
+    timer = setTimeout(() => { buzz(18); openMenu(bubble, from, items(), true); }, HOLD);
   }, { passive: true });
   bubble.addEventListener('touchmove', (e) => { if (Math.hypot(e.touches[0].clientX - from.x, e.touches[0].clientY - from.y) > 9) stop(); }, { passive: true });
   bubble.addEventListener('touchend', (e) => { stop(); if (bubble.classList.contains('held')) e.preventDefault(); });

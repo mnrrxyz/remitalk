@@ -18,7 +18,7 @@ let next = 0;
 let socket;
 const waiting = new Map();
 const events = [];
-const send = (method, params = {}, sessionId) => new Promise((ok, fail) => { waiting.set(++next, { ok, fail, method }); socket.send(JSON.stringify({ id: next, method, params, sessionId })); });
+const send = (method, params = {}, sessionId) => new Promise((ok, fail) => { setTimeout(() => fail(new Error(`${method} never answered`)), 20_000).unref(); waiting.set(++next, { ok, fail, method }); socket.send(JSON.stringify({ id: next, method, params, sessionId })); });
 
 async function person(handle, { context, keys = true } = {}) {
   const { browserContextId } = context ?? await send('Target.createBrowserContext');
@@ -618,11 +618,15 @@ try {
   assert.equal(await places(zutano), still);
   assert.deepEqual(await zutano.js(`[...document.querySelectorAll('.friendship .btn')].filter((b) => b.scrollWidth > b.clientWidth).length`), 0);
   await zutano.shot('43-asked');
+  // An Android that writes down when it is asked to vibrate.
+  const android = `(() => { window.felt = []; Object.defineProperty(navigator, 'vibrate', { configurable: true, value: (ms) => felt.push(ms) }); })()`;
+  await zutano.js(android);
   await zutano.tap('Accept request');
   await zutano.sees('Friends');
   assert.equal(await places(zutano), still);
   await zutano.tap('Poke');
   await zutano.sees('Poked');
+  assert.deepEqual(await zutano.js('felt'), [12, 12]);
   assert.equal(await places(zutano), still);
   await zutano.shot('44-friends');
   await fulano.visit();
@@ -665,6 +669,59 @@ try {
   await zutano.sees('You: now i do');
   assert.doesNotMatch(await zutano.text(), /Message requests/);
   step('messages from people who are not friends wait apart, and can be let in');
+
+  {
+    const at = (sel) => fulano.js(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    const felt = () => fulano.js('felt.splice(0)');
+    const hold = async () => { await fulano.touch('touchStart', await at('.row')); await fulano.until(`!!document.querySelector('.menu')`, 'the menu'); await fulano.touch('touchEnd'); };
+    await fulano.js(android);
+    await hold();
+    assert.deepEqual(await felt(), [18]);
+    await fulano.tap('Mark as unread');
+    await fulano.until(`!!document.querySelector('.row .num')`, 'the mark');
+    assert.deepEqual(await felt(), [12]);
+    await fulano.tapRow('Mengana');
+    await fulano.say('nothing to feel here');
+    await fulano.js(`document.querySelector('.bar .who').click()`);
+    await fulano.sees('Safety code');
+    assert.deepEqual(await felt(), []);
+    await fulano.line('Mute');
+    await fulano.until(`!!document.querySelector('.row.muted') && !document.querySelector('[role=switch]').disabled`, 'muted');
+    assert.deepEqual(await felt(), [12]);
+
+    // iPhone: one of its own switches is on top, and the finger lands on it. Chrome has none, and only sees that all goes through once.
+    const agent = await fulano.js('navigator.userAgent');
+    const { identifier } = await fulano.call('Page.addScriptToEvaluateOnNewDocument', { source: `HTMLInputElement.prototype.switch = false` });
+    await fulano.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Mobile/15E148 Safari/604.1' });
+    await fulano.visit();
+    const top = (sel) => fulano.js(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return [e.className, e.switch, e.closest('button')?.textContent]; })()`);
+    const tap = async (sel) => { const spot = await at(sel); await fulano.mouse('mousePressed', spot, 'left'); await fulano.mouse('mouseReleased', spot, 'left'); };
+    await hold();
+    assert.deepEqual(await fulano.js(`[...document.querySelectorAll('.menu button')].map((b) => [b.textContent, !!b.querySelector('.over')])`), [['Mark as unread', true], ['Unmute', true], ['Delete', true]]);
+    assert.deepEqual(await top('.menu button:nth-child(2)'), ['over', true, 'Unmute']);
+    await tap('.menu button:nth-child(2)');
+    await fulano.until(`!document.querySelector('.row.muted') && !document.querySelector('.menu')`, 'not muted');
+    await fulano.tapRow('Mengana');
+    await fulano.js(`document.querySelector('.bar .who').click()`);
+    await fulano.sees('Poke');
+    await wait(300);
+    assert.deepEqual(await fulano.js(`[...document.querySelectorAll('.friendship .btn')].map((b) => [b.textContent, !!b.querySelector('.over')])`), [['Add friend', false], ['Poke', true]]);
+    assert.deepEqual(await top('.switch'), ['over', true, 'Mute']);
+    await tap('.switch');
+    await fulano.until(`document.querySelector('[role=switch]').ariaChecked === 'true' && !!document.querySelector('.row.muted')`, 'muted, once');
+    // iPhone takes a finger that slid away for a tap.
+    await fulano.js(`(() => { const over = document.querySelector('.friendship .over'); const touch = (type, x) => { const e = new Event(type, { bubbles: true }); e.touches = [{ clientX: x, clientY: 300 }]; over.dispatchEvent(e); }; touch('touchstart', 200); touch('touchmove', 240); over.click(); })()`);
+    await wait(200);
+    assert.deepEqual(await fulano.js(`document.querySelector('.friendship').textContent`), 'Add friendPoke');
+    await tap('.friendship .felt');
+    await fulano.sees('Poked');
+    assert.equal(await fulano.js(`!!document.querySelector('.friendship .over')`), false);      // it was done: nothing to feel
+    await fulano.shot('49-felt');
+    await fulano.call('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    await fulano.call('Emulation.setUserAgentOverride', { userAgent: agent });
+    await fulano.visit();
+    step('a choice in a menu, a switch, a poke and a new friend are felt, and a finger that slid away does nothing');
+  }
 
   // One box finds one's chats and everyone else here, and keeps what is being typed while the list changes.
   await zutano.js(`document.querySelector('.finder input').focus()`);
