@@ -625,6 +625,7 @@ try {
     for (let was = ''; was !== JSON.stringify(spot = await where()); await wait(250)) was = JSON.stringify(spot);
     await lost.call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot });
     await lost.until(`!!document.querySelector('.tools .strip')`, 'the strip, by itself');
+    assert.equal(await lost.js(`document.querySelectorAll('.tools button').length`), 6);      // to react and nothing else: answering is in the menu
     // Taking a picture moves Chrome's mouse away: meanwhile the page does not hear of it.
     await lost.js(`(() => { window.still = new AbortController(); for (const k of ['pointerover', 'pointerleave']) addEventListener(k, (e) => e.stopImmediatePropagation(), { capture: true, signal: still.signal }); })()`);
     await lost.shot('30-hover');

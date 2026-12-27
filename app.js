@@ -671,7 +671,7 @@ function chatView(sub) {
   }
   const strip = (m, wrap = (b) => b) => h('div', { className: 'strip', role: 'group', 'aria-label': 'React' }, REACTIONS.map((emoji) => wrap(h('button', { type: 'button', 'aria-label': `React with ${emoji}`, 'aria-pressed': String(reactions(m).mine === emoji), onclick: () => { closeMenu(); react(m, emoji); } }, h('span', {}, emoji)))));
   const canReact = (m) => m.seq && !m.deleted && !foot.hidden;
-  // With a mouse, the strip comes when it is over a message, with the answer next to it, and stays if more is painted meanwhile.
+  // With a mouse, the strip comes when it is over a message, and stays if more is painted meanwhile.
   // With a finger, it is on top of the menu. `over`: the message the mouse is on.
   function hover(id) {
     if (id === here.over) return;
@@ -681,7 +681,7 @@ function chatView(sub) {
   }
   function tools() {
     const m = here.over && here.messages.find((x) => x.id === here.over);
-    if (m && canReact(m)) talk.querySelector(`[data-id="${m.id}"]`)?.append(h('div', { className: 'tools' }, strip(m), h('button', { type: 'button', 'aria-label': 'Reply', onclick: () => answer(m) }, icon('M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7L7.5 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z'))));
+    if (m && canReact(m)) talk.querySelector(`[data-id="${m.id}"]`)?.append(h('div', { className: 'tools' }, strip(m)));
   }
   talk.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') hover(e.target.closest('.said')?.dataset.id ?? null); });
   talk.addEventListener('pointerleave', () => hover(null));
