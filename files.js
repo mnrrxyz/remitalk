@@ -1,0 +1,57 @@
+// What does not fit in a message: photos, voices and files. Each one is locked with a key of its own, in parts of one size. The key goes
+// inside the message; the server keeps the parts and has no way to open them.
+
+import { fromB64, must, random, sha256, toB64, utf8 } from './bytes.js';
+
+const [PART, MOST] = [98_304, 107];      // bytes of a part, and parts
+export const LARGEST = 10 * 2 ** 20;
+
+// The first four bytes say how long it is, and the rest is filled up: the server sees how many parts there are and nothing else.
+const about = (file, part, parts) => utf8(`remitalk/v1/file|${file}|${part}|${parts}`);
+export async function pack(bytes, more) {
+  must(bytes.length <= LARGEST, 'This file is too large.');
+  const [file, key] = [toB64(random(16)), random()];
+  const parts = Math.ceil((bytes.length + 4) / PART);
+  const all = new Uint8Array(parts * PART);
+  new DataView(all.buffer).setUint32(0, bytes.length);
+  all.set(bytes, 4);
+  const lock = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
+  const locked = await Promise.all(Array.from({ length: parts }, async (_, i) => {
+    const iv = random(12);
+    return toB64(new Uint8Array([...iv, ...new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: about(file, i, parts) }, lock, all.subarray(i * PART, (i + 1) * PART)))]));
+  }));
+  return { said: { ...more, file, key: toB64(key), parts, sum: await sha256(bytes) }, locked };
+}
+// `take(part)` brings one. `sum`: nobody can put something else in the place of what was sent, not even whoever sent it.
+const no = () => { throw new Error('This can’t be opened.'); };
+export async function unpack({ file, key, parts, sum }, take) {
+  const lock = await crypto.subtle.importKey('raw', fromB64(key), 'AES-GCM', false, ['decrypt']);
+  const all = new Uint8Array(parts * PART);
+  for (let i = 0; i < parts; i++) {
+    const bytes = fromB64(await take(i));
+    const part = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: about(file, i, parts) }, lock, bytes.slice(12)).catch(no);
+    if (part.byteLength !== PART) no();
+    all.set(new Uint8Array(part), i * PART);
+  }
+  const bytes = all.slice(4, 4 + new DataView(all.buffer).getUint32(0));
+  if (await sha256(bytes) !== sum) no();
+  return bytes;
+}
+
+// What a message says about what it brings, if it makes sense.
+const count = (n, most) => Number.isSafeInteger(n) && n > 0 && n <= most;
+const KINDS = {
+  photo: (c) => count(c.w, 3200) && count(c.h, 3200) && c.parts <= 16,
+  voice: (c) => Number.isFinite(c.seconds) && c.seconds > 0 && c.seconds <= 3600 && Array.isArray(c.wave) && c.wave.length > 0 && c.wave.length <= 64 && c.wave.every((n) => Number.isSafeInteger(n) && n >= 0 && n < 32),
+  file: (c) => typeof c.name === 'string' && c.name === nameOf(c.name) && count(c.size, LARGEST),
+};
+export const brings = (c) => Object.hasOwn(KINDS, c?.type);
+export const isWhole = (c) => /^[\w-]{22}$/.test(c.file) && [c.key, c.sum].every((s) => /^[\w-]{43}$/.test(s)) && count(c.parts, MOST) && ['string', 'undefined'].includes(typeof c.text) && KINDS[c.type](c);
+// A name that is what it looks like: no folders, and nothing that cannot be seen or that turns the letters around, as in "cod.exe" passing
+// for "exe.doc". If it is long, how it ends stays.
+export function nameOf(name) {
+  const clean = String(name).split(/[\\/]/).pop().replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').replace(/\s+/g, ' ').trim().replace(/^\.+/, '');
+  const [end] = clean.match(/\.[\p{L}\p{N}]{1,8}$/u) ?? [''];
+  const letters = [...clean];
+  return (letters.length > 100 ? `${letters.slice(0, Math.min(90, letters.length - [...end].length)).join('').trimEnd()}…${end}` : clean) || 'file';
+}

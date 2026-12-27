@@ -35,7 +35,7 @@ const FORMAT = 3;      // of messages
 const TICKET_LIFE = 10 * 60_000;
 const [PAGE, CROWD, EARS] = [100, 20, 500];      // messages at a time, people at a time, addresses a line can listen to
 export const LONGEST = 262_144;       // of what one line says at once
-const [PARTS, PART, ROOM] = [16, 98_400, 3 * 2 ** 30];      // of a file: how many, how long, and for all of them. Messages need room too
+const [PARTS, PART, ROOM] = [107, 98_400, 3 * 2 ** 30];      // of a file: how many, how long, and for all of them. Messages need room too
 const isText = (s, max) => typeof s === 'string' && s.length > 0 && s.length <= max;
 const isCode = (s) => typeof s === 'string' && /^[\w-]{22}$/.test(s);
 const isHash = (s) => typeof s === 'string' && /^[\w-]{43}$/.test(s);
@@ -452,23 +452,23 @@ const ASKS = {
     return erased;
   }],
 
-  // Photos, locked and in parts of one size, at an address that whoever sent them made up. Which message they go with, and how they
+  // Photos, voices and files, locked and in parts of one size, at an address that whoever sent them made up. Which message they go with, and how they
   // open, is inside that message. A part that is there stays as it is: only whoever put it there can take it away.
   put: ['writer', function (session, { file, part, data, eraser }) {
     need(isCode(file) && Number.isSafeInteger(part) && part >= 0 && part < PARTS && isText(data, PART * 1.4) && isHash(eraser), 'That does not fit.');
-    const there = this.rows('SELECT part, eraser FROM files WHERE file = ?', file);
+    const there = this.rows('SELECT part, eraser FROM files WHERE file = ? AND part IN (0, ?)', file, part);
     need(there.every((p) => p.eraser === eraser), 'That address is taken.');
     if (there.some((p) => p.part === part)) return;      // a retry: it had arrived
     const bytes = fromB64(data);
     const stored = this.row(`SELECT value FROM state WHERE name = 'files'`)?.value ?? 0;
     need(bytes.length <= PART, 'That does not fit.');
-    need(stored + bytes.length <= (this.env.room ?? ROOM), 'There is no room for more photos.', 'room');
+    need(stored + bytes.length <= (this.env.room ?? ROOM), 'There is no room for more photos or files.', 'room');
     this.sql.exec('INSERT INTO files VALUES (?, ?, ?, ?)', file, part, bytes.buffer, eraser);
     this.sql.exec(`INSERT OR REPLACE INTO state VALUES ('files', ?)`, stored + bytes.length);
   }],
   take: ['holder', function (session, { file, part }) {
     const found = isCode(file) && this.row('SELECT data FROM files WHERE file = ? AND part = ?', file, Number(part));
-    need(found, 'That photo is not here any more.', 'gone');
+    need(found, 'That is not here any more.', 'gone');
     return { data: toB64(found.data) };
   }],
   discard: ['writer', async function (session, { file, code }) {

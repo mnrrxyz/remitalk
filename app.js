@@ -3,8 +3,10 @@ import * as config from './config.js';
 import { fromB64, random, toB64 } from './bytes.js';
 import { Client } from './client.js';
 import { REACTIONS } from './order.js';
-import { pack, shrink } from './photos.js';
+import { brings, LARGEST, nameOf as fileName, pack } from './files.js';
+import { shrink, sizeOf } from './photos.js';
 import { store } from './store.js';
+import { canRecord, isWebm, record, soundOnly, spoken } from './voice.js';
 
 const agent = navigator.userAgent;
 const isApplePhone = /iPhone|iPad|iPod/.test(agent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -146,7 +148,7 @@ function when(at) {
   const days = daysAgo(at);
   return days < 1 ? clock(at) : days === 1 ? 'Yesterday' : days < 7 ? written(at, { weekday: 'short' }) : written(at, { month: 'numeric', day: 'numeric' });
 }
-const gist = (m) => (m.deleted ? 'Message deleted' : m.content.type === 'text' ? m.content.text : m.content.type === 'photo' ? `📷 ${m.content.text || 'Photo'}` : 'Update RemiTalk to see this message');
+const gist = (m) => (m.deleted ? 'Message deleted' : m.content.type === 'text' ? m.content.text : m.content.type === 'photo' ? `📷 ${m.content.text || 'Photo'}` : m.content.type === 'voice' ? `🎤 ${spoken(m.content.seconds)}` : m.content.type === 'file' ? `📎 ${m.content.name}` : 'Update RemiTalk to see this message');
 
 // The addresses in a text can be tapped. Only what is one beyond doubt, and never as HTML.
 function linked(text) {
@@ -234,7 +236,7 @@ async function show() {
   let where;
   try { where = await client.where(); } catch { where = 'login'; }
   if (where === 'login' && isApplePhone && !installed && !state.inBrowser) return doors.install();
-  if (where !== 'ready') { state.waiting.clear(); photos.clear(); return doors[where](); }
+  if (where !== 'ready') { state.waiting.clear(); things.clear(); return doors[where](); }
   [state.chats, state.ways] = await Promise.all([client.chats(), client.ways()]);
   bringPictures();
   notices.refresh().catch(() => {});
@@ -250,6 +252,8 @@ const checkName = () => client.refreshLooks().then((mine) => {
   return refreshList();
 }).catch(() => {});
 function draw() {
+  speaking?.pause();
+  state.chat?.quit();
   client.saveDrafts().catch(() => {});                              // whoever leaves a chat may close the app right after
   screenIs('two');
   const { name } = state.view;
@@ -679,41 +683,92 @@ function holdable(bubble, items, strip = () => null) {
   return bubble;
 }
 
-// --- photos. Each one is brought once, when it is about to be seen, and is always the same element: a conversation is painted again and
-// again. Before it comes its place is already there, of its size, so that nothing moves.
-const photos = new Map();
+// --- what comes with a message: a photo, a voice or a file. Each one is brought once, and is always the same element: a conversation is
+// painted again and again. Before it comes its place is already there, of its size, so that nothing moves. Photos and voices are brought
+// when they are about to be seen; files, and anything from someone who was not let in yet, only if they are asked for.
+const things = new Map();
 const nearby = new IntersectionObserver((all) => { for (const { isIntersecting, target } of all) if (isIntersecting) { nearby.unobserve(target); target.bring(); } });
-function photoOf(m) {
+const kinds = { photo: ['image/jpeg', photoOf], voice: ['audio/mp4', voiceOf], file: ['application/octet-stream', fileOf] };
+function thingOf(m) {
   const name = `${m.from}|${m.once ?? m.id}`;      // the same while it is on its way and afterwards
-  if (photos.has(name)) return photos.get(name);
-  const { w, h: high } = m.content;
-  const scale = Math.min(250 / w, 320 / high);
-  const [image, note] = [h('img', { alt: '', draggable: false }), h('span')];
-  const one = { bytes: null, url: null, frame: h('button', { type: 'button', className: 'shot', 'aria-label': 'Open photo', onclick: () => (one.url ? openPhoto(one, m) : one.frame.bring()) }, image, note) };
-  one.frame.style.width = `${within(w * scale, 120, 250)}px`;
-  one.frame.style.height = `${within(high * scale, 90, 320)}px`;
-  one.have = (bytes) => { one.bytes = bytes; image.src = one.url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' })); note.replaceChildren(); };
+  if (things.has(name)) return things.get(name);
+  const [type, make] = kinds[m.content.type];
+  const one = { m, bytes: null, url: null, say() {}, far() {}, ready() {} };
+  one.frame = make(one, m);
+  one.have = (bytes) => { one.bytes = bytes; one.url = URL.createObjectURL(new Blob([bytes], { type: type === 'audio/mp4' && isWebm(bytes) ? 'audio/webm' : type })); one.say(''); one.ready(); };
   let coming;
-  one.frame.bring = () => (one.url ? null : coming ??= (note.replaceChildren(), client.photo(m.content)).then(one.have, ({ code, message }) => {
-    note.replaceChildren(code === 'gone' ? 'This photo is not available any more' : /can’t be opened|not a photo/.test(message) ? 'This photo can’t be opened' : 'Tap to try again');
+  one.frame.bring = () => (one.url ? null : coming ??= (one.say(''), client.file(m.content, one.far)).then(one.have, ({ code, message }) => {
+    one.say(code === 'gone' ? 'Not available any more' : /can’t be opened|not a photo/.test(message) ? 'This can’t be opened' : 'Tap to try again');
   }).finally(() => { coming = null; }));
-  // From someone who was not let in yet, only if it is asked for.
-  one.show = (ask) => { if (!one.url) { if (ask) note.replaceChildren('Tap to see the photo'); else nearby.observe(one.frame); } return one.frame; };
-  photos.set(name, one);
+  one.show = (ask) => { if (!one.url && m.content.type !== 'file') { if (ask) one.say('Tap to see it', true); else nearby.observe(one.frame); } return one.frame; };
+  things.set(name, one);
   return one;
 }
-const photoFile = (one, m) => new File([one.bytes], `remitalk-${new Date(m.when).toISOString().slice(0, 19).replace(/\D/g, '')}.jpg`, { type: 'image/jpeg' });
-// On a phone, what the phone does with a photo: keep it, or send it elsewhere.
-async function savePhoto(one, m) {
-  const file = photoFile(one, m);
+function photoOf(one, { content: { w, h: high } }) {
+  const scale = Math.min(250 / w, 320 / high);
+  const [image, note] = [h('img', { alt: '', draggable: false }), h('span')];
+  const frame = h('button', { type: 'button', className: 'shot', 'aria-label': 'Open photo', onclick: () => (one.url ? openPhoto(one, one.m) : frame.bring()) }, image, note);
+  frame.style.width = `${within(w * scale, 120, 250)}px`;
+  frame.style.height = `${within(high * scale, 90, 320)}px`;
+  one.say = (words) => note.replaceChildren(words);
+  one.ready = () => { image.src = one.url; };
+  return frame;
+}
+// One voice at a time.
+let speaking = null;
+const triangle = () => { const i = icon('M8 5.2v13.6L19 12z'); i.classList.add('full'); return i; };
+function voiceOf(one, { content: { seconds, wave } }) {
+  const audio = new Audio();
+  const bars = wave.map((n) => { const bar = h('i'); bar.style.height = `${3 + n / 31 * 21}px`; return bar; });
+  const [time, play] = [h('small', {}, spoken(seconds)), h('button', { type: 'button', className: 'play', 'aria-label': 'Play', onclick: () => (audio.paused ? start() : audio.pause()) }, triangle())];
+  const line = h('button', { type: 'button', className: 'wave', 'aria-label': 'Go to another moment', onclick: (e) => { const r = line.getBoundingClientRect(); const at = e.detail ? within((e.clientX - r.left) / r.width, 0, .99) : 0; if (one.url) audio.currentTime = at * whole(); if (audio.paused) start(); else paintIt(); } }, bars);
+  const whole = () => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : seconds);
+  const paintIt = () => {
+    const at = audio.currentTime / whole();
+    bars.forEach((bar, i) => bar.classList.toggle('heard', at > 0 && i / bars.length <= at));
+    time.replaceChildren(spoken(audio.paused && !audio.currentTime ? seconds : Math.min(audio.currentTime, seconds)));
+    if (!audio.paused) requestAnimationFrame(paintIt);
+  };
+  async function start() {
+    if (!one.url) await frame.bring();
+    if (!one.url) return;
+    if (speaking !== audio) speaking?.pause();
+    speaking = audio;
+    await audio.play().catch(() => {});
+  }
+  const mark = (on) => { play.replaceChildren(on ? icon('M8.5 5.5v13', 'M15.5 5.5v13') : triangle()); play.ariaLabel = on ? 'Pause' : 'Play'; paintIt(); };
+  audio.addEventListener('play', () => mark(true));
+  audio.addEventListener('pause', () => mark(false));
+  audio.addEventListener('ended', () => { audio.currentTime = 0; mark(false); });
+  one.say = (words, ask) => time.replaceChildren(words && !ask ? words : spoken(seconds));
+  one.ready = () => { audio.src = one.url; };
+  const frame = h('div', { className: 'spoken' }, play, h('div', {}, line, time));
+  return frame;
+}
+const weigh = (n) => (n < 1000 ? `${n} B` : n < 1_000_000 ? `${Math.round(n / 1000)} KB` : `${(n / 1_000_000).toFixed(1)} MB`);
+const ending = (name) => name.match(/\.([\p{L}\p{N}]{1,5})$/u)?.[1].toLowerCase() ?? 'file';
+const paper = (name) => h('b', { className: 'paper' }, ending(name));
+// A file is never opened here: it is kept, and whoever gets it does what they want with it.
+function fileOf(one, { content: { name, size } }) {
+  const note = h('small', {}, weigh(size));
+  const frame = h('button', { type: 'button', className: 'doc', 'aria-label': `Save ${name}`, onclick: async () => { if (!one.url) await frame.bring(); if (one.url && (navigator.userActivation?.isActive ?? true)) keep(one); } }, paper(name), h('span', {}, name, note));
+  one.say = (words) => note.replaceChildren(words || weigh(size));
+  one.far = (share) => note.replaceChildren(share < 1 ? `${Math.round(share * 100)}%` : weigh(size));
+  return frame;
+}
+const TYPES = { pdf: 'application/pdf', txt: 'text/plain', zip: 'application/zip', mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', csv: 'text/csv', png: 'image/png' };
+// On a phone, what the phone does with a file: keep it, or send it elsewhere.
+async function keep({ m, bytes }) {
+  const [name, type] = m.content.type === 'photo' ? [`remitalk-${new Date(m.when).toISOString().slice(0, 19).replace(/\D/g, '')}.jpg`, 'image/jpeg'] : [m.content.name, TYPES[ending(m.content.name)] ?? 'application/octet-stream'];
+  const file = new File([bytes], name, { type });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(() => {});
-  save(file.name, file);
+  save(name, file);
 }
 function openPhoto(one, m) {
   const image = h('img', { src: one.url, alt: m.content.text ?? 'Photo', draggable: false });
   const shown = h('dialog', { className: 'viewer', onclose: () => shown.remove() }, image, h('div', { className: 'over-photo' },
     h('button', { type: 'button', 'aria-label': 'Close', onclick: () => shown.remove() }, icon('M6 6l12 12', 'M18 6 6 18')),
-    h('button', { type: 'button', 'aria-label': 'Save', onclick: () => savePhoto(one, m) }, icon('M12 4v11', 'M7 10.5l5 5 5-5', 'M5 20h14'))));
+    h('button', { type: 'button', 'aria-label': 'Save', onclick: () => keep(one) }, icon('M12 4v11', 'M7 10.5l5 5 5-5', 'M5 20h14'))));
   document.body.append(shown);
   shown.tabIndex = -1;
   shown.showModal();
@@ -759,24 +814,32 @@ function zoomable(stage, image) {
   });
   stage.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY / 300), { x: e.clientX, y: e.clientY }); if (near === 1) [x, y] = [0, 0]; else hold(); put(); }, { passive: false });
 }
-const dispatch = (sub, m) => (m.packed ? client.sendPhoto(sub, m.packed, m.content.text, m.id, m.content.to) : client.send(sub, m.content.text, m.id, m.content.to));
+const dispatch = (sub, m) => (m.packed ? client.sendFile(sub, m.packed, m.content.text, m.id, m.content.to, thingOf(m).far) : client.send(sub, m.content.text, m.id, m.content.to));
 
 // --- a conversation
 function chatView(sub) {
   const talk = h('div', { className: 'scroll dots talk', id: 'talk' });
   const head = h('button', { type: 'button', className: 'who', onclick: () => go({ name: 'profile', with: sub }) });
   const input = h('textarea', { className: 'field', rows: 1, placeholder: 'Message', maxLength: 4000, 'aria-label': 'Message' });
-  const sendIt = h('button', { type: 'button', className: 'send', disabled: true, 'aria-label': 'Send', onclick: () => write() }, icon('M12 19V5', 'M5.5 11.5 12 5l6.5 6.5'));
+  const sendIt = h('button', { type: 'button', className: 'send', disabled: true, 'aria-label': 'Send', onclick: () => (here.voice ? say() : write()) }, icon('M12 19V5', 'M5.5 11.5 12 5l6.5 6.5'));
   const answering = h('div', { className: 'answering dots', hidden: true });      // a tab on top of the field, as in the global chat
-  const attached = h('div', { className: 'answering dots', hidden: true });      // the photo that is about to go
-  const chosen = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => { attach(chosen.files[0]); chosen.value = ''; } });
-  const clip = h('button', { type: 'button', className: 'btn icon clip', 'aria-label': 'Add a photo', onclick: () => chosen.click() }, icon('M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6'));
-  const foot = h('div', { className: 'foot' }, answering, attached, h('div', { className: 'write' }, clip, chosen, input, sendIt));
+  const attached = h('div', { className: 'answering dots', hidden: true });      // the photo or the file that is about to go
+  // On a phone each of these opens what the phone has for it: its menu, with photos, camera and files, or the camera at once.
+  const picker = (more) => { const pick = h('input', { type: 'file', hidden: true, onchange: () => { attach(pick.files[0]); pick.value = ''; }, ...more }); return pick; };
+  const [chosen, taken] = [picker({}), picker({ accept: 'image/*', capture: 'environment' })];
+  const tool = (label, look, onclick, ...paths) => h('button', { type: 'button', className: `btn icon tool ${look}`, 'aria-label': label, onclick }, icon(...paths));
+  const clip = tool('Add a photo or a file', '', () => chosen.click(), 'M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6');
+  const camera = tool('Take a photo', 'camera', () => taken.click(), 'M4 7.5h3.6L9.2 5h5.6l1.6 2.5H20A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5z', 'M12 9.8a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7');
+  const mic = tool('Record a voice message', 'mic', (e) => { if (e.detail) return; listen(); if (here.voice) here.voice.held = false; }, 'M12 3.5a2.8 2.8 0 0 0-2.8 2.8v5.4a2.8 2.8 0 0 0 5.6 0V6.3A2.8 2.8 0 0 0 12 3.5', 'M5.8 11.5a6.2 6.2 0 0 0 12.4 0', 'M12 17.7v3');
+  const bin = tool('Discard', 'danger', () => hush(), 'M4.5 7h15', 'M9 7V4.5h6V7', 'M6.5 7l.9 12.5h9.2L17.5 7');
+  const [lasts, waves] = [h('b', {}, '0:00'), h('canvas')];
+  const heardNow = h('div', { className: 'recording', hidden: true, role: 'status' }, h('i'), lasts, waves, h('span', {}, '‹ Slide to cancel'));
+  const foot = h('div', { className: 'foot' }, answering, attached, h('div', { className: 'write' }, clip, bin, h('div', { className: 'paper-line' }, input, heardNow), camera, mic, sendIt, chosen, taken));
   const shut = h('p', { className: 'shut', hidden: true });
   const below = h('i', { className: 'num', hidden: true });
   const down = h('button', { type: 'button', className: 'down', hidden: true, 'aria-label': 'Go to the last message', onclick: () => talk.scrollTo({ top: talk.scrollHeight, behavior: 'smooth' }) }, icon('M12 5v14', 'M5.5 12.5 12 19l6.5-6.5'), below);
   // `quotes`: messages that others answer and are further back than what was brought. `fresh`: how many came while looking up.
-  const here = { sub, who: null, messages: [], more: false, newFrom: null, to: null, quotes: new Map(), fresh: 0, picked: new Map(), photo: null, shy: false };
+  const here = { sub, who: null, messages: [], more: false, newFrom: null, to: null, quotes: new Map(), fresh: 0, picked: new Map(), thing: null, voice: null, shy: false };
   state.chat = here;
   // What was not sent yet outlives this screen.
   const waiting = () => state.waiting.get(sub) ?? [];
@@ -848,8 +911,8 @@ function chatView(sub) {
       if (m.id === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
       if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing'));
       const [own, next] = [m.from === mine, all[i + 1]];
-      const photo = m.content?.type === 'photo' && photoOf(m);
-      const bubble = () => (photo ? h('div', { className: 'bubble photo', tabIndex: 0 }, photo.show(here.shy && !own), m.content.text && h('div', {}, linked(m.content.text)))
+      const thing = brings(m.content) && thingOf(m);
+      const bubble = () => (thing ? h('div', { className: `bubble ${m.content.type}`, tabIndex: 0 }, thing.show(here.shy && !own), m.content.text && h('div', { className: 'words-of' }, linked(m.content.text)))
         : h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? linked(m.content.text) : gist(m)));
       const { to } = m.content ?? {};
       if (to) parts.push(quote(quoted(to), () => show(to), own ? 'mine' : ''));
@@ -857,7 +920,7 @@ function chatView(sub) {
         m.deleted ? h('div', { className: 'bubble gone' }, gist(m))
           : holdable(bubble(), () => real([
             m.seq && !foot.hidden && item('Reply', () => answer(m)),
-            photo?.bytes && item('Save', () => savePhoto(photo, m)),
+            thing && thing.bytes && m.content.type !== 'voice' && item('Save', () => keep(thing)),
             m.content.text && item('Copy', () => navigator.clipboard.writeText(m.content.text)),
             own && m.seq && item('Delete', () => ask('Delete this message?', `It will be deleted for you and ${nameOf(here.who)}.`, 'Delete', async () => { await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger' }),
           ]), () => canReact(m) && strip(m))), !m.deleted && chips(m, own));
@@ -899,40 +962,128 @@ function chatView(sub) {
   }
   function write() {
     const text = input.value.trim();
-    const { photo } = here;
-    if (!text && !photo?.packed) return;
-    const m = { id: toB64(random(16)), from: client.me.sub, when: Date.now(), content: { ...(photo ? { type: 'photo', ...photo.packed.said } : { type: 'text' }), text, ...(here.to && { to: here.to.id }) }, packed: photo?.packed };
-    if (photo) { photoOf(m).have(photo.bytes); attach(null); }
+    const { thing } = here;
+    if (!text && !thing?.packed) return;
+    const m = post({ ...(thing ? thing.packed.said : { type: 'text' }), text, ...(here.to && { to: here.to.id }) }, thing);
+    if (thing) attach(null);
     input.value = '';
     grow();
     answer(null);
     input.focus();
     here.newFrom = null;
-    state.waiting.set(sub, [...waiting(), m]);
     deliver(m);
   }
-  // A photo, made smaller and with nothing on it but the picture, waits on top of the field for its words, or to be taken back.
+  // It is seen at once, and stops waiting when it arrives. `thing`: { packed, bytes }, if something goes with it.
+  function post(content, thing) {
+    const m = { id: toB64(random(16)), from: client.me.sub, when: Date.now(), content, packed: thing?.packed };
+    if (thing) thingOf(m).have(thing.bytes);
+    state.waiting.set(sub, [...waiting(), m]);
+    return m;
+  }
+  // A photo, made smaller and with nothing on it but the picture, or a file as it is, waits on top of the field for its words, or to be
+  // taken back. A picture always goes as a photo: as a file, it would go with the place where it was taken.
   async function attach(file) {
-    const photo = here.photo = file ? {} : null;
-    attached.hidden = !photo;
-    const thumb = h('img', { alt: '' });
-    fill(attached, photo && h('div', {}, thumb, h('button', { type: 'button', className: 'close', 'aria-label': 'Remove photo', onclick: () => attach(null) }, icon('M6 6l12 12', 'M18 6 6 18'))));
-    grow();
-    if (!photo) return;
+    const thing = here.thing = file ? {} : null;
+    attached.hidden = !thing;
+    const picture = file?.type.startsWith('image/');
+    const thumb = picture ? h('img', { alt: '' }) : file && h('span', { className: 'doc' }, paper(fileName(file.name)), h('span', {}, fileName(file.name), h('small', {}, weigh(file.size))));
+    fill(attached, thing && h('div', {}, thumb, h('button', { type: 'button', className: 'close', 'aria-label': 'Remove', onclick: () => attach(null) }, icon('M6 6l12 12', 'M18 6 6 18'))));
+    bar();
+    if (!thing) return;
     try {
-      photo.bytes = await shrink(file);
-      thumb.src = URL.createObjectURL(new Blob([photo.bytes], { type: 'image/jpeg' }));
-      photo.packed = await pack(photo.bytes);
-    } catch (error) { if (here.photo === photo) { attach(null); tell('That didn’t work', /can’t be opened|too large/.test(error.message) ? error.message : 'This photo can’t be opened.'); } return; }
-    if (here.photo !== photo) return;
-    grow();
+      if (picture) {
+        thing.bytes = await shrink(file);
+        thumb.src = URL.createObjectURL(new Blob([thing.bytes], { type: 'image/jpeg' }));
+        thing.packed = await pack(thing.bytes, { type: 'photo', ...sizeOf(thing.bytes) });
+      } else {
+        if (file.size > LARGEST) throw new Error('Files can be up to 10 MB.');
+        if (!file.size) throw new Error('This file is empty.');
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        thing.bytes = /^(video|audio)\/(mp4|quicktime|x-m4a|x-m4v)$/.test(file.type) ? soundOnly(bytes) : bytes;      // a video says where it was taken too
+        thing.packed = await pack(thing.bytes, { type: 'file', name: fileName(file.name), size: thing.bytes.length });
+      }
+    } catch (error) { if (here.thing === thing) { attach(null); tell('That didn’t work', /can’t be opened|too large|up to 10|is empty/.test(error.message) ? error.message : 'This can’t be opened.'); } return; }
+    if (here.thing !== thing) return;
+    bar();
     if (matchMedia('(pointer: fine)').matches) input.focus();
   }
-  const pictureIn = (data) => [...(data?.files ?? [])].find((f) => f.type.startsWith('image/'));
-  input.addEventListener('paste', (e) => { const file = pictureIn(e.clipboardData); if (file) { e.preventDefault(); attach(file); } });
+  // What there is around the field: the camera and the microphone, or the arrow once there is something to send. While recording, what is
+  // heard takes the place of the field, and the bin that of the clip.
+  let changed = 0;
+  function bar() {
+    const [{ voice, thing }, full] = [here, !!input.value.trim() || !!here.thing];
+    const free = voice && !voice.held;
+    const was = mic.hidden;
+    [clip.hidden, bin.hidden, heardNow.hidden, camera.hidden] = [!!voice, !free, !voice, !!voice || full];
+    mic.hidden = !canRecord() || !!free || full && !voice;
+    sendIt.hidden = !(free || full) && canRecord();
+    sendIt.disabled = free ? !voice.on : thing ? !thing.packed : !full;
+    foot.classList.toggle('talking', !!voice);
+    mic.classList.toggle('hot', !!voice?.held);
+    if (was !== mic.hidden) changed = Date.now();
+  }
+
+  // --- recording. A tap starts it, and it goes on by itself until it is sent or thrown away. Held, it goes when the finger is lifted, and
+  // sliding away throws it away.
+  async function listen(e) {
+    if (here.voice || Date.now() - changed < 350) return;      // the finger that has just sent something is still there
+    const voice = here.voice = { held: true, since: performance.now(), from: e?.clientX ?? 0, on: null };
+    lasts.replaceChildren('0:00');
+    drawWave([]);
+    bar();
+    try { voice.on = await record((levels, seconds) => { lasts.replaceChildren(spoken(seconds)); drawWave(levels); }); } catch (error) {
+      if (here.voice === voice) { here.voice = null; bar(); }
+      return tell(error.name === 'NotAllowedError' ? 'Microphone is blocked' : 'That didn’t work', error.name === 'NotAllowedError' ? (isApplePhone ? 'Close RemiTalk and open it again to be asked.' : 'Allow it for this site in your browser’s settings.') : 'There is no microphone to record with.');
+    }
+    if (here.voice !== voice) return voice.on.cancel();
+    bar();
+  }
+  function hush() { here.voice?.on?.cancel(); here.voice = null; heardNow.style.removeProperty('--slid'); bar(); }
+  async function say() {
+    const { voice } = here;
+    if (!voice?.on || voice.over) return;
+    voice.over = true;
+    const { bytes, seconds, wave } = await voice.on.stop();
+    here.voice = null;
+    heardNow.style.removeProperty('--slid');
+    bar();
+    if (seconds < .5 || !bytes.length) return;
+    const to = here.to?.id;
+    answer(null);
+    here.newFrom = null;
+    const packed = await pack(bytes, { type: 'voice', seconds, wave });
+    deliver(post({ ...packed.said, ...(to && { to }) }, { packed, bytes }));
+  }
+  mic.addEventListener('pointerdown', (e) => { if (e.button) return; e.preventDefault(); mic.setPointerCapture?.(e.pointerId); listen(e); });
+  mic.addEventListener('pointermove', (e) => {
+    if (!here.voice?.held) return;
+    const slid = Math.max(0, here.voice.from - e.clientX);
+    heardNow.style.setProperty('--slid', `${Math.min(slid, 110)}px`);
+    if (slid > 110) { buzz(12); hush(); }
+  });
+  for (const type of ['pointerup', 'pointercancel']) mic.addEventListener(type, () => {
+    const { voice } = here;
+    if (!voice?.held) return;
+    if (type === 'pointerup' && voice.on && performance.now() - voice.since > 450) return say();
+    voice.held = false;
+    heardNow.style.removeProperty('--slid');
+    bar();
+  });
+  // The last of what was heard, up to the right edge.
+  function drawWave(levels) {
+    const [w, high, sharp] = [waves.clientWidth, waves.clientHeight, devicePixelRatio || 1];
+    if (waves.width !== Math.round(w * sharp)) Object.assign(waves, { width: Math.round(w * sharp), height: Math.round(high * sharp) });
+    const pen = waves.getContext('2d');
+    pen.clearRect(0, 0, waves.width, waves.height);
+    pen.fillStyle = getComputedStyle(waves).color;
+    const many = Math.floor(w / 5);
+    levels.slice(-many).forEach((level, i, all) => { const tall = Math.max(3, level * (high - 4)); pen.fillRect((w - (all.length - i) * 5) * sharp, (high - tall) / 2 * sharp, 3 * sharp, tall * sharp); });
+  }
+  const thingIn = (data) => data?.files?.[0];
+  input.addEventListener('paste', (e) => { const file = thingIn(e.clipboardData); if (file) { e.preventDefault(); attach(file); } });
   let keeping;
   const keep = () => { client.keepDraft(sub, { text: input.value.trim() && input.value, to: here.to?.id }); clearTimeout(keeping); keeping = setTimeout(() => client.saveDrafts().catch(() => {}), 200); };
-  const grow = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`; sendIt.disabled = here.photo ? !here.photo.packed : !input.value.trim(); };
+  const grow = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`; bar(); };
   input.addEventListener('input', () => { grow(); keep(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && here.to) { e.preventDefault(); answer(null); }
@@ -997,9 +1148,10 @@ function chatView(sub) {
     seen();
   }
   const retry = () => waiting().filter((m) => m.failed).forEach((m) => deliver(m));
-  Object.assign(here, { paint, update, load, seen, heard, retry });
+  Object.assign(here, { paint, update, load, seen, heard, retry, quit: hush });
+  bar();
   const view = win(h('header', { className: 'bar back chat' }, back(history.state?.under?.startsWith('strangers') ? { name: 'strangers' } : undefined), head), talk, h('div', { className: 'float' }, down), foot, shut);
-  for (const type of ['dragover', 'drop']) view.addEventListener(type, (e) => { e.preventDefault(); if (type === 'drop' && !foot.hidden && pictureIn(e.dataTransfer)) attach(pictureIn(e.dataTransfer)); });
+  for (const type of ['dragover', 'drop']) view.addEventListener(type, (e) => { e.preventDefault(); if (type === 'drop' && !foot.hidden && thingIn(e.dataTransfer)) attach(thingIn(e.dataTransfer)); });
   view.addEventListener('shown', () => { load().then(resume); if (matchMedia('(pointer: fine)').matches) input.focus(); });
   return view;
 }

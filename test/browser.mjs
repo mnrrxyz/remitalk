@@ -12,7 +12,7 @@ const PORT = process.env.PORT ?? '3100';
 const server = spawn(process.execPath, ['--no-warnings', new URL('../tools/serve.mjs', import.meta.url).pathname], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, PORT } });
 await new Promise((ok) => { server.stdout.once('data', ok); });
 const profile = await mkdtemp(join(tmpdir(), 'remitalk-'));
-const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 
 let next = 0;
 let socket;
@@ -756,8 +756,88 @@ try {
     await fulano.sees('This photo can’t be opened.');
     await fulano.tap('OK');
     assert.equal(await fulano.js(`document.querySelector('.send').disabled && !document.querySelector('.answering:not([hidden])')`), true);
+    // A file goes as it is, with its name, and is kept by whoever gets it.
+    await fulano.js(`(() => { const d = new DataTransfer(); d.items.add(new File([new Uint8Array(150000).fill(9)], 'beetle\\u202emap.pdf', { type: 'application/pdf' })); const f = document.querySelector('input[type=file]'); f.files = d.files; f.dispatchEvent(new Event('change')); })()`);
+    await fulano.until(`!document.querySelector('.send').disabled && document.querySelector('.answering .doc')?.textContent === 'pdfbeetlemap.pdf150 KB'`, 'the file, ready');
+    await fulano.shot('36-file-attached');
+    await fulano.tap('Send');
+    await lost.until(`document.querySelector('.bubble.file .doc')?.textContent === 'pdfbeetlemap.pdf150 KB'`, 'the file, there');
+    await lost.js(`(() => { window.kept = []; HTMLAnchorElement.prototype.click = function () { kept.push(this.download); }; document.querySelector('.bubble.file .doc').click(); })()`);
+    await lost.until(`kept.join() === 'beetlemap.pdf' && blobs.at(-1).size === 150000`, 'kept');
+    await fulano.js(`(() => { const d = new DataTransfer(); d.items.add(new File([new Uint8Array(10 * 2 ** 20 + 1)], 'a.zip')); const f = document.querySelector('input[type=file]'); f.files = d.files; f.dispatchEvent(new Event('change')); })()`);
+    await fulano.sees('Files can be up to 10 MB.');
+    await fulano.tap('OK');
+    await fulano.until(`!document.querySelector('.sending')`, 'sent');
     await fulano.tap('Back');
-    step('a photo goes with nothing on it but the picture, opens by itself, and has its menu');
+    step('a photo goes with nothing on it but the picture, opens by itself, and has its menu; a file goes as it is');
+  }
+
+  // The bar, and voices. This Chrome has a microphone that beeps.
+  {
+    await fulano.tapRow('Mengana');
+    await fulano.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await fulano.until(`!!document.querySelector('.bubble')`, 'the conversation');
+    const shown = () => fulano.js(`[...document.querySelectorAll('.write button')].filter((b) => b.offsetParent).map((b) => b.ariaLabel).join()`);
+    const field = () => fulano.js(`document.querySelector('.write textarea').getBoundingClientRect().width`);
+    assert.equal(await shown(), 'Add a photo or a file,Take a photo,Record a voice message');
+    const narrow = await field();
+    await fulano.shot('37-bar');
+    await fulano.type('one');
+    assert.equal(await shown(), 'Add a photo or a file,Send');
+    assert.equal(Math.round(await field() - narrow), 48);      // the place of one button less
+    await fulano.shot('38-bar-writing');
+    await fulano.type('');
+    assert.equal(await shown(), 'Add a photo or a file,Take a photo,Record a voice message');
+    await wait(400);
+    const spot = () => fulano.js(`(() => { const r = document.querySelector('.mic').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    const seen = (p) => p.js(`document.querySelectorAll('.bubble.voice').length`);
+    // A tap: it goes on by itself.
+    const at = await spot();
+    await fulano.touch('touchStart', at);
+    await fulano.touch('touchEnd');
+    await fulano.until(`!!document.querySelector('.recording')?.offsetParent && !document.querySelector('.send').disabled`, 'listening');
+    assert.equal(await shown(), 'Discard,Send');
+    await fulano.until(`document.querySelector('.recording b').textContent === '0:02'`, 'two seconds');
+    assert.ok(await fulano.js(`(() => { const c = document.querySelector('.recording canvas'); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((x) => x); })()`), 'what is heard is drawn');
+    await fulano.shot('39-recording');
+    await fulano.tap('Send');
+    await lost.until(`document.querySelectorAll('.bubble.voice').length === 1`, 'the voice, there');
+    await fulano.until(`!document.querySelector('.sending') && !document.querySelector('.recording')?.offsetParent`, 'sent');
+    assert.equal(await shown(), 'Add a photo or a file,Take a photo,Record a voice message');
+    // It is heard, and says so.
+    await fulano.js(`document.querySelector('.play').click()`);
+    await fulano.until(`document.querySelector('.play').ariaLabel === 'Pause' && document.querySelectorAll('.wave .heard').length > 5`, 'it plays, and shows how far');
+    await fulano.shot('39b-playing');
+    await fulano.until(`document.querySelector('.play').ariaLabel === 'Play' && !document.querySelector('.wave .heard')`, 'to the end');
+    // Thrown away, held and sent, and held and slid away.
+    await wait(400);
+    await fulano.touch('touchStart', at);
+    await fulano.touch('touchEnd');
+    await fulano.until(`!document.querySelector('.send').disabled`, 'listening');
+    await fulano.tap('Discard');
+    assert.equal(await shown(), 'Add a photo or a file,Take a photo,Record a voice message');
+    await wait(400);
+    await fulano.touch('touchStart', at);
+    await wait(1300);
+    assert.equal(await shown(), 'Record a voice message');
+    await fulano.shot('40-holding');
+    await fulano.touch('touchEnd');
+    await lost.until(`document.querySelectorAll('.bubble.voice').length === 2`, 'the one that was held');
+    await wait(400);
+    await fulano.touch('touchStart', at);
+    await wait(700);
+    for (const x of [30, 70, 125]) await fulano.touch('touchMove', { x: at.x - x, y: at.y });
+    await fulano.touch('touchEnd');
+    await wait(400);
+    assert.deepEqual([await shown(), await seen(fulano), await seen(lost)], ['Add a photo or a file,Take a photo,Record a voice message', 2, 2]);
+    await fulano.shot('41-voices');
+    // With the keyboard: Enter starts it, and leaving stops it.
+    await fulano.js(`document.querySelector('.mic').click()`);
+    await fulano.until(`!document.querySelector('.send').disabled`, 'listening');
+    await fulano.call('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await fulano.tap('Back');
+    await fulano.sees('You: 🎤 0:0');
+    step('the bar gives way to the arrow, and a voice is recorded with a tap or held, seen as it goes, sent, thrown away and heard');
   }
 
   // Friends and pokes: the login is enough. If that session is over, through RemiliaNET and back.

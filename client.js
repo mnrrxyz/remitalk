@@ -12,7 +12,8 @@ import { checkProof, commitment, handleOf, hashOfList, keyId } from './proof.js'
 import { holdAccountKey, lockMessage, lockSlip, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry, together } from './keys.js';
 import { Line } from './line.js';
 import { arrange, gather, next } from './order.js';
-import { isPhoto, unpack } from './photos.js';
+import { brings, isWhole, unpack } from './files.js';
+import { sizeOf } from './photos.js';
 import { cover, sealId, uncover } from './permits.js';
 import { backupSecret, createPasskey, makeBackupKey, makeBox, makeVault, openBox, openVault, usePasskey } from './vault.js';
 
@@ -559,7 +560,7 @@ export class Client extends EventTarget {
       if (from !== this.account.keyId && from !== theirKey) return null;
       if (from === theirKey && seq > (this.known.get(sub)?.until?.[theirKey] ?? Infinity)) { where.cut = Math.max(where.cut ?? 0, seq); return null; }
       if (content.to !== undefined && !/^[\w-]{43}$/.test(content.to)) delete content.to;      // it does not name a message
-      if (content.type === 'photo' && !(isPhoto(content) && ['string', 'undefined'].includes(typeof content.text))) content.type = 'nothing';
+      if (brings(content) && !isWhole(content)) content.type = 'nothing';
       return { ...message, from: from === theirKey ? sub : this.me.sub, at, n, k, once, ...(content.type === 'deleted' ? { deleted: true } : { content }) };
     } catch { return null; }
   }
@@ -646,18 +647,21 @@ export class Client extends EventTarget {
   // other: if there is no way to know whether it arrived, it can be sent again with the same one. `to`: the message it answers, by
   // its name. What that one said does not go along, so nobody can quote someone saying what they did not say.
   send(sub, text, once = toB64(random(16)), to) { return this.queue(sub, { type: 'text', text, once, ...(to && { to }) }); }
-  // A photo goes first, in parts, and then the message that says where it is and how it opens. `packed`: from pack, in photos.js. If it is
-  // tried again, it goes on from the part that was missing.
-  async sendPhoto(sub, packed, text, once, to) {
+  // What does not fit in a message goes first, in parts, and then the message that says where it is and how it opens. `packed`: from pack,
+  // in files.js. If it is tried again, it goes on from the part that was missing. `far(share)`: how much of it has gone, or come.
+  async sendFile(sub, packed, text, once, to, far = () => {}) {
     await this.talk();
     const { file } = packed.said;
     const eraser = await sha256(await this.own.eraser(`file|${file}`));
-    for (packed.sent ??= 0; packed.sent < packed.locked.length; packed.sent++) await this.quiet('put', { file, part: packed.sent, data: packed.locked[packed.sent], eraser });
-    return this.queue(sub, { type: 'photo', ...packed.said, ...(text && { text }), once, ...(to && { to }) });
+    for (packed.sent ??= 0; packed.sent < packed.locked.length; packed.sent++) { far(packed.sent / packed.locked.length); await this.quiet('put', { file, part: packed.sent, data: packed.locked[packed.sent], eraser }); }
+    far(1);
+    return this.queue(sub, { ...packed.said, ...(text && { text }), once, ...(to && { to }) });
   }
-  async photo(content) {
+  async file(content, far = () => {}) {
     await this.talk();
-    return unpack(content, async (part) => (await this.quiet('take', { file: content.file, part })).data);
+    const bytes = await unpack(content, async (part) => { far(part / content.parts); return (await this.quiet('take', { file: content.file, part })).data; });
+    if (content.type === 'photo') sizeOf(bytes);
+    return bytes;
   }
   // `emoji`: one of REACTIONS, or null to take it back. For the server it is one more message.
   react(sub, to, emoji) { return this.queue(sub, { type: 'react', to, emoji, once: toB64(random(16)) }); }
@@ -709,7 +713,7 @@ export class Client extends EventTarget {
     if (from !== this.me.sub) throw new Error('Only whoever wrote a message can delete it.');
     const { data } = await lockMessage(box.pair, this.own, { type: 'deleted', from: this.account.keyId, at, n, k }, id);
     await this.arrived(box, await this.quiet('erase', { box: box.box, id, code: await this.own.eraser(once), data }));
-    if (content?.type === 'photo') await this.quiet('discard', { file: content.file, code: await this.own.eraser(`file|${content.file}`) });
+    if (brings(content)) await this.quiet('discard', { file: content.file, code: await this.own.eraser(`file|${content.file}`) });
   }
   // Notes about each box of a person. `last` is how far it goes now.
   async mark(sub, work) { return this.change(await this.about(sub), (about) => { about.boxes ??= {}; work(about, (run) => { for (const { box, last } of this.boxesOf(sub)) if (last || about.boxes[box]) run(about.boxes[box] ??= {}, last); }); }); }

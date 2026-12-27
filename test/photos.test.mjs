@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sha256, toB64, utf8 } from '../bytes.js';
-import { bare, pack, sizeOf, unpack } from '../photos.js';
+import { nameOf, pack as lock, unpack } from '../files.js';
+import { bare, sizeOf } from '../photos.js';
 import { world } from './helpers.mjs';
 
 const calm = (ms = 40) => new Promise((ok) => setTimeout(ok, ms));
@@ -15,6 +16,7 @@ const piece = (kind, ...body) => { const b = body.flatMap((x) => (typeof x === '
 const frame = (w, h) => piece(0xc0, [8, h >> 8, h & 255, w >> 8, w & 255, 1, 1, 0x11, 0]);
 const picture = (much = 200) => [...piece(0xda, [1, 1, 0, 0, 63, 0]), ...Array.from({ length: much }, (_, i) => (i * 7) % 255), 0xff, 0x00, 0x12, 0xff, 0xd3, 0x34];
 const jpeg = ({ w = 640, h = 480, much, extra = [], after = [] } = {}) => new Uint8Array([0xff, 0xd8, ...extra, ...piece(0xdb, Array(65).fill(3)), ...frame(w, h), ...piece(0xc4, [0, ...Array(16).fill(0)]), ...picture(much), 0xff, 0xd9, ...after]);
+const pack = async (photo) => lock(photo, { type: 'photo', ...sizeOf(photo) });
 const has = (bytes, words) => Buffer.from(bytes).includes(words);
 
 test('nothing but the picture stays: no place, date, phone, comments, small copies nor anything stuck at the end', () => {
@@ -49,24 +51,24 @@ test('it opens as it was, and all its parts weigh the same', async () => {
     await assert.rejects(unpack({ ...said, key: toB64(new Uint8Array(32)) }, async (i) => locked[i]), /can’t be opened/);
     if (said.parts > 1) await assert.rejects(unpack(said, async (i) => locked[said.parts - 1 - i]), /can’t be opened/);
   }
-  await assert.rejects(pack(jpeg({ much: 1_600_000 })), /too large/);
+  await assert.rejects(pack(jpeg({ much: 10 * 2 ** 20 })), /too large/);
 });
 
 given('a photo arrives, says what was written with it, and goes from the server when it is deleted', async (w) => {
   const [a, b] = await two(w);
   const photo = jpeg({ much: 150_000 });
   const hi = await a.send(b.me.sub, 'look');
-  const sent = await a.sendPhoto(b.me.sub, await pack(photo), 'the green one', 'x', hi.id);
+  const sent = await a.sendFile(b.me.sub, await pack(photo), 'the green one', 'x', hi.id);
   await calm();
   const [, got] = (await b.history(a.me.sub)).messages;
   assert.deepEqual([got.content.type, got.content.text, got.content.to, got.content.w, got.content.h], ['photo', 'the green one', hi.id, 640, 480]);
-  assert.deepEqual(await b.photo(got.content), photo);
+  assert.deepEqual(await b.file(got.content), photo);
   assert.equal((await b.chats())[0].unread, 2);
   const kept = () => [w.hub.row('SELECT COUNT(*) AS n FROM files').n, w.hub.row(`SELECT value FROM state WHERE name = 'files'`).value];
   assert.deepEqual(kept(), [2, 2 * 98_332]);
   await a.erase(b.me.sub, sent.id);
   assert.deepEqual(kept(), [0, 0]);
-  await assert.rejects(b.photo(got.content), { code: 'gone' });
+  await assert.rejects(b.file(got.content), { code: 'gone' });
   assert.equal((await b.history(a.me.sub)).messages.at(-1).deleted, true);
 });
 
@@ -76,11 +78,11 @@ given('if the line falls halfway it goes on from there, and it is not sent twice
   const { receive } = w.hub;
   let puts = 0;
   w.hub.receive = function (socket, text) { if (JSON.parse(text).ask === 'put' && ++puts === 2) return socket.close(); return receive.call(w.hub, socket, text); };
-  await assert.rejects(a.sendPhoto(b.me.sub, packed, '', 'once'), /No connection/);
+  await assert.rejects(a.sendFile(b.me.sub, packed, '', 'once'), /No connection/);
   assert.equal(packed.sent, 1);
   await new Promise((ok) => a.addEventListener('line', ({ detail }) => { if (detail.up) ok(); }));
-  await a.sendPhoto(b.me.sub, packed, '', 'once');
-  await a.sendPhoto(b.me.sub, packed, '', 'once');
+  await a.sendFile(b.me.sub, packed, '', 'once');
+  await a.sendFile(b.me.sub, packed, '', 'once');
   await calm();
   assert.equal(puts, 4);
   assert.deepEqual((await b.history(a.me.sub)).messages.map((m) => m.content.type), ['photo']);
@@ -90,13 +92,13 @@ given('nobody can change a photo that was sent, take it away, nor put something 
   const [a, b] = await two(w);
   const photo = jpeg({ much: 100 });
   const packed = await pack(photo);
-  await a.sendPhoto(b.me.sub, packed, '', 'x');
+  await a.sendFile(b.me.sub, packed, '', 'x');
   await calm();
   const { content } = (await b.history(a.me.sub)).messages[0];
   const eraser = await sha256(await b.own.eraser(`file|${content.file}`));
   await assert.rejects(b.quiet('put', { file: content.file, part: 1, data: 'AAAA', eraser }), /taken/);
   await b.quiet('discard', { file: content.file, code: await b.own.eraser(`file|${content.file}`) });
-  assert.deepEqual(await b.photo(content), photo);
+  assert.deepEqual(await b.file(content), photo);
   assert.deepEqual([w.hub.row('SELECT COUNT(*) AS n FROM files').n, w.hub.row(`SELECT value FROM state WHERE name = 'files'`).value], [1, 98_332]);
   // Not even whoever sent it, who has the key: what it was goes in the message.
   await a.quiet('discard', { file: content.file, code: await a.own.eraser(`file|${content.file}`) });
@@ -106,7 +108,7 @@ given('nobody can change a photo that was sent, take it away, nor put something 
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = toB64(new Uint8Array([...iv, ...new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf8(`remitalk/v1/file|${content.file}|0|1`) }, swap, inside))]));
   await a.quiet('put', { file: content.file, part: 0, data, eraser: await sha256(await a.own.eraser(`file|${content.file}`)) });
-  await assert.rejects(b.photo(content), /can’t be opened/);
+  await assert.rejects(b.file(content), /can’t be opened/);
   assert.ok(other.said.sum !== content.sum);
 });
 
@@ -120,9 +122,9 @@ given('a message that says nonsense about its photo is not one, and nothing is a
 
 given('there is a limit for all of them, and messages still go when it is reached', async (w) => {
   const [a, b] = await two(w);
-  await a.sendPhoto(b.me.sub, await pack(jpeg()), '', '1');
-  await a.sendPhoto(b.me.sub, await pack(jpeg()), '', '2');
-  await assert.rejects(a.sendPhoto(b.me.sub, await pack(jpeg()), '', '3'), { code: 'room' });
+  await a.sendFile(b.me.sub, await pack(jpeg()), '', '1');
+  await a.sendFile(b.me.sub, await pack(jpeg()), '', '2');
+  await assert.rejects(a.sendFile(b.me.sub, await pack(jpeg()), '', '3'), { code: 'room' });
   await a.send(b.me.sub, 'still here');
   await calm();
   assert.deepEqual((await b.history(a.me.sub)).messages.map((m) => m.content.type), ['photo', 'photo', 'text']);
@@ -130,17 +132,17 @@ given('there is a limit for all of them, and messages still go when it is reache
 
 given('the server gets nothing of a photo that it can open or read, and only parts of one size', async (w) => {
   const [a, b] = await two(w);
-  await a.sendPhoto(b.me.sub, await pack(jpeg({ much: 1000 })), 'MARKED WORDS', 'x');
+  await a.sendFile(b.me.sub, await pack(jpeg({ much: 1000 })), 'MARKED WORDS', 'x');
   await calm();
   const { content } = (await b.history(a.me.sub)).messages[0];
   const heard = w.log.join('\n');
   for (const secret of ['MARKED WORDS', content.key, content.sum, 'photo']) assert.ok(!heard.includes(secret), secret);
   assert.deepEqual(Object.keys(w.hub.row('SELECT * FROM files')), ['file', 'part', 'data', 'eraser']);
-  await b.photo(content);
+  await b.file(content);
   // All of it on lines that did not say whose they are.
   const asks = (line) => line.said.filter((s) => s.up).map((s) => JSON.parse(s.text).ask);
   const carried = w.lines.map(asks).filter((all) => all.some((ask) => ['put', 'take', 'discard'].includes(ask)));
   assert.equal(carried.length, 2);
   for (const all of carried) for (const ask of ['login', 'enter', 'people', 'vault']) assert.ok(!all.includes(ask), ask);
-  for (const bad of [{ file: 'x' }, { part: 16 }, { part: -1 }, { part: 0.5 }, { data: '' }, { data: 'A'.repeat(140_000) }, { eraser: 'x' }]) await assert.rejects(a.quiet('put', { file: 'A'.repeat(22), part: 0, data: 'AAAA', eraser: 'A'.repeat(43), ...bad }), /does not fit/);
+  for (const bad of [{ file: 'x' }, { part: 107 }, { part: -1 }, { part: 0.5 }, { data: '' }, { data: 'A'.repeat(140_000) }, { eraser: 'x' }]) await assert.rejects(a.quiet('put', { file: 'A'.repeat(22), part: 0, data: 'AAAA', eraser: 'A'.repeat(43), ...bad }), /does not fit/);
 });

@@ -1,9 +1,8 @@
-// Photos. They are made smaller and everything that is not the picture is taken off them, and then they are locked with a key of their
-// own, in parts of one size. The key goes inside the message; the server keeps the parts and has no way to open them.
+// Photos. They are made smaller, and everything that is not the picture is taken off them.
 
-import { fromB64, must, random, sha256, toB64, utf8 } from './bytes.js';
+import { must } from './bytes.js';
 
-const [SIDE, HEAVY, PART, MOST] = [1600, 1_200_000, 98_304, 16];      // pixels, bytes, bytes of a part, parts
+const [SIDE, HEAVY] = [1600, 1_200_000];      // pixels, bytes
 
 // --- what a JPEG is made of. Each piece says what it is: the picture itself, or things about it, like the place, the date, the phone or a
 // smaller copy. `each(kind, from, to)`. Whatever comes after the end is not looked at.
@@ -58,38 +57,4 @@ export async function shrink(file) {
       if (blob && (blob.size <= HEAVY || quality < 0.4)) return bare(new Uint8Array(await blob.arrayBuffer()));
     }
   } finally { URL.revokeObjectURL(address); }
-}
-
-// --- locking. The first four bytes say how long it is, and the rest is filled up: the server sees how many parts there are and nothing else.
-const about = (file, part, parts) => utf8(`remitalk/v1/file|${file}|${part}|${parts}`);
-export async function pack(jpeg) {
-  const [file, key] = [toB64(random(16)), random()];
-  const parts = Math.ceil((jpeg.length + 4) / PART);
-  must(parts <= MOST, 'This photo is too large.');
-  const all = new Uint8Array(parts * PART);
-  new DataView(all.buffer).setUint32(0, jpeg.length);
-  all.set(jpeg, 4);
-  const lock = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
-  const locked = await Promise.all(Array.from({ length: parts }, async (_, i) => {
-    const iv = random(12);
-    return toB64(new Uint8Array([...iv, ...new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: about(file, i, parts) }, lock, all.subarray(i * PART, (i + 1) * PART)))]));
-  }));
-  return { said: { file, key: toB64(key), parts, sum: await sha256(jpeg), ...sizeOf(jpeg) }, locked };
-}
-// What a message says about its photo, if it makes sense.
-export const isPhoto = (c) => /^[\w-]{22}$/.test(c?.file) && [c.key, c.sum].every((s) => /^[\w-]{43}$/.test(s)) && Number.isSafeInteger(c.parts) && c.parts > 0 && c.parts <= MOST && [c.w, c.h].every((n) => Number.isSafeInteger(n) && n > 0 && n <= 2 * SIDE);
-// `take(part)` brings one. `sum`: nobody can put another photo in the place of the one that was sent, not even whoever sent it.
-export async function unpack({ file, key, parts, sum }, take) {
-  const lock = await crypto.subtle.importKey('raw', fromB64(key), 'AES-GCM', false, ['decrypt']);
-  const all = new Uint8Array(parts * PART);
-  for (let i = 0; i < parts; i++) {
-    const bytes = fromB64(await take(i));
-    const part = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: about(file, i, parts) }, lock, bytes.slice(12)).catch(() => { throw new Error('This photo can’t be opened.'); });
-    must(part.byteLength === PART, 'This photo can’t be opened.');
-    all.set(new Uint8Array(part), i * PART);
-  }
-  const jpeg = all.slice(4, 4 + new DataView(all.buffer).getUint32(0));
-  must(await sha256(jpeg) === sum, 'This photo can’t be opened.');
-  sizeOf(jpeg);
-  return jpeg;
 }
