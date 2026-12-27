@@ -242,7 +242,7 @@ function preview(c) {
 // One box for everything: to write to someone new is to look for them. It is always the same one, so that nobody loses what they were
 // typing when the list under it changes.
 const finder = { people: [], asked: '', wrong: h('p', { className: 'small wrong', role: 'alert' }) };
-finder.typed = h('input', { className: 'field', placeholder: 'Search or start a chat', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, enterKeyHint: 'search', 'aria-label': 'Search or start a chat' });
+finder.typed = h('input', { className: 'field', placeholder: 'Search', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, enterKeyHint: 'search', 'aria-label': 'Search' });
 finder.clear = h('button', { type: 'button', className: 'close', hidden: true, 'aria-label': 'Clear', onclick: () => leaveSearch() }, icon('M6 6l12 12', 'M18 6 6 18'));
 finder.bar = h('div', { className: 'finder' }, icon('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13', 'M15.5 15.5 20 20'), finder.typed, finder.clear);
 const looked = () => finder.typed.value.trim().replace(/^~/, '').toLowerCase();
