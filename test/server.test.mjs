@@ -539,6 +539,16 @@ given('logging out all the other devices leaves this one, and nothing rings on t
   assert.equal((await b.devices()).length, 1);      // nobody else's
 });
 
+given('after the line falls, nothing is asked until the new one has said who it is', async (w) => {
+  const a = await w.join('fulano');
+  await a.start();
+  a.front.close();
+  await assert.rejects(a.ask('devices'), /No connection/);
+  await a.start();
+  assert.equal((await a.devices()).length, 1);
+  a.stop();
+});
+
 given('logging out one device, and deleting the account, take the passkey or the backup key too', async (w) => {
   const a = await w.join('fulano');
   await a.addBackupKey();

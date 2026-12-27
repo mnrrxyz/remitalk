@@ -51,12 +51,17 @@ export class Client extends EventTarget {
     if (line !== this.front && line !== this.back) return;
     const both = [this.front, this.back];
     this.front = this.back = this.talking = null;
+    this.gone = !!this.wanted;
     this.boxes = new Map();
     for (const other of both) if (other && !other.closed) other.close();
     this.emit('line', { up: false });
     if (this.wanted) this.again = setTimeout(() => this.start().catch(() => {}), Math.min(30_000, 500 * 2 ** (this.tries = (this.tries ?? 0) + 1)));
   }
-  async ask(what, data) { return (this.front ??= this.line()).ask(what, data); }
+  // After a fall, nothing is asked until the new line has said who it is: the server would answer that nobody logged in.
+  async ask(what, data) {
+    if (this.gone && what !== 'enter') throw new Error('No connection.');
+    return (this.front ??= this.line()).ask(what, data);
+  }
   // On the line without a name. When someone has to stop getting in, everyone's permits are void: this one brings another.
   async quiet(what, data) {
     for (let tries = 0; ; tries++) {
@@ -69,7 +74,7 @@ export class Client extends EventTarget {
   }
   unnamed() { if (!this.back) throw new Error('No connection.'); return this.back; }
   stop() {
-    this.wanted = false;
+    this.wanted = this.gone = false;
     clearTimeout(this.again);
     const both = [this.front, this.back];
     this.front = this.back = this.talking = null;
@@ -91,6 +96,7 @@ export class Client extends EventTarget {
         await this.forgetEverything();
       }
     }
+    this.gone = false;
     this.account = await this.store.get('account');
     this.emit('line', { up: true });
     return this.where();

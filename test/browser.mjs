@@ -793,7 +793,6 @@ try {
     await fulano.tap('OK');
     await fulano.until(`!document.querySelector('.sending')`, 'sent');
     // A photo that did not go says so on top of itself, and one touch sends it.
-    const said = events.length;
     await fulano.js(`(() => { window.wire = WebSocket; window.WebSocket = function () { const s = { readyState: 3, send() {}, close() {} }; setTimeout(() => s.onclose?.(), 10); return s; }; lines.forEach((l) => { l.onclose(); l.close(); }); })()`);
     await pick(fulano, 1200, 1600, '#b9a2e0');
     await fulano.until(`!document.querySelector('.send').disabled`, 'ready');
@@ -805,8 +804,6 @@ try {
     await fulano.js(`window.WebSocket = wire`);
     await fulano.js(`document.querySelector('.again').click()`);
     await fulano.until(`!document.querySelector('.again') && !document.querySelector('.sending')`, 'gone out');
-    // What the app was asking when the line was pulled from under it is left unanswered, and says so.
-    for (let i = events.length - 1; i >= said; i--) if (/^Error: (No connection|Log in first)/.test(events[i].params?.exceptionDetails?.exception?.description)) events.splice(i, 1);
     await fulano.tap('Back');
     step('a photo goes with nothing on it but the picture, opens by itself, and has its menu; a file goes as it is');
   }

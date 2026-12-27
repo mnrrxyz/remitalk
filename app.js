@@ -1051,7 +1051,7 @@ function chatView(sub) {
     now().paint();
     try { await dispatch(sub, m); localStorage.setItem('sent', Number(localStorage.getItem('sent') ?? 0) + 1); } catch (error) { m.failed = true; m.reason = /connection/i.test(error.message) ? null : plain(error); }
     await now().update(now() !== here).catch(() => now().paint());
-    refreshList();
+    refreshList().catch(() => {});      // without a line, it is done when it is back
   }
   function write() {
     const text = input.value.trim();
