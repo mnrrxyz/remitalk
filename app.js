@@ -498,7 +498,7 @@ function chatView(sub) {
   const head = h('button', { type: 'button', className: 'who', onclick: () => go({ name: 'profile', with: sub }) });
   const input = h('textarea', { className: 'field', rows: 1, placeholder: 'Message', maxLength: 4000, 'aria-label': 'Message' });
   const sendIt = h('button', { type: 'button', className: 'send', disabled: true, 'aria-label': 'Send', onclick: () => write() }, icon('M12 19V5', 'M5.5 11.5 12 5l6.5 6.5'));
-  const answering = h('div', { className: 'answering', hidden: true });
+  const answering = h('div', { className: 'answering dots', hidden: true });      // a tab on top of the field, as in the global chat
   const foot = h('div', { className: 'foot' }, answering, h('div', { className: 'write' }, input, sendIt));
   const shut = h('p', { className: 'shut', hidden: true });
   const below = h('i', { className: 'num', hidden: true });
@@ -533,7 +533,7 @@ function chatView(sub) {
   function answer(m) {
     here.to = m;
     answering.hidden = !m;
-    fill(answering, m && quote(m, () => show(m.id)), m && h('button', { type: 'button', className: 'close', 'aria-label': 'Cancel reply', onclick: () => { answer(null); input.focus(); } }, icon('M6 6l12 12', 'M18 6 6 18')));
+    fill(answering, m && h('div', {}, quote(m, () => show(m.id)), h('button', { type: 'button', className: 'close', 'aria-label': 'Cancel reply', onclick: () => { answer(null); input.focus(); } }, icon('M6 6l12 12', 'M18 6 6 18'))));
     keep();
     if (m) input.focus();
   }
