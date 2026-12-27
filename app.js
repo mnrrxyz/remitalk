@@ -165,6 +165,7 @@ function act(run, where) {
     try { await run(); } catch (error) { if (where) where.replaceChildren(plain(error)); else if (plain(error)) tell('That didn’t work', plain(error)); } finally { pressed.disabled = false; }
   };
 }
+const keyField = (more) => h('input', { className: 'field', placeholder: 'REMITALK-…', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, 'aria-label': 'Backup key', ...more });
 const problem = () => h('p', { className: 'small wrong', role: 'alert' });
 // A window on top of everything. Lines say what they do and nothing else: what it means is said here, when it is about to be done.
 function open(...children) {
@@ -174,10 +175,17 @@ function open(...children) {
   return () => shown.remove();
 }
 const shutAll = () => document.querySelectorAll('dialog').forEach((d) => d.remove());
-function ask(title, text, action, run, more = 'danger') {
+function ask(title, text, action, run, more = 'danger', field, link) {
   const wrong = problem();
-  const close = open(h('h2', {}, title), text && h('p', {}, text), wrong, h('div', { className: 'two-buttons' }, button('Cancel', () => close()),
-    button(action, act(async () => { await run(); close(); }, wrong), { className: `btn ${more}` })));
+  const close = open(h('h2', {}, title), text && h('p', {}, text), field, wrong, h('div', { className: 'two-buttons' }, button('Cancel', () => close()),
+    button(action, act(async () => { await run(); close(); }, wrong), { className: `btn ${more}` })), link);
+}
+// The same, for what takes the passkey. `run` gets what was typed, if it was the backup key.
+function askWithKey(title, action, run) {
+  const [passkey, backup] = ['passkey', 'backup'].map((way) => state.ways.includes(way));
+  const typed = keyField({ placeholder: 'Backup key', hidden: passkey });
+  const instead = passkey && backup && h('button', { type: 'button', className: 'link', onclick: () => { typed.hidden = false; instead.remove(); typed.focus(); } }, 'Use backup key');
+  ask(title, '', action, () => run(typed.hidden ? undefined : typed.value), 'danger', typed, instead);
 }
 function tell(title, ...text) { const close = open(h('h2', {}, title), text.map((t) => (typeof t === 'string' ? h('p', {}, t) : t)), h('div', { className: 'two-buttons' }, button('OK', () => close()))); }
 // One of a few. The one in use has a mark.
@@ -256,7 +264,7 @@ const doors = {
   },
   async open() {
     const wrong = problem();
-    const typed = h('input', { className: 'field', placeholder: 'REMITALK-…', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, 'aria-label': 'Backup key' });
+    const typed = keyField();
     const byHand = h('div', { className: 'by-hand', hidden: true }, typed, button('Unlock', act(async () => { await client.open(typed.value); show(); }, wrong), { className: 'btn big' }));
     const link = (text, onclick) => h('button', { type: 'button', className: 'link', onclick }, text);
     alone(top('密钥', 'Welcome back'), words(me(),
@@ -576,7 +584,7 @@ const views = {
         lines(h('div', { className: 'opt' }, h('span', {}, mine.name))),
         others.length > 0 && [heading('Other devices'), lines(others.map((d) => line(d.name || 'Unknown device', { look: 'goes', under: d.name && lastUsed(d.day),
           run: () => ask(d.name ? `Log out ${d.name}?` : 'Log out this device?', d.name ? '' : 'If you don’t recognize it, someone else may be in your account.', 'Log out', async () => { await client.forget(d.id); draw(); }) }))),
-          h('button', { type: 'button', className: 'apart danger', onclick: () => ask('Log out all other devices?', '', 'Log out', async () => { await client.forgetOthers(); draw(); }) }, 'Log out all other devices')],
+          h('button', { type: 'button', className: 'apart danger', onclick: () => askWithKey('Log out all other devices?', 'Log out', async (typed) => { await client.forgetOthers(typed); draw(); }) }, 'Log out all other devices')],
       ];
     });
   },

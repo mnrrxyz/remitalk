@@ -190,7 +190,7 @@ export class Client extends EventTarget {
     return backupKey;
   }
   async vaultKey(vault, typed) {
-    if (typed) {
+    if (typed !== undefined) {
       const box = vault.boxes.find((b) => b.kind === 'backup');
       if (!box) throw new Error('This account has no backup key.');
       return openBox(box, backupSecret(typed));
@@ -203,6 +203,11 @@ export class Client extends EventTarget {
   async open(typed) {
     const vault = await this.ask('vault');
     return this.hold(await openVault(await this.vaultKey(vault, typed), vault.sealed));
+  }
+  // Whoever is asking can open the vault, and not only use a device that was left open.
+  async prove(typed) {
+    const vault = await this.ask('vault');
+    await openVault(await this.vaultKey(vault, typed), vault.sealed);
   }
   async ways() { return (await this.ask('vault')).boxes.map((b) => b.kind); }
   // The vault gets a new lock too: otherwise the backup key of before would still lead to it.
@@ -844,9 +849,11 @@ export class Client extends EventTarget {
     return (await this.ask('devices')).map(({ id, here }) => ({ id, here, name: notes[id]?.name ?? '', day: notes[id]?.day ?? '' }))
       .sort((a, b) => b.here - a.here || !!b.name - !!a.name || (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
   }
-  // Logs out one of this person's other devices, or all of them. Nothing rings on them any more.
+  // Logs out one of this person's other devices, or all of them. Nothing rings on them any more. All of them takes the passkey, or
+  // the backup key: otherwise, whoever picks up one device could leave its owner without the rest.
   async forget(device) { return this.forgetThese([device], { device }); }
-  async forgetOthers() {
+  async forgetOthers(typed) {
+    await this.prove(typed);
     const { id } = await this.store.get('device');
     await this.talk();
     return this.forgetThese(Object.keys(this.book.data.devices ?? {}).filter((one) => one !== id), { others: true });

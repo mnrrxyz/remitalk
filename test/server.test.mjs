@@ -6,6 +6,8 @@ import { makeAccountKey } from '../keys.js';
 import { Line } from '../line.js';
 import { keyId } from '../proof.js';
 import { cover, uncover } from '../permits.js';
+import { random } from '../bytes.js';
+import { makeBackupKey } from '../vault.js';
 
 const texts = (list) => list.messages.map((m) => m.content?.text ?? '(deleted)');
 const calm = (ms = 30) => new Promise((r) => setTimeout(r, ms));
@@ -535,6 +537,29 @@ given('logging out all the other devices leaves this one, and nothing rings on t
   assert.deepEqual(w.pushed, ['https://web.push.apple.com/this']);
   assert.deepEqual(texts(await a.history(b.me.sub)), ['hi']);
   assert.equal((await b.devices()).length, 1);      // nobody else's
+});
+
+given('logging out all the other devices takes the passkey, or the backup key', async (w) => {
+  const a = await w.join('fulano');
+  const backup = await a.addBackupKey();
+  const other = await elsewhere(w, a, 'fulano');
+  const use = a.keys.use;
+  const cancelled = Object.assign(new Error('cancelled'), { name: 'NotAllowedError' });
+  a.keys.use = async () => { throw cancelled; };
+  await assert.rejects(a.forgetOthers(), cancelled);
+  a.keys.use = async (ids) => ({ id: ids[0], secret: random() });
+  await assert.rejects(a.forgetOthers(), /does not open this account/);
+  await assert.rejects(a.forgetOthers(makeBackupKey()), /not the backup key/);
+  a.keys.use = use;
+  for (const typed of ['hello', '']) await assert.rejects(a.forgetOthers(typed), /starts with REMITALK/);      // left empty, it is not the passkey
+  await calm();
+  assert.equal((await a.devices()).length, 2);
+  assert.equal((await other.devices()).length, 2);      // it is still in
+  await a.forgetOthers(backup.toLowerCase());
+  assert.equal((await a.devices()).length, 1);
+  await elsewhere(w, a, 'fulano');
+  await a.forgetOthers();
+  assert.equal((await a.devices()).length, 1);
 });
 
 given('someone taken off the list can read and export, but not write, from that moment', async (w) => {

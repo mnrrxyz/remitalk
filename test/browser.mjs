@@ -47,7 +47,7 @@ async function person(handle, { context, keys = true } = {}) {
   const line = (label, now = '') => { const found = `[...document.querySelectorAll('.opt')].find((o) => !o.disabled && o.firstChild.textContent.startsWith(${JSON.stringify(label)}) && o.lastChild.textContent.includes(${JSON.stringify(now)}))`; return until(`!!${found}`, `the line ${label} ${now}`).then(() => js(`${found}.click()`)); };
   // A question on top of everything: what it asks, and what is answered.
   const answer = async (question, action, picture) => { await until(`document.querySelector('dialog[open] h2')?.textContent === ${JSON.stringify(question)}`, question); if (picture) { await js('document.activeElement.blur()'); await shot(picture); } await tap(action); await until(`!document.querySelector('dialog')`, `${question} goes away`); };
-  const type = (words) => until(`!!document.querySelector('textarea.field, input.field')`, 'where to write').then(() => js(`(() => { const f = document.querySelector('textarea.field') ?? document.querySelector('input.field'); f.value = ${JSON.stringify(words)}; f.dispatchEvent(new Event('input')); })()`));
+  const type = (words) => until(`!!(document.querySelector('dialog[open]') ?? document).querySelector('textarea.field, input.field')`, 'where to write').then(() => js(`(() => { const on = document.querySelector('dialog[open]') ?? document; const f = on.querySelector('textarea.field') ?? on.querySelector('input.field'); f.value = ${JSON.stringify(words)}; f.dispatchEvent(new Event('input')); })()`));
   const say = async (words) => { await type(words); await tap('Send'); };
   const size = (width, height) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width < 760 });
   const shot = async (name) => { if (!process.env.SHOTS) return; await wait(120); const { data } = await call('Page.captureScreenshot'); await writeFile(join(process.env.SHOTS, `${name}.png`), Buffer.from(data, 'base64')); };
@@ -253,11 +253,35 @@ try {
   await fulano.line('Devices', '2');
   await fulano.sees('Unknown device');
   await fulano.shot('12e-unknown');
+  // All of them at once takes the passkey. If it is not given, nothing happens, and the question stays.
   await fulano.tap('Log out all other devices');
+  // Chrome's virtual passkey stays locked once it refuses, so this is what a page gets when it is cancelled.
+  await fulano.js(`navigator.credentials.get = async () => { window.cancelled = true; throw new DOMException('', 'NotAllowedError'); }`);
+  await fulano.tap('Log out');
+  await fulano.until(`window.cancelled && !document.querySelector('dialog .danger').disabled`, 'the passkey is asked for, and not given');
+  assert.equal(await fulano.js(`document.querySelector('dialog .wrong').textContent`), '');
+  assert.equal(await fulano.js(`document.querySelectorAll('.opts')[1].querySelectorAll('.opt').length`), 1);
+  await laptop.sees('Welcome back');
+  await fulano.js(`delete navigator.credentials.get`);
   await fulano.answer('Log out all other devices?', 'Log out', '12h-logout-all');
   await laptop.sees('Log in with RemiliaNET');
   await fulano.until(`!document.body.innerText.includes('Other devices')`, 'no other devices');
-  step('each device can be told apart, and removing one, or all the others, throws them out');
+  // Or the backup key.
+  await laptop.tap('Log in with RemiliaNET');
+  await laptop.sees('Welcome back');
+  await fulano.tap('Back');
+  await fulano.line('Devices', '2');
+  await fulano.tap('Log out all other devices');
+  await fulano.tap('Use backup key');
+  await fulano.type('REMITALK-0000');
+  await fulano.tap('Log out');
+  await fulano.until(`document.querySelector('dialog .wrong').textContent.startsWith('A backup key starts with')`, 'that is not a backup key');
+  await fulano.shot('12i-logout-all-by-hand');
+  await fulano.type(backup);
+  await fulano.answer('Log out all other devices?', 'Log out');
+  await laptop.sees('Log in with RemiliaNET');
+  await fulano.until(`!document.body.innerText.includes('Other devices')`, 'no other devices');
+  step('each device can be told apart, and removing one, or all the others with the passkey, throws them out');
 
   // The arrow, and the phone's own way back, lead to the same place and leave nothing behind.
   await fulano.tap('Back');
