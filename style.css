@@ -31,7 +31,7 @@ body { background: var(--back); color: var(--ink); font: 15px/20px var(--type); 
 
 button { font: inherit; color: inherit; cursor: pointer; }
 .btn { min-height: 34px; padding: 3px 12px; background: #e8e8e8; border: 1.5px solid var(--line); border-radius: 4px; white-space: nowrap; }
-.btn.icon { width: 34px; padding: 0; font-size: 18px; background: linear-gradient(#fff, #e4e4ee); border-radius: 6px; }
+.btn.icon { width: 34px; padding: 0; font-size: 18px; background: linear-gradient(#fff, #e4e4ee); border-radius: 6px; } .btn.icon svg { display: block; width: 21px; height: 21px; margin: auto; stroke-width: 1.8; } .btn.self { border: 0; background: none; } .self .face { width: 100%; height: 100%; aspect-ratio: 1; border-radius: 6px; font-size: 17px; }
 :is(.btn, .opt, .menu button, .strip button).felt { position: relative; } .over { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; } .opt .over { left: auto; width: 84px; }
 .btn:active { translate: 0 1px; } .btn:disabled { opacity: .5; cursor: default; }
 .link { all: unset; cursor: pointer; color: var(--title); text-decoration: underline; text-underline-offset: 3px; text-align: center; }

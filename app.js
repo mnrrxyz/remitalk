@@ -173,7 +173,7 @@ function icon(...paths) {
 const title = (chinese, english) => h('h1', {}, h('i', { lang: 'zh' }, chinese), ' ', english);
 // While there is no line to the server this takes the place of something in the bar, so that nothing under it moves.
 const orConnecting = (usual) => [h('span', { className: 'online', hidden: !state.up }, usual), h('span', { className: 'offline', hidden: state.up, role: 'status' }, 'Connecting…')];
-const back = (to) => button('‹', (event) => { event.currentTarget.disabled = true; up(to ?? { name: 'list' }); }, { className: 'btn icon', 'aria-label': 'Back' });
+const back = (to) => button(icon('M15.25 5.5 8.75 12l6.5 6.5'), (event) => { event.currentTarget.disabled = true; up(to ?? { name: 'list' }); }, { className: 'btn icon', 'aria-label': 'Back' });
 const top = (chinese, english, ...end) => h('header', { className: 'bar' }, title(chinese, english), end.length > 0 && h('span', { className: 'end' }, end));
 const topBack = (chinese, english, to) => h('header', { className: 'bar back' }, back(to), title(chinese, english));
 const win = (...children) => h('section', { className: 'win' }, ...children);
@@ -429,7 +429,9 @@ const row = (c) => holdable(h('button', { type: 'button', className: `row ${c.un
 const askDelete = (sub, name) => ask('Delete this chat?', `${name} will still have it.`, 'Delete', async () => { await client.hide(sub); await refreshList(); if (state.view.with === sub) go({ name: 'list' }); else if (state.view.name === 'strangers') draw(); });
 
 function list() {
-  const head = top('私信', orConnecting('Messages'), button('⚙︎', () => go({ name: 'settings' }), { className: 'btn icon', 'aria-label': 'Settings' }));
+  // One's own picture leads to one's settings, which begin with it.
+  const mine = h('button', { type: 'button', className: 'btn icon self', 'aria-label': 'Settings', onclick: () => go({ name: 'settings' }) });
+  const head = top('私信', orConnecting('Messages'), mine);
   head.classList.add('joined');
   const shown = win(head, finder.bar, h('div', { id: 'around' }), h('div', { className: 'scroll dots', id: 'chats' }));
   fillList(shown);
@@ -442,6 +444,9 @@ function fillList(shown = root.querySelector('#chats')?.closest('.win')) {
   const searching = !!text || document.activeElement === finder.typed;
   shown.classList.toggle('searching', searching);
   finder.clear.hidden = !searching;
+  const self = shown.querySelector('.self');
+  const looks = JSON.stringify([client.me.profile?.picture, client.me.profile?.hue]);
+  if (self.dataset.looks !== looks) { self.dataset.looks = looks; fill(self, face({ person: client.me, profile: client.me.profile })); }
   fill(shown.querySelector('#around'), searching ? null : around());
   fill(shown.querySelector('#chats'), text ? found(text) : chatList());
 }
