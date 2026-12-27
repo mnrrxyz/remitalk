@@ -253,7 +253,7 @@ try {
   await fulano.line('Devices', '2');
   await fulano.sees('Unknown device');
   await fulano.shot('12e-unknown');
-  await fulano.line('Log out all other devices');
+  await fulano.tap('Log out all other devices');
   await fulano.answer('Log out all other devices?', 'Log out', '12h-logout-all');
   await laptop.sees('Log in with RemiliaNET');
   await fulano.until(`!document.body.innerText.includes('Other devices')`, 'no other devices');

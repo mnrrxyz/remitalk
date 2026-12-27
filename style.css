@@ -104,6 +104,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 .finder { flex: none; position: relative; padding: 2px 10px 10px; background: var(--bar); border-bottom: 1.5px solid var(--line); color: var(--soft); } .finder > svg { position: absolute; left: 20px; top: 12px; width: 18px; height: 18px; stroke-width: 2; pointer-events: none; } .finder .field { min-height: 38px; padding: 7px 10px 7px 34px; border-radius: 6px; color: var(--ink); } .searching .finder .field { padding-right: 38px; } .finder .close { color: var(--ink); } .finder .close { position: absolute; right: 17px; top: 9px; } .finder .close[hidden] { display: none; }
 /* Lines that lead somewhere or do something, in groups. */
 .opts { background: #fff; border-block: 1px solid #ddd; margin-block: 12px; } .opts + .opts { margin-top: 0; } .heading { margin: 14px 14px 6px; font: inherit; font-size: 13px; color: var(--soft); } .heading + .opts { margin-top: 0; }
+/* Something to do with all of a list, under it and in no box: it is not one more of them. */
+.apart { all: unset; box-sizing: border-box; cursor: pointer; min-height: 44px; padding: 12px 14px; margin-top: -8px; } .apart:hover { text-decoration: underline; text-underline-offset: 3px; }
 .opt { all: unset; box-sizing: border-box; width: 100%; min-height: 48px; padding: 9px 14px; display: flex; align-items: center; gap: 12px; } .opt + .opt { border-top: 1px solid #ddd; } .opt > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; } .opt small { display: block; font-size: 12px; line-height: 16px; color: var(--soft); }
 :is(button, a).opt { cursor: pointer; } :is(button, a).opt:hover { background: #f6f6fb; } .opt:disabled { opacity: .5; } .opt.goes::after { content: "›"; font-size: 18px; color: var(--soft); } .now { color: var(--soft); } .danger { color: var(--bad); }
 .switch { flex: none; box-sizing: border-box; width: 44px; height: 26px; padding: 3px; border-radius: 7px; background: #c6c6c6; transition: background .15s; } .switch i { display: block; width: 20px; height: 20px; border-radius: 5px; background: #fff; box-shadow: 0 1px 1px rgb(0 0 0 / .2); transition: translate .15s; }
@@ -114,8 +116,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 .ask > div { display: grid; gap: 10px; padding: 18px; } .ask h2 { margin: 0; font: inherit; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; } .ask p { margin: 0; overflow-wrap: anywhere; } .ask .code { font-size: 15px; line-height: 24px; white-space: pre-line; }
 .two-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 6px; } .two-buttons .btn { min-height: 42px; }
 .friendship { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 156px)); justify-content: center; gap: 8px; margin-top: 4px; } .friendship .btn { padding-inline: 0; } .tag { display: grid; place-items: center; color: var(--title); background: #ecedf7; border-radius: 4px; }
-.choices { display: grid; margin: 0 -18px -8px; border-top: 1px solid #ddd; } .choices .opt { padding-inline: 18px; } .choices [aria-checked="true"]::after { content: "✓"; color: var(--title); } .choices [aria-checked="true"] { color: var(--title); }
-#chats > .opt { border-bottom: 1px solid #ddd; background: #fff; } #chats > .opt.open { background: #eeeef7; } .shut .two-buttons { margin-top: 10px; } .shut .two-buttons .btn { margin: 0; } .shut .btn:not(.danger) { color: var(--ink); } .opt:focus-visible { outline-offset: -2px; }
+.choices { display: grid; margin: 0 -18px -18px; border-top: 1px solid #ddd; } .choices .opt { padding-inline: 18px; } .choices [aria-checked="true"]::after { content: "✓"; color: var(--title); } .choices [aria-checked="true"] { color: var(--title); }
+#chats > .opt { border-bottom: 1px solid #ddd; background: #fff; } #chats > .opt.open { background: #eeeef7; } #chats > .opt:hover { background: #f6f6fb; } .shut .two-buttons { margin-top: 10px; } .shut .two-buttons .btn { margin: 0; } .shut .btn:not(.danger) { color: var(--ink); } .opt:focus-visible { outline-offset: -2px; }
 .portrait { display: grid; justify-items: center; gap: 8px; padding: 22px 18px 18px; text-align: center; border-bottom: 1px solid #ddd; background: #fff; } .portrait p { margin: 0; overflow-wrap: anywhere; } .portrait .chip { margin: 0; font-size: 16px; }
 
 /* On a phone, what fills the screen goes from edge to edge: the list, a conversation, the settings. The bar reaches the top,
@@ -128,7 +130,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
   .two .bar { min-height: calc(50px + env(safe-area-inset-top)); padding: calc(6px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left)); border-bottom-width: 1px; }
   .two .bar.back { padding-left: max(8px, env(safe-area-inset-left)); }
   .heading { margin-left: max(16px, env(safe-area-inset-left)); }
-  .row, .group, .opt, .notice { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .row, .group, .opt, .apart, .notice { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
   .row { padding-top: 12px; padding-bottom: 12px; }
   .finder { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); } .finder > svg { left: calc(max(12px, env(safe-area-inset-left)) + 10px); } .finder .close { right: calc(max(12px, env(safe-area-inset-right)) + 7px); }
   /* While looking for someone, the box goes up and what there is to see takes the room. */

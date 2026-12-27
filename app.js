@@ -482,10 +482,10 @@ const views = {
       const [mine, ...others] = await client.devices();
       return [
         heading('This device'),
-        lines(h('div', { className: 'opt' }, h('span', {}, mine.name)),
-          others.length > 0 && line('Log out all other devices', { look: 'danger', run: () => ask('Log out all other devices?', '', 'Log out', async () => { await client.forgetOthers(); draw(); }) })),
+        lines(h('div', { className: 'opt' }, h('span', {}, mine.name))),
         others.length > 0 && [heading('Other devices'), lines(others.map((d) => line(d.name || 'Unknown device', { look: 'goes', under: d.name && lastUsed(d.day),
-          run: () => ask(d.name ? `Log out ${d.name}?` : 'Log out this device?', d.name ? '' : 'If you don’t recognize it, someone else may be in your account.', 'Log out', async () => { await client.forget(d.id); draw(); }) })))],
+          run: () => ask(d.name ? `Log out ${d.name}?` : 'Log out this device?', d.name ? '' : 'If you don’t recognize it, someone else may be in your account.', 'Log out', async () => { await client.forget(d.id); draw(); }) }))),
+          h('button', { type: 'button', className: 'apart danger', onclick: () => ask('Log out all other devices?', '', 'Log out', async () => { await client.forgetOthers(); draw(); }) }, 'Log out all other devices')],
       ];
     });
   },
