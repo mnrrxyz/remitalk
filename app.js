@@ -52,7 +52,9 @@ function icon(...paths) {
   svg.setAttribute('aria-hidden', 'true');
   return svg;
 }
-const title = (chinese, english) => h('h1', {}, h('i', { lang: 'zh' }, chinese), ` ${english}`);
+const title = (chinese, english) => h('h1', {}, h('i', { lang: 'zh' }, chinese), ' ', english);
+// While there is no line to the server this takes the place of something in the bar, so that nothing under it moves.
+const orConnecting = (usual) => [h('span', { className: 'online', hidden: !state.up }, usual), h('span', { className: 'offline', hidden: state.up, role: 'status' }, 'Connecting…')];
 const back = (to) => button('‹', (event) => { event.currentTarget.disabled = true; up(to ?? { name: 'list' }); }, { className: 'btn icon', 'aria-label': 'Back' });
 const top = (chinese, english, ...end) => h('header', { className: 'bar' }, title(chinese, english), end.length > 0 && h('span', { className: 'end' }, end));
 const topBack = (chinese, english, to) => h('header', { className: 'bar back' }, back(to), title(chinese, english));
@@ -103,7 +105,7 @@ function tell(title, ...text) { const close = open(h('h2', {}, title), text.map(
 function choose(title, options, now, pick) {
   const close = open(h('h2', {}, title), h('div', { className: 'choices' }, options.map((o) => h('button', { type: 'button', className: 'opt', role: 'radio', 'aria-checked': String(o === now), onclick: act(async () => { close(); if (o !== now) await pick(o); }) }, h('span', {}, o)))));
 }
-async function copy(text, b) { await navigator.clipboard.writeText(text); const was = b.textContent; b.textContent = 'Copied'; setTimeout(() => { b.textContent = was; }, 1500); }
+async function copy(text, b) { await navigator.clipboard.writeText(text); const was = b.textContent; b.style.minWidth = `${b.getBoundingClientRect().width}px`; b.textContent = 'Copied'; setTimeout(() => { b.textContent = was; b.style.minWidth = ''; }, 1500); }
 function save(name, text) {
   const link = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name });
   link.click();
@@ -233,7 +235,6 @@ function draw() {
   root.replaceChildren(...[list(), main].filter(Boolean));
   main?.dispatchEvent(new Event('shown'));
 }
-const offline = () => h('p', { className: 'offline', hidden: state.up, role: 'status' }, 'Connecting…');
 
 // What is left half written comes first, unless it is on the screen.
 function preview(c) {
@@ -275,9 +276,9 @@ const row = (c) => h('button', { type: 'button', className: `row ${c.unread ? 'u
   h('span', { className: 'last' }, h('span', {}, preview(c)), c.unread > 0 && h('i', { className: 'num' }, String(c.unread))));
 
 function list() {
-  const head = top('私信', 'Messages', button('⚙︎', () => go({ name: 'settings' }), { className: 'btn icon', 'aria-label': 'Settings' }));
+  const head = top('私信', orConnecting('Messages'), button('⚙︎', () => go({ name: 'settings' }), { className: 'btn icon', 'aria-label': 'Settings' }));
   head.classList.add('joined');
-  const shown = win(head, finder.bar, offline(), h('div', { id: 'around' }), h('div', { className: 'scroll dots', id: 'chats' }));
+  const shown = win(head, finder.bar, h('div', { id: 'around' }), h('div', { className: 'scroll dots', id: 'chats' }));
   fillList(shown);
   return shown;
 }
@@ -407,8 +408,9 @@ function lastUsed(date) {
 function friendship(sub) {
   const f = client.friends.of(sub) ?? { friend: client.isFriend(sub) };
   const does = (text, what, off) => h('button', { type: 'button', className: 'btn', disabled: !!off, onclick: act(() => withFriends({ what, sub })) }, text);
-  return h('div', { className: 'friendship' }, f.friend ? h('span', { className: 'tag' }, 'Friends') : f.from ? [does('Accept request', 'accept'), does('Decline', 'decline')] : does(f.to ? 'Requested' : 'Add friend', 'add', f.to),
-    f.poke > Date.now() ? does('Poked', 'poke', true) : does('Poke', 'poke'));
+  // Always two places of the same size, whatever they say.
+  return h('div', { className: 'friendship' }, !f.friend && f.from ? [does('Accept request', 'accept'), does('Decline', 'decline')]
+    : [f.friend ? h('span', { className: 'tag' }, 'Friends') : does(f.to ? 'Requested' : 'Add friend', 'add', f.to), f.poke > Date.now() ? does('Poked', 'poke', true) : does('Poke', 'poke')]);
 }
 
 const views = {
@@ -684,7 +686,7 @@ function chatView(sub) {
   }
   let keeping;
   const keep = () => { client.keepDraft(sub, { text: input.value.trim() && input.value, to: here.to?.id }); clearTimeout(keeping); keeping = setTimeout(() => client.saveDrafts().catch(() => {}), 200); };
-  const grow = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 3}px`; sendIt.disabled = !input.value.trim(); };
+  const grow = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`; sendIt.disabled = !input.value.trim(); };
   input.addEventListener('input', () => { grow(); keep(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && here.to) { e.preventDefault(); answer(null); }
@@ -716,7 +718,7 @@ function chatView(sub) {
       here.who = who;
       here.hue ??= client.me.profile?.hue ?? 230;
       here.newFrom ??= past.newFrom;
-      head.replaceChildren(face(who, 'small'), h('span', {}, chip(who), h('span', { className: 'handle' }, `~${who.person.handle}`)));
+      head.replaceChildren(face(who, 'small'), h('span', {}, chip(who), h('span', { className: 'handle' }, orConnecting(`~${who.person.handle}`))));
       const stranger = past.stranger && !past.blocked && client.me.status === 'in' && !who.person.gone;
       const why = stranger ? `Let ${nameOf(who)} message you?` : client.me.status !== 'in' ? 'You can’t send messages any more' : past.blocked ? `You blocked ${nameOf(who)}` : who.person.gone ? `${nameOf(who)} left RemiTalk` : null;
       fill(shut, why, stranger && h('span', { className: 'two-buttons' }, button('Block', () => ask(`Block ${nameOf(who)}?`, 'You won’t get their messages, and they won’t know.', 'Block', async () => { await client.block(sub, true); await refreshList(); go({ name: 'list' }); }), { className: 'btn danger' }),
@@ -750,7 +752,7 @@ function chatView(sub) {
   }
   const retry = () => waiting().filter((m) => m.failed).forEach((m) => deliver(m));
   Object.assign(here, { paint, update, load, seen, heard, retry });
-  const view = win(h('header', { className: 'bar back chat' }, back(history.state?.under?.startsWith('strangers') ? { name: 'strangers' } : undefined), head), offline(), talk, h('div', { className: 'float' }, down), foot, shut);
+  const view = win(h('header', { className: 'bar back chat' }, back(history.state?.under?.startsWith('strangers') ? { name: 'strangers' } : undefined), head), talk, h('div', { className: 'float' }, down), foot, shut);
   view.addEventListener('shown', () => { load().then(resume); if (matchMedia('(pointer: fine)').matches) input.focus(); });
   return view;
 }
@@ -770,6 +772,7 @@ client.addEventListener('line', async ({ detail }) => {
   const returned = detail.up && !state.up;
   state.up = detail.up;
   document.querySelectorAll('.offline').forEach((o) => { o.hidden = state.up; });
+  document.querySelectorAll('.online').forEach((o) => { o.hidden = !state.up; });
   if (!returned) return;
   if (await client.where() !== 'ready') return show();
   looking();

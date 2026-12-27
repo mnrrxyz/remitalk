@@ -536,6 +536,18 @@ try {
   await fulano.until(`!document.querySelector('.sending') && [...document.querySelectorAll('.bubble')].filter((b) => b.textContent === 'slow one').length === 1`, 'sent, once');
   step('a message on its way says so, and is not lost by leaving');
 
+  // The line falls: it is said in the bar, and nothing under it moves.
+  await fulano.js(`(() => { window.lines = []; const send = WebSocket.prototype.send; WebSocket.prototype.send = function (text) { if (!lines.includes(this)) lines.push(this); send.call(this, text); }; })()`);
+  await fulano.say('one before it falls');
+  await lost.sees('one before it falls');
+  const top = () => fulano.js(`document.querySelector('#talk').getBoundingClientRect().y`);
+  const was = await top();
+  await fulano.js(`lines.forEach((l) => l.close())`);
+  await fulano.until(`!!document.querySelector('.bar .who .offline')?.offsetParent && !document.querySelector('.bar .who .online').offsetParent`, 'said in the bar');
+  assert.equal(await top(), was);
+  await fulano.until(`!document.querySelector('.bar .who .offline').offsetParent && !!document.querySelector('.bar .who .online').offsetParent`, 'the line again');
+  step('without a line it says so in the bar, and nothing moves');
+
   // Friends and pokes: the login is enough. If that session is over, through RemiliaNET and back.
   await fulano.js(`(async () => { const { store } = await import('/store.js'); await store.delete('remilia'); })()`);
   await fulano.visit();
@@ -557,13 +569,19 @@ try {
   await fulano.sees('Requested');      // back on the same profile, and done
   await fulano.shot('42-requested');
   await zutano.js(`(() => { const now = Date.now; Date.now = () => now() + 11_000; document.querySelector('.bar .who').click(); })()`);
+  // Two places that stay where they are and as they are, whatever they say.
+  const places = (p) => p.js(`JSON.stringify([...document.querySelectorAll('.friendship > *')].map((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return [x, y, width, height]; }))`);
+  const still = await places(zutano);
   await zutano.sees('Accept request');      // asked a moment ago
-  await zutano.tap('Poke');
-  await zutano.sees('Poked');
-  await zutano.sees('Accept request');
+  assert.equal(await places(zutano), still);
+  assert.deepEqual(await zutano.js(`[...document.querySelectorAll('.friendship .btn')].filter((b) => b.scrollWidth > b.clientWidth).length`), 0);
   await zutano.shot('43-asked');
   await zutano.tap('Accept request');
   await zutano.sees('Friends');
+  assert.equal(await places(zutano), still);
+  await zutano.tap('Poke');
+  await zutano.sees('Poked');
+  assert.equal(await places(zutano), still);
   await zutano.shot('44-friends');
   await fulano.visit();
   step('friends and pokes need nothing but the login, and if that is over one connects and comes back to where one was');
@@ -617,6 +635,13 @@ try {
   assert.deepEqual(await zutano.js(`[document.querySelector('.finder input').value, document.activeElement === document.querySelector('.finder input'), document.querySelectorAll('#chats .row').length]`), ['an', true, 2]);
   await zutano.type('nobody at all');
   await zutano.sees('No results for “nobody at all”');
+  // It says it was copied without changing size.
+  const invite = () => zutano.js(`document.querySelector('.empty .btn').getBoundingClientRect().width`);
+  const wide = await invite();
+  await zutano.js(`navigator.clipboard.writeText = async () => {}`);
+  await zutano.tap('Copy invite link');
+  await zutano.sees('Copied');
+  assert.equal(await invite(), wide);
   await zutano.tap('Clear');
   await zutano.until(`document.querySelector('.finder input').value === '' && !document.querySelector('.searching')`, 'the list again');
   await zutano.sees('are you looking for me?');

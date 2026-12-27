@@ -65,7 +65,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .row.unread .last { color: var(--ink); } .row.open { background: #eeeef7; } .row:hover { background: #f6f6fb; }
 .num { font-style: normal; background: var(--mark); color: #fff; font-size: 12px; line-height: 18px; min-width: 18px; padding: 0 5px; border-radius: 3px; text-align: center; }
 .notice { padding: 11px 14px; background: #fdf8e6; border-bottom: 1.5px solid var(--line); display: grid; gap: 9px; } .notice div { display: flex; gap: 8px; }
-.offline { flex: none; padding: 5px 14px; font-size: 13px; background: #f7e7de; color: var(--bad); border-bottom: 1.5px solid var(--line); }
 .empty { padding: 34px 20px; display: grid; gap: 14px; justify-items: center; text-align: center; }
 
 .talk { padding: 10px 12px 12px; display: flex; flex-direction: column; }
@@ -114,7 +113,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 .ask { width: min(calc(100vw - 40px), 330px); padding: 0; color: inherit; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); } .ask::backdrop { background: rgb(0 0 0 / .28); }
 .ask > div { display: grid; gap: 10px; padding: 18px; } .ask h2 { margin: 0; font: inherit; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; } .ask p { margin: 0; overflow-wrap: anywhere; } .ask .code { font-size: 15px; line-height: 24px; white-space: pre-line; }
 .two-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 6px; } .two-buttons .btn { min-height: 42px; }
-.friendship { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin-top: 4px; } .friendship .btn { min-width: 104px; } .tag { padding: 7px 14px; color: var(--title); background: #ecedf7; border-radius: 4px; }
+.friendship { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 156px)); justify-content: center; gap: 8px; margin-top: 4px; } .friendship .btn { padding-inline: 0; } .tag { display: grid; place-items: center; color: var(--title); background: #ecedf7; border-radius: 4px; }
 .choices { display: grid; margin: 0 -18px -8px; border-top: 1px solid #ddd; } .choices .opt { padding-inline: 18px; } .choices [aria-checked="true"]::after { content: "✓"; color: var(--title); } .choices [aria-checked="true"] { color: var(--title); }
 #chats > .opt { border-bottom: 1px solid #ddd; background: #fff; } #chats > .opt.open { background: #eeeef7; } .shut .two-buttons { margin-top: 10px; } .shut .two-buttons .btn { margin: 0; } .shut .btn:not(.danger) { color: var(--ink); } .opt:focus-visible { outline-offset: -2px; }
 .portrait { display: grid; justify-items: center; gap: 8px; padding: 22px 18px 18px; text-align: center; border-bottom: 1px solid #ddd; background: #fff; } .portrait p { margin: 0; overflow-wrap: anywhere; } .portrait .chip { margin: 0; font-size: 16px; }
@@ -129,7 +128,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
   .two .bar { min-height: calc(50px + env(safe-area-inset-top)); padding: calc(6px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left)); border-bottom-width: 1px; }
   .two .bar.back { padding-left: max(8px, env(safe-area-inset-left)); }
   .heading { margin-left: max(16px, env(safe-area-inset-left)); }
-  .row, .group, .opt, .notice, .offline { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .row, .group, .opt, .notice { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
   .row { padding-top: 12px; padding-bottom: 12px; }
   .finder { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); } .finder > svg { left: calc(max(12px, env(safe-area-inset-left)) + 10px); } .finder .close { right: calc(max(12px, env(safe-area-inset-right)) + 7px); }
   /* While looking for someone, the box goes up and what there is to see takes the room. */
