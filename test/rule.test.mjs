@@ -91,7 +91,7 @@ function pieces(thing, found = new Set()) {
   return found;
 }
 
-// Returns { who: [[sub, sub], ...], when: [reason, ...] }.
+// Returns { who: [[sub, sub], ...], when: [reason, ...], whose: [sub, ...] }: that last one, of the locked notes.
 // before, after: the whole database, when they started talking and at the end. lines: everything each line carried.
 async function accuse({ before, after, lines, from, to, rowids }) {
   const [who, when] = [new Map(), []];
@@ -103,7 +103,7 @@ async function accuse({ before, after, lines, from, to, rowids }) {
   const owner = new Map();
   for (const table of PERSONAL) for (const row of after[table] ?? []) if (row.sub) for (const piece of pieces(row)) owner.set(piece, owner.has(piece) && owner.get(piece) !== row.sub ? null : row.sub);
   const only = new Map();
-  for (const { name, said } of named) for (const { text } of said) for (const piece of pieces(text)) if (!owner.has(piece)) only.set(piece, only.has(piece) && only.get(piece) !== name ? null : name);
+  for (const { name, said } of named) for (const { text } of said) for (const piece of pieces(JSON.parse(text))) if (!owner.has(piece)) only.set(piece, only.has(piece) && only.get(piece) !== name ? null : name);
   for (const [piece, name] of only) owner.set(piece, name);
   // Each piece as it is, and hashed, whole and cut.
   const trace = new Map();
@@ -119,9 +119,11 @@ async function accuse({ before, after, lines, from, to, rowids }) {
   // Whose is each line without a name, and what boxes it uses.
   const boxes = [...new Set(after.boxes.map((m) => m.box))];
   const users = new Map(boxes.map((box) => [box, []]));
+  const whose = after.slips.flatMap((slip) => traced(slip));
   for (const { said } of unnamed) {
     const people = new Set(said.flatMap((m) => traced(m.text)));
     for (const box of boxes) if (said.some((m) => m.text.includes(box))) users.get(box).push(...people);
+    for (const { address } of after.slips) if (said.some((m) => m.text.includes(address))) whose.push(...people);
     for (const { up, text } of said) if (up) { const { ask, to: list } = JSON.parse(text); if (ask === 'listen' && String(list) !== String([...list].sort())) who.set('whoever is in that place of the list', ['the order of what a line listens to']); }
   }
   // Whatever sits next to a box in any table without names.
@@ -136,7 +138,7 @@ async function accuse({ before, after, lines, from, to, rowids }) {
   for (const table of PERSONAL) if (JSON.stringify(before[table]) !== JSON.stringify(after[table])) when.push(`${table} changed while they talked`);
   for (const { said } of named) if (said.some((m) => m.at > from && m.at < to)) when.push('a line with a name was in use while they talked');
   for (const table of rowids) when.push(`${table} has its rows numbered`);
-  return { who: [...who].map(([two, how]) => ({ who: two.split('|'), how: how[0] })), when: [...new Set(when)] };
+  return { who: [...who].map(([two, how]) => ({ who: two.split('|'), how: how[0] })), when: [...new Set(when)], whose: [...new Set(whose)] };
 }
 
 // Four people here, all with notices. Two of them talk, on three devices. `wrong` puts back something that should not be.
@@ -179,9 +181,57 @@ async function talk(wrong = async () => {}) {
 }
 
 test('nobody can say who talked to whom, or when, with everything the server had', async () => {
-  const { who, when, lines } = await talk();
+  const { who, when, whose, lines } = await talk();
   assert.ok(lines.length > 15, 'the accuser had something to look at');
-  assert.deepEqual({ who, when }, { who: [], when: [] });
+  assert.deepEqual({ who, when, whose }, { who: [], when: [], whose: [] });
+});
+
+// Each device leaves its name and the day in its person's locked notes. Two people open the app on three devices, for three days.
+// Returns what the server could know about that: { found, moved, whose }.
+async function days(wrong = async () => {}) {
+  const w = await world({ watch: true });
+  const { now } = Date;
+  try {
+    const a = await w.join('fulano');
+    const b = await w.join('mengana', a);
+    const phone = w.device(a.keys);
+    await phone.start();
+    await w.login(phone, 'fulano');
+    await phone.open();
+    const all = [a, b, phone];
+    for (const [i, one] of all.entries()) one.deviceName = `${MARKS[0]} ${i}`;
+    await wrong(w, all);
+    const [moved, marks, from] = [new Set(), [MARKS[0]], now()];
+    let before = dump(w);
+    for (let day = 1; day <= 3; day++) {
+      Date.now = () => now() + day * 86_400_000;
+      for (const one of all) { one.stop(); await calm(5); await one.start(); await one.chats(); }
+      await calm();
+      const after = dump(w);
+      for (const table of Object.keys(after)) if (JSON.stringify(before[table]) !== JSON.stringify(after[table])) moved.add(table);
+      before = after;
+      marks.push(a.book.data.devices[(await a.store.get('device')).id].day);
+    }
+    assert.deepEqual((await a.devices()).map((d) => [d.name, d.day]).sort(), [0, 2].map((i) => [`${MARKS[0]} ${i}`, marks.at(-1)]));      // they do know
+    assert.equal(new Set(marks).size, 4);
+    assert.deepEqual(w.errors, []);
+    const { whose } = await accuse({ before, after: before, lines: w.lines, from, to: from, rowids: [] });
+    return { found: search({ 'the network': w.log.join('\n'), 'the database': JSON.stringify(before) }, marks), moved: [...moved].sort(), whose };
+  } finally { Date.now = now; w.end(); }
+}
+test('what a device is, and the day it was used, says nothing to the server', async () => {
+  const { found, moved, whose } = await days();
+  assert.deepEqual({ found, whose }, { found: [], whose: [] });
+  assert.deepEqual(moved.filter((table) => PERSONAL.includes(table)), []);      // nothing with a name moves when the app is opened
+  assert.ok(moved.includes('slips'));
+});
+test('and it would be noticed if it did', async () => {
+  const told = await days(async (w, all) => { for (const one of all) { const chats = one.chats.bind(one); one.chats = async () => { const list = await chats(); await one.ask('devices', { day: one.book.data.devices[(await one.store.get('device')).id].day }); return list; }; } });
+  assert.notDeepEqual(told.found, []);
+  const kept = await days(async (w) => { const receive = w.hub.receive.bind(w.hub); w.hub.receive = async (socket, text) => { await receive(socket, text); const { sub } = w.hub.sockets.get(socket) ?? {}; if (sub && JSON.parse(text).ask === 'enter') w.sql.exec('UPDATE accounts SET asked_at = ? WHERE sub = ?', Date.now(), sub); }; });
+  assert.ok(kept.moved.includes('accounts'));
+  const signed = await days(async (w, all) => { for (const one of all) { await one.talk(); one.own.address = async (what) => (await sha256(what === 'book' ? one.me.sub : `${one.me.sub}${what}`)).slice(0, 22); } });
+  assert.ok(signed.whose.length > 0);
 });
 
 // Each of these is a way of getting it wrong, and the accuser has to notice.

@@ -17,6 +17,9 @@ import { backupSecret, createPasskey, makeBackupKey, makeBox, makeVault, openBox
 const [PAGE, STOCK] = [60, 5];
 const NOT_HERE = 'That person is not here any more.';
 
+// The day, where this person is.
+const today = () => new Date(Date.now() - new Date(Date.now()).getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+
 export class Client extends EventTarget {
   // store: { get, set, delete, clear }, all async, able to keep CryptoKeys.
   constructor({ config, store, origin, deviceName = '', passkeys = { create: createPasskey, use: usePasskey }, fetch = (...a) => globalThis.fetch(...a) }) {
@@ -521,7 +524,7 @@ export class Client extends EventTarget {
     const talked = new Set([...this.boxes.values()].filter((b) => b.last).map((b) => b.sub));
     for (const sub of this.known.keys()) if (!talked.has(sub) && this.people.get(sub)?.person.gone) { this.known.delete(sub); this.people.delete(sub); }
     await this.change(this.book, (book) => {
-      (book.devices ??= {})[id] = { name: this.deviceName, ear: this.ear };
+      (book.devices ??= {})[id] = { name: this.deviceName, ear: this.ear, day: today() };
       book.people ??= {};
       for (const sub of talked) { const k = this.known.get(sub); if (k) book.people[sub] = { keys: [...k.keys], name: k.name, current: k.current, until: k.until }; }
     });
@@ -714,32 +717,47 @@ export class Client extends EventTarget {
     else await this.store.delete('bells');
   }
   slots(bells, ear) { return Promise.all(bells.map(async (bell) => ({ bell, slot: await slotOf(ear, bell) }))); }
-  // Takes down bells: those of one device, or of all of this person's.
-  async unhook(ear, subs = [...this.people.keys()]) {
-    const [bells, ears] = [[], ear ? [ear] : [...new Set([this.ear, ...Object.values(this.book.data.devices ?? {}).map((d) => d.ear)])]];
+  // Takes down bells: those of some devices, or of all of this person's.
+  async unhook(some, subs = [...this.people.keys()]) {
+    const [bells, ears] = [[], some ?? [...new Set([this.ear, ...Object.values(this.book.data.devices ?? {}).map((d) => d.ear)])]];
     for (const sub of subs) for (const [id, { publicKey }] of this.people.get(sub).person.keys) bells.push(await bellOf(await (await this.pair(sub, id, publicKey)).bell(this.account.keyId)));
     const slots = (await Promise.all(ears.map((e) => this.slots(bells.sort(), e)))).flat();
     for (let i = 0; i < slots.length; i += 200) await this.quiet('unhook', { bells: slots.slice(i, i + 200) });
   }
   // Whether this device is being looked at.
-  async watching(on) { await this.talk(); await this.quiet('look', { away: !on }); }
+  async watching(on) {
+    await this.talk();
+    await this.quiet('look', { away: !on });
+    if (!on || this.me.status !== 'in') return;
+    const { id } = await this.store.get('device');      // it may have been left open since yesterday
+    await this.change(this.book, (book) => { if (book.devices?.[id]) book.devices[id].day = today(); });
+  }
 
-  // --- devices. The server knows how many there are; what they are called is in the book.
+  // --- devices. The server knows how many there are. What they are called, and the last day each was used, is in the book: the day
+  // and not the hour, so that the book is written once a day at most.
   async devices() {
     await this.talk();
-    const names = this.book.data.devices ?? {};
-    return (await this.ask('devices')).map(({ id, here }) => ({ id, here, name: names[id]?.name ?? '' })).sort((a, b) => b.here - a.here);
+    const notes = this.book.data.devices ?? {};
+    return (await this.ask('devices')).map(({ id, here }) => ({ id, here, name: notes[id]?.name ?? '', day: notes[id]?.day ?? '' }))
+      .sort((a, b) => b.here - a.here || !!b.name - !!a.name || (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
   }
-  async forget(device) {
+  // Logs out one of this person's other devices, or all of them. Nothing rings on them any more.
+  async forget(device) { return this.forgetThese([device], { device }); }
+  async forgetOthers() {
+    const { id } = await this.store.get('device');
     await this.talk();
-    const { ear } = this.book.data.devices?.[device] ?? {};
-    await this.ask('forget', { device });
-    if (ear && ear !== this.ear) await this.unhook(ear);
-    await this.change(this.book, (book) => { delete book.devices?.[device]; });
+    return this.forgetThese(Object.keys(this.book.data.devices ?? {}).filter((one) => one !== id), { others: true });
+  }
+  async forgetThese(devices, which) {
+    await this.talk();
+    const ears = devices.map((id) => this.book.data.devices?.[id]?.ear).filter((ear) => ear && ear !== this.ear);
+    await this.ask('forget', which);
+    if (ears.length) await this.unhook(ears);
+    await this.change(this.book, (book) => { for (const id of devices) delete book.devices?.[id]; });
   }
   async logOut() {
     const { id } = await this.store.get('device');
-    if (await this.where() === 'ready') await this.talk().then(() => this.unhook(this.ear)).then(() => this.change(this.book, (book) => { delete book.devices?.[id]; })).catch(() => {});
+    if (await this.where() === 'ready') await this.talk().then(() => this.unhook([this.ear])).then(() => this.change(this.book, (book) => { delete book.devices?.[id]; })).catch(() => {});
     await this.ask('forget', { device: id });
     await this.forgetEverything();
   }

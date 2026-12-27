@@ -370,8 +370,8 @@ const ASKS = {
   // --- devices and leaving
   devices: ['someone', function (session) { return this.rows('SELECT id FROM devices WHERE sub = ?', session.sub).map(({ id }) => ({ id, here: id === session.device })); }],
   // A device that was thrown out still knows where the messages are. Without a permit, that is no use to it.
-  forget: ['someone', function (session, { device }) {
-    if (device === session.device) this.sql.exec('DELETE FROM devices WHERE id = ?', device);
+  forget: ['someone', function (session, { device, others }) {
+    if (others) { if (this.shut(session.sub, session)) this.renew(); } else if (device === session.device) this.sql.exec('DELETE FROM devices WHERE id = ?', device);
     else if (this.shut(session.sub, session, String(device))) this.renew();
   }],
   leave: ['someone', function (session) {

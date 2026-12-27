@@ -388,6 +388,63 @@ given('a removed device stays out, and does not read what comes later', async (w
   assert.equal((await a.devices()).length, 1);
 });
 
+// Someone whose clock says it is some days later.
+const later = async (days, run) => { const { now } = Date; Date.now = () => now() + days * 86_400_000; try { return await run(); } finally { Date.now = now; } };
+const dayIn = (days) => { const d = new Date(); d.setDate(d.getDate() + days); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
+const bookOf = (w, client) => w.hub.row('SELECT * FROM slips WHERE address = ?', client.book.address);
+
+given('each device says what it is and the last day it was used, to this person’s own devices', async (w) => {
+  const a = await w.join('fulano');
+  const phone = await elsewhere(w, a, 'fulano');
+  await calm();
+  assert.deepEqual((await a.devices()).map((d) => [d.here, d.name, d.day]), [[true, 'test', dayIn(0)], [false, 'test', dayIn(0)]]);
+  phone.stop();
+  const again = await later(3, () => reopened(w, a).then(async (one) => { await one.chats(); return one; }));
+  assert.deepEqual((await again.devices()).map((d) => [d.here, d.day]), [[true, dayIn(3)], [false, dayIn(0)]]);
+  // One that logged in and did not open the messages has nothing to say, and goes last.
+  const stranger = w.device();
+  await stranger.start();
+  await w.login(stranger, 'fulano');
+  assert.deepEqual((await again.devices()).map((d) => [d.name, d.day]), [['test', dayIn(3)], ['test', dayIn(0)], ['', '']]);
+});
+
+given('the book is written once a day, however many times the app is opened, and also if it was left open', async (w) => {
+  const a = await w.join('fulano');
+  let one = await reopened(w, a);
+  await one.chats();
+  const { version } = bookOf(w, one);
+  for (let i = 0; i < 3; i++) { one = await reopened(w, one); await one.chats(); await one.watching(false); await one.watching(true); }
+  assert.equal(bookOf(w, one).version, version);
+  await later(1, async () => { for (let i = 0; i < 3; i++) await one.watching(true); });
+  assert.equal(bookOf(w, one).version, version + 1);
+  assert.equal((await one.devices())[0].day, dayIn(1));
+});
+
+given('logging out all the other devices leaves this one, and nothing rings on them any more', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await a.notify('https://web.push.apple.com/this');
+  const others = [await elsewhere(w, a, 'fulano'), await elsewhere(w, a, 'fulano')];
+  for (const [i, one] of others.entries()) await one.notify(`https://web.push.apple.com/other-${i}`);
+  const stranger = w.device(a.keys);
+  await stranger.start();
+  await w.login(stranger, 'fulano');
+  await calm();
+  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells').n, 3);
+  await a.forgetOthers();
+  await calm();
+  assert.deepEqual((await a.devices()).map((d) => [d.here, d.name]), [[true, 'test']]);
+  assert.deepEqual(Object.keys(a.book.data.devices), [(await a.store.get('device')).id]);
+  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells').n, 1);
+  for (const one of [...others, stranger]) { one.stop(); assert.equal(await w.device(a.keys, one.store).start(), 'login'); }
+  await a.watching(false);
+  await b.send(a.me.sub, 'hi');
+  await calm(80);
+  assert.deepEqual(w.pushed, ['https://web.push.apple.com/this']);
+  assert.deepEqual(texts(await a.history(b.me.sub)), ['hi']);
+  assert.equal((await b.devices()).length, 1);      // nobody else's
+});
+
 given('someone taken off the list can read and export, but not write, from that moment', async (w) => {
   const a = await w.join('fulano');
   let b = await w.join('mengana', a);

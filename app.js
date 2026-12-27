@@ -8,10 +8,10 @@ const agent = navigator.userAgent;
 const isApplePhone = /iPhone|iPad|iPod/.test(agent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const wide = matchMedia('(min-width: 760px)');
-const system = isApplePhone ? 'iPhone' : /Android/.test(agent) ? 'Android' : /Mac/.test(agent) ? 'Mac' : /Windows/.test(agent) ? 'Windows' : 'Computer';
-const browser = [['Edg', 'Edge'], ['Firefox', 'Firefox'], ['Chrome', 'Chrome'], ['Safari', 'Safari']].find(([mark]) => agent.includes(mark))?.[1] ?? 'browser';
+const system = /iPhone|iPod/.test(agent) ? 'iPhone' : isApplePhone ? 'iPad' : /Android/.test(agent) ? 'Android' : /Mac/.test(agent) ? 'Mac' : /Windows/.test(agent) ? 'Windows' : /Linux/.test(agent) ? 'Linux' : 'a computer';
+const browser = [['Edg', 'Edge'], ['Firefox', 'Firefox'], ['FxiOS', 'Firefox'], ['Chrome', 'Chrome'], ['CriOS', 'Chrome'], ['Safari', 'Safari']].find(([mark]) => agent.includes(mark))?.[1] ?? 'Browser';
 
-const client = new Client({ config, store, origin: location.origin, deviceName: `${system}, ${installed ? 'app' : browser}` });
+const client = new Client({ config, store, origin: location.origin, deviceName: installed ? `${system}, RemiTalk app` : `${browser} on ${system}` });
 const root = document.querySelector('#app');
 const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', 'backup'] };
 
@@ -47,7 +47,7 @@ const button = (text, onclick, more = {}) => h('button', { type: 'button', class
 const loginButton = (onclick, size = 'remilia-login--block remilia-login--logo-center') => h('button', { type: 'button', className: `remilia-login remilia-login--spin ${size}`, onclick },
   h('img', { className: 'remilia-login__mark', src: '/brand/mark/remilianet-mark.svg', alt: '' }), h('span', { className: 'remilia-login__label' }, 'Log in with RemiliaNET'));
 const title = (chinese, english) => h('h1', {}, h('i', { lang: 'zh' }, chinese), ` ${english}`);
-const back = (to) => button('‹', () => go(to ?? { name: 'list' }), { className: 'btn icon', 'aria-label': 'Back' });
+const back = (to) => button('‹', (event) => { event.currentTarget.disabled = true; up(to ?? { name: 'list' }); }, { className: 'btn icon', 'aria-label': 'Back' });
 const top = (chinese, english, ...end) => h('header', { className: 'bar' }, title(chinese, english), end.length > 0 && h('span', { className: 'end' }, end));
 const topBack = (chinese, english, to) => h('header', { className: 'bar back' }, back(to), title(chinese, english));
 const win = (...children) => h('section', { className: 'win' }, ...children);
@@ -161,11 +161,16 @@ function showBackup(key) {
 }
 
 // --- the app
+// Each screen remembers which one it was opened from.
+const place = ({ name, with: sub = '' }) => `${name} ${sub}`;
 function go(view, replace) {
+  const under = replace ? history.state?.under : place(state.view);
   state.view = view;
-  history[replace ? 'replaceState' : 'pushState'](view, '');
+  history[replace ? 'replaceState' : 'pushState']({ ...view, under }, '');
   draw();
 }
+// The arrow on the screen does the same as the phone's own way back. If one got here some other way, it goes there all the same.
+const up = (to) => (history.state?.under === place(to) ? history.back() : go(to, true));
 addEventListener('popstate', (event) => { state.view = event.state ?? { name: 'list' }; draw(); });
 wide.addEventListener('change', () => { if (root.classList.contains('two')) draw(); });
 
@@ -247,6 +252,21 @@ async function refreshList() {
   if (root.classList.contains('two')) root.firstChild.replaceWith(list());
 }
 
+// A line with something to do at the end, and a screen inside Settings.
+const entry = (text, note, end) => h('div', {}, h('span', {}, text, note && h('small', {}, note)), end);
+function inner(chinese, english, content) {
+  const [body, wrong] = [h('div', { className: 'scroll dots' }), problem()];
+  content(wrong).then((parts) => fill(body, parts, h('div', { className: 'group bare' }, wrong)), (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, error.message)));
+  return win(topBack(chinese, english, { name: 'settings' }), body);
+}
+function lastUsed(date) {
+  if (!date) return 'Not opened since the last update';
+  const at = new Date(`${date}T12:00`);
+  const days = Math.round((new Date().setHours(12, 0, 0, 0) - at) / 86_400_000);
+  if (days < 2) return `Last active ${days < 1 ? 'today' : 'yesterday'}`;
+  return `Last active on ${at.toLocaleDateString('en', days < 7 ? { weekday: 'long' } : { month: 'long', day: 'numeric', ...(at.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) })}`;
+}
+
 const views = {
   find() {
     const [results, wrong] = [h('div', { className: 'scroll dots' }), problem()];
@@ -292,26 +312,74 @@ const views = {
     return win(topBack('资料', 'Profile', { name: 'chat', with: sub }), body);
   },
 
+  // Each line leads to a screen of its own, and says how things are there: at its end or, if there is no room, under its name.
   settings() {
-    const [body, wrong] = [h('div', { className: 'scroll dots' }), problem()];
-    Promise.all([client.ways(), client.devices(), client.blocked(), notices.on()]).then(([ways, devices, blocked, told]) => {
-      const line = (text, note, end) => h('div', {}, h('span', {}, text, note && h('small', {}, note)), end);
-      fill(body,
-        h('div', { className: 'group' }, me()),
-        client.me.owner && h('div', { className: 'group' }, line('Requests', 'Only you see this', button('See', () => go({ name: 'requests' })))),
-        h('div', { className: 'group' }, h('h2', {}, 'Ways back to your messages'), line('Passkey', ways.includes('passkey') ? 'Created' : 'None'),
-          line('Backup key', ways.includes('backup') ? 'Saved. A new one replaces it.' : 'Not saved', button(ways.includes('backup') ? 'Replace' : 'Save it', act(async () => showBackup(await client.addBackupKey()), wrong)))),
-        notices.possible && h('div', { className: 'group' }, line('Notifications', told ? 'On. They never say who or what.' : 'Off', button(told ? 'Turn off' : 'Turn on', act(async () => { await (told ? notices.stop() : notices.start()); draw(); }, wrong)))),
-        h('div', { className: 'group' }, h('h2', {}, 'Devices'), ...devices.map((d) => line(d.name || 'Device', d.here && 'This one', !d.here && sure('Remove', 'Tap again', async () => { await client.forget(d.id); draw(); }, wrong)))),
-        blocked.length > 0 && h('div', { className: 'group' }, h('h2', {}, 'Blocked'), ...blocked.map((b) => line(`~${b.handle}`, '', button('Unblock', act(async () => { await client.block(b.sub, false); await refreshList(); draw(); }, wrong))))),
-        h('div', { className: 'group' }, h('h2', {}, 'What the server keeps'), h('ul', { className: 'sees' }, ...['That you are here, and how many devices you use', 'Not who you talk to, nor when', 'Not what you write', 'Not your passkey or your backup key'].map((t) => h('li', {}, t))),
-          h('small', {}, 'Whoever runs the server could change it to find out who talks to whom, but not to read. And RemiliaNET sees who you look up the first time you write to them.')),
-        h('div', { className: 'group' },
-          line('Export messages', 'A text file, not locked', button('Export', act(() => exportChats(state.chats.map((c) => c.with)), wrong))),
-          line('Log out', 'Your messages stay on the server, locked', sure('Log out', 'Tap again', async () => { await client.logOut(); state.view = { name: 'list' }; show(); }, wrong)),
-          line('Delete account', 'The others keep your conversations', sure('Delete', 'Tap again', async () => { await client.leave(); state.view = { name: 'list' }; show(); }, wrong)), wrong));
-    }, (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, error.message)));
+    const wrong = problem();
+    const end = Object.fromEntries(['requests', 'devices', 'notifications', 'blocked'].map((name) => [name, h('span', { className: 'now' })]));
+    const under = { requests: h('small', {}, 'Only you see this'), ways: h('small') };
+    const line = (name, text) => h('button', { type: 'button', className: 'opt', onclick: () => go({ name }) }, h('span', {}, text, under[name]), end[name]);
+    const tell = (where, ask) => ask().then((text) => where.replaceChildren(text), (error) => wrong.replaceChildren(error.message));
+    const body = h('div', { className: 'scroll dots' },
+      h('div', { className: 'group' }, me()),
+      client.me.owner && h('div', { className: 'opts' }, line('requests', 'Requests')),
+      h('div', { className: 'opts' }, line('devices', 'Devices'), notices.possible && line('notifications', 'Notifications'), line('ways', 'Ways back to your messages'), line('blocked', 'Blocked')),
+      h('div', { className: 'opts' }, line('privacy', 'Privacy'), line('exporting', 'Export messages')),
+      h('div', { className: 'group last' },
+        entry('Log out', 'Your messages stay on the server, locked', sure('Log out', 'Tap again', async () => { await client.logOut(); state.view = { name: 'list' }; show(); }, wrong)),
+        entry('Delete account', 'The others keep your conversations', sure('Delete', 'Tap again', async () => { await client.leave(); state.view = { name: 'list' }; show(); }, wrong)), wrong));
+    if (client.me.owner) tell(end.requests, async () => String((await client.ask('requests')).filter((r) => r.status === 'asked').length || ''));
+    tell(end.devices, async () => String((await client.devices()).length));
+    if (notices.possible) tell(end.notifications, async () => (await notices.on() ? 'On' : 'Off'));
+    tell(under.ways, async () => ((await client.ways()).includes('backup') ? '' : 'No backup key saved'));
+    tell(end.blocked, async () => String((await client.blocked()).length || 'None'));
     return win(topBack('设置', 'Settings'), body);
+  },
+
+  devices() {
+    return inner('设备', 'Devices', async (wrong) => {
+      const [mine, ...others] = await client.devices();
+      return [
+        h('div', { className: 'group' }, h('h2', {}, 'This device'), entry(mine.name || 'This one'),
+          others.length > 0 && sure('Log out all other devices', 'Tap again to log them out', async () => { await client.forgetOthers(); draw(); }, wrong)),
+        h('div', { className: 'group' }, h('h2', {}, 'Other devices'),
+          others.length ? others.map((d) => entry(d.name || 'Unknown device', d.name ? lastUsed(d.day) : 'If it is not yours, log it out', sure('Log out', 'Tap again', async () => { await client.forget(d.id); draw(); }, wrong)))
+            : h('p', {}, 'You are not logged in anywhere else.')),
+      ];
+    });
+  },
+
+  notifications() {
+    return inner('通知', 'Notifications', async (wrong) => {
+      const on = await notices.on();
+      return h('div', { className: 'group' }, entry(on ? 'On' : 'Off', 'They never say who or what', button(on ? 'Turn off' : 'Turn on', act(async () => { await (on ? notices.stop() : notices.start()); draw(); }, wrong))));
+    });
+  },
+
+  ways() {
+    return inner('钥匙', 'Ways back', async (wrong) => {
+      const ways = await client.ways();
+      const saved = ways.includes('backup');
+      return h('div', { className: 'group' }, entry('Passkey', ways.includes('passkey') ? 'Created' : 'None'),
+        entry('Backup key', saved ? 'Saved. A new one replaces it.' : 'Not saved', button(saved ? 'Replace' : 'Save it', act(async () => showBackup(await client.addBackupKey()), wrong))));
+    });
+  },
+
+  blocked() {
+    return inner('黑名单', 'Blocked', async (wrong) => {
+      const all = await client.blocked();
+      if (!all.length) return h('div', { className: 'empty' }, 'You have not blocked anyone.');
+      return h('div', { className: 'group' }, all.map((b) => entry(`~${b.handle}`, '', button('Unblock', act(async () => { await client.block(b.sub, false); await refreshList(); draw(); }, wrong)))));
+    });
+  },
+
+  privacy() {
+    return inner('隐私', 'Privacy', async () => h('div', { className: 'group' }, h('h2', {}, 'What the server keeps'),
+      h('ul', { className: 'sees' }, ['That you are here, and how many devices you use', 'Not who you talk to, nor when', 'Not what you write', 'Not what your devices are, nor when you use them', 'Not your passkey or your backup key'].map((t) => h('li', {}, t))),
+      h('small', {}, 'Whoever runs the server could change it to find out who talks to whom, but not to read. And RemiliaNET sees who you look up the first time you write to them.')));
+  },
+
+  exporting() {
+    return inner('导出', 'Export', async (wrong) => h('div', { className: 'group' }, entry('All your messages', 'A text file, not locked: whoever has it can read it', button('Export', act(() => exportChats(state.chats.map((c) => c.with)), wrong)))));
   },
 
   requests() {
