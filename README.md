@@ -86,8 +86,8 @@ database. Until that person starts over, they could also pass for any of that pe
 - Everyone's app keeps the whole list of people, checks it, and listens to the box it has with each of them, used or not. The
   server is never asked about one person, and first messages need nothing special. On the line without a name the app asks which
   list everyone has, and stops if it is not the one it was given: a list made for one person would give away their line.
-- What a person blocked, how far they read and what their devices are called goes in locked notes to their own devices. Two
-  devices can write at once without losing anything.
+- What a person blocked, how far they read, what their devices are and the last day each was used goes in locked notes to their
+  own devices. Two devices can write at once without losing anything. It is the day and not the hour, written once a day.
 - A push address is kept locked, with a code that only the two people can work out. Whoever writes sends the code along; the
   server opens the address, rings, and forgets it ([bells.js](bells.js)).
 - The account key travels between devices inside a vault that the server keeps and cannot open. The vault's key is kept
