@@ -561,9 +561,10 @@ let held = null;      // what the menu that is open is about
 function openMenu(bubble, at, items, byTouch, strip) {
   closeMenu();
   const menu = h('div', { className: 'menu', role: 'menu' }, items);
-  const layer = h('div', { className: `over-all ${byTouch ? 'lift' : ''}`, onmousedown: (e) => e.preventDefault() }, strip, menu);
+  const lifts = byTouch || bubble.matches('.bubble');      // with a mouse, the menu of a chat is next to it
+  const layer = h('div', { className: `over-all ${lifts ? 'lift' : ''}`, onmousedown: (e) => e.preventDefault() }, strip, menu);
   document.body.append(layer);
-  const putBack = byTouch ? lift(layer, bubble, strip, menu) : beside(layer, at);
+  const putBack = lifts ? lift(layer, bubble, strip, menu, byTouch) : beside(layer, at);
   held = bubble;
   held.classList.add('held');
   const away = (e) => { if (![strip, menu].some((part) => part?.contains(e.target))) { e.preventDefault(); e.stopPropagation(); closeMenu(); } };
@@ -589,21 +590,22 @@ function beside(layer, at) {
   layer.style.top = `${at.y + height + edge > innerHeight ? Math.max(edge, at.y - height) : at.y}px`;
   return (was) => { layer.remove(); was.classList.remove('held'); };
 }
-// With a finger, what was held comes away from the rest, which blurs. It stays where it was if there is room for the strip above and
-// the menu below, both as far from it, and if there is not, it moves as little as it can. One that is too long is cut.
+// What was held comes away from the rest, with the strip above and the menu below, both as far from it. It stays where it was if there
+// is room for them, and if there is not, it moves as little as it can. One that is too long is cut.
+// With a finger, the rest blurs. With a mouse it does not, so one that moved would cover others: the whole window is room, and a menu
+// that does not fit below goes above the strip.
 // What moves is a copy: the real one is hidden, in its place, for when the copy goes back.
 // The strip casts a shadow of 4 under it, and a message one of 2: what is seen between them is the same above and below.
-const [OVER, UNDER] = [14, 12];
 const swift = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1;
-function lift(layer, what, strip, menu) {
+function lift(layer, what, strip, menu, byTouch) {
   const [was, screen, around, mine] = [what.getBoundingClientRect(), root.getBoundingClientRect(), what.closest('.scroll'), !!what.closest('.mine')];
   const copy = what.cloneNode(true);
   copy.inert = true;
   copy.classList.add('lifted');
   layer.classList.toggle('mine', mine);
   layer.style.setProperty('--h', getComputedStyle(what).getPropertyValue('--h'));
-  const veil = h('div', { className: 'veil' });
-  layer.prepend(veil, copy);
+  const veil = byTouch ? h('div', { className: 'veil' }) : null;
+  layer.prepend(...real([veil, copy]));
 
   const row = what.matches('.row');
   const [left, width] = row ? [8, screen.width - 16] : [was.left, was.width];
@@ -611,22 +613,26 @@ function lift(layer, what, strip, menu) {
   copy.style.width = `${width}px`;
   const tall = Math.max(was.height, copy.offsetHeight);
   const { paddingTop, paddingBottom } = getComputedStyle(layer);      // the clock and the home bar
-  const [above, below] = [strip ? strip.offsetHeight + OVER : 0, menu.offsetHeight + UNDER];
-  const bottom = screen.bottom - (root.classList.contains('typing') ? 14 : parseFloat(paddingBottom));
+  const [OVER, UNDER] = byTouch ? [14, 12] : [10, 8];
+  const over = strip ? strip.offsetHeight + OVER : 0;
+  let [above, below] = [over, menu.offsetHeight + UNDER];
+  const bottom = screen.bottom - (!byTouch ? 8 : root.classList.contains('typing') ? 14 : parseFloat(paddingBottom));
   let top = around.getBoundingClientRect().top + 10;
-  if (bottom - top - above - below < Math.min(tall, 60)) top = screen.top + parseFloat(paddingTop);      // over the bar too, if it is that tight
+  if (!byTouch || bottom - top - above - below < Math.min(tall, 60)) top = screen.top + parseFloat(paddingTop);      // over the bar too, with a mouse or if it is that tight
+  const up = !byTouch && was.bottom + below > bottom && was.top - above - below >= top;
+  if (up) [above, below] = [above + below, 0];
   const height = Math.min(tall, Math.max(40, bottom - top - above - below));
   const y = within(was.top, top + above, Math.max(top + above, bottom - below - height));
   copy.style.top = `${y}px`;
   copy.style.height = `${height}px`;
   copy.classList.toggle('cut-off', height < tall);
-  for (const [part, at, from] of [[strip, y - above, 'bottom'], [menu, y + height + UNDER, 'top']]) if (part) {
+  for (const [part, at, from] of [[strip, y - over, 'bottom'], up ? [menu, y - above, 'bottom'] : [menu, y + height + UNDER, 'top']]) if (part) {
     part.style.left = `${within(mine ? was.right - part.offsetWidth : left, 8, innerWidth - part.offsetWidth - 8)}px`;
     part.style.top = `${at}px`;
     part.style.transformOrigin = `${mine ? 'right' : 'left'} ${from}`;
   }
 
-  around.classList.add('still');
+  if (byTouch) around.classList.add('still');      // the wheel of a mouse closes the menu
   const place = (box) => `translate(${box.left - left}px, ${box.top - y}px) scaleX(${box.width / width})`;
   const go = (part, frames, ms) => part?.animate(frames, { duration: ms * swift, easing: 'cubic-bezier(.2, .9, .25, 1)', fill: 'both' });
   go(veil, { opacity: [0, 1] }, 200);
@@ -634,6 +640,13 @@ function lift(layer, what, strip, menu) {
   for (const part of [strip, menu]) go(part, { opacity: [0, 1], transform: ['scale(.8)', 'none'] }, 220);
   return (now) => {
     const back = 150;
+    if (!byTouch) {      // at once: this may be the right click that opens the next one
+      layer.remove();
+      now.classList.remove('held');
+      const from = y - now.getBoundingClientRect().top;
+      if (now.isConnected && Math.abs(from) > 1) go(now, { transform: [`translateY(${from}px)`, 'none'] }, back);
+      return;
+    }
     go(veil, { opacity: [1, 0] }, back);
     if (now.isConnected) go(copy, { transform: ['none', place(now.getBoundingClientRect())] }, back); else go(copy, { opacity: [1, 0] }, back);
     for (const part of [strip, menu]) go(part, { opacity: [1, 0] }, back * .7);
@@ -677,7 +690,7 @@ function chatView(sub) {
   const below = h('i', { className: 'num', hidden: true });
   const down = h('button', { type: 'button', className: 'down', hidden: true, 'aria-label': 'Go to the last message', onclick: () => talk.scrollTo({ top: talk.scrollHeight, behavior: 'smooth' }) }, icon('M12 5v14', 'M5.5 12.5 12 19l6.5-6.5'), below);
   // `quotes`: messages that others answer and are further back than what was brought. `fresh`: how many came while looking up.
-  const here = { sub, who: null, messages: [], more: false, newFrom: null, to: null, quotes: new Map(), fresh: 0, picked: new Map(), over: null };
+  const here = { sub, who: null, messages: [], more: false, newFrom: null, to: null, quotes: new Map(), fresh: 0, picked: new Map() };
   state.chat = here;
   // What was not sent yet outlives this screen.
   const waiting = () => state.waiting.get(sub) ?? [];
@@ -711,7 +724,7 @@ function chatView(sub) {
     if (m) input.focus();
   }
 
-  // --- reactions: a few, as in RemiliaNET's global chat, and in its strip. `picked`: what was just chosen and is on its way.
+  // --- reactions: a few, as in RemiliaNET's global chat, on top of the menu of a message. `picked`: what was just chosen and is on its way.
   function reactions(m) {
     const theirs = (m.reactions ?? []).find((r) => r.from !== client.me.sub)?.emoji ?? null;
     const mine = here.picked.has(m.id) ? here.picked.get(m.id).emoji : (m.reactions ?? []).find((r) => r.from === client.me.sub)?.emoji ?? null;
@@ -728,22 +741,8 @@ function chatView(sub) {
     refreshList();
     if (wrong) tell('That didn’t work', plain(wrong));
   }
-  const strip = (m, wrap = (b) => b) => h('div', { className: 'strip', role: 'group', 'aria-label': 'React' }, REACTIONS.map((emoji) => wrap(h('button', { type: 'button', 'aria-label': `React with ${emoji}`, 'aria-pressed': String(reactions(m).mine === emoji), onclick: () => { closeMenu(); react(m, emoji); } }, h('span', {}, emoji)))));
+  const strip = (m) => h('div', { className: 'strip', role: 'group', 'aria-label': 'React' }, REACTIONS.map((emoji) => felt(h('button', { type: 'button', 'aria-label': `React with ${emoji}`, 'aria-pressed': String(reactions(m).mine === emoji), onclick: () => { closeMenu(); react(m, emoji); } }, h('span', {}, emoji)))));
   const canReact = (m) => m.seq && !m.deleted && !foot.hidden;
-  // With a mouse, the strip comes when it is over a message, and stays if more is painted meanwhile.
-  // With a finger, it is on top of the menu. `over`: the message the mouse is on.
-  function hover(id) {
-    if (id === here.over) return;
-    talk.querySelector('.tools')?.remove();
-    here.over = id;
-    tools();
-  }
-  function tools() {
-    const m = here.over && here.messages.find((x) => x.id === here.over);
-    if (m && canReact(m)) talk.querySelector(`[data-id="${m.id}"]`)?.append(h('div', { className: 'tools' }, strip(m)));
-  }
-  talk.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') hover(e.target.closest('.said')?.dataset.id ?? null); });
-  talk.addEventListener('pointerleave', () => hover(null));
   function chips(m, own) {
     const { mine, theirs } = reactions(m);
     const all = [...new Set([theirs, mine])].filter(Boolean);
@@ -772,7 +771,7 @@ function chatView(sub) {
             m.seq && !foot.hidden && item('Reply', () => answer(m)),
             item('Copy', () => navigator.clipboard.writeText(m.content.text)),
             own && m.seq && item('Delete', () => ask('Delete this message?', `It will be deleted for you and ${nameOf(here.who)}.`, 'Delete', async () => { await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger' }),
-          ]), () => canReact(m) && strip(m, felt))), !m.deleted && chips(m, own));
+          ]), () => canReact(m) && strip(m))), !m.deleted && chips(m, own));
       if (m.failed) {
         parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'Not sent · Retry')));
         if (m.reason) parts.push(h('div', { className: 'told wrong' }, m.reason));
@@ -789,7 +788,6 @@ function chatView(sub) {
     talk.replaceChildren(...real(parts));
     // The menu stays open while more arrives, unless what it is about was deleted.
     if (about) { const again = talk.querySelector(`[data-id="${about}"] .bubble:not(.gone)`); if (again) (held = again).classList.add('held'); else closeMenu(); }
-    tools();
     if (stay === 'top') talk.scrollTop = at + talk.scrollHeight - height;
     else if (stay && height - at - talk.clientHeight > 80) talk.scrollTop = at;
     else talk.scrollTop = talk.scrollHeight;

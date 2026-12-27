@@ -590,7 +590,7 @@ try {
   step('a chat can be held: to come back to it, to silence it and to delete it');
   }
 
-  // Reactions, in the way of RemiliaNET's global chat: with a finger they are on top of the menu, and with a mouse they come by themselves.
+  // Reactions, in the way of RemiliaNET's global chat: on top of the menu, with a finger or with a mouse.
   {
     await fulano.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });      // a phone has no mouse resting on something
     await fulano.tapRow('Mengana');
@@ -635,31 +635,66 @@ try {
     await lost.shot('29-reacted-list');
     await lost.tapRow('Fulano');
     await lost.sees('one before it falls');
-    // With a mouse.
+    // With a mouse: nothing by itself, and a right click puts the strip above and the menu below. Nothing blurs, and a message that has room stays.
     await lost.size(1000, 640);
-    const where = () => lost.js(`(() => { const r = [...document.querySelectorAll('.bubble')].filter((b) => b.textContent === 'one before it falls').at(-1).getBoundingClientRect(); return { x: r.x + 20, y: r.y + r.height / 2 }; })()`);
-    let spot;      // once the conversation is still, after changing size
-    for (let was = ''; was !== JSON.stringify(spot = await where()); await wait(250)) was = JSON.stringify(spot);
-    await lost.call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot });
-    await lost.until(`!!document.querySelector('.tools .strip')`, 'the strip, by itself');
-    assert.equal(await lost.js(`document.querySelectorAll('.tools button').length`), 6);      // to react and nothing else: answering is in the menu
-    // Taking a picture moves Chrome's mouse away: meanwhile the page does not hear of it.
-    await lost.js(`(() => { window.still = new AbortController(); for (const k of ['pointerover', 'pointerleave']) addEventListener(k, (e) => e.stopImmediatePropagation(), { capture: true, signal: still.signal }); })()`);
-    await lost.shot('30-hover');
-    await lost.js('still.abort()');
-    await lost.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 500, y: 20 });
-    await lost.call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await where() });
-    await lost.until(`!!document.querySelector('.tools .strip')`, 'the strip, again');
+    // Its tab is behind another, and does not hear of a new size until it is drawn: then the menu would close, as it should.
+    const drawn = () => lost.call('Page.captureScreenshot');
+    await drawn();
+    const box = (words) => lost.js(`(() => { const { left, right, top, bottom } = [...document.querySelectorAll('#talk .bubble')].filter((b) => b.textContent === '${words}').at(-1).getBoundingClientRect(); return { left, right, top, bottom, x: left + 20, y: (top + bottom) / 2 }; })()`);
+    const still = async (words) => { let spot; for (let was = ''; was !== JSON.stringify(spot = await box(words)); await wait(250)) was = JSON.stringify(spot); return spot; };      // after changing size
+    const right = async (words) => { const { x, y } = await box(words); await lost.mouse('mousePressed', { x, y }, 'right'); await lost.mouse('mouseReleased', { x, y }, 'right'); await lost.until(`!!document.querySelector('.lift .menu')`, 'the menu'); };
+    const laid = async () => { await wait(350); return lost.js(`(() => { const box = (s) => { const { left, right, top, bottom } = document.querySelector(s).getBoundingClientRect(); return { left, right, top, bottom }; }; const [strip, copy, menu] = [box('.lift .strip'), box('.lifted'), box('.lift .menu')]; return { above: copy.top - strip.bottom, below: menu.top - copy.bottom, at: copy.top, left: [strip, copy, menu].map((b) => Math.round(b.left)), right: [strip, copy, menu].map((b) => Math.round(b.right)), top: strip.top, end: menu.bottom, high: innerHeight, strips: document.querySelectorAll('.strip').length, veil: !!document.querySelector('.veil') }; })()`); };
+    const spot = await still('one before it falls');
+    await lost.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot.x, y: spot.y });
+    await wait(150);
+    assert.equal(await lost.js(`document.querySelectorAll('.strip').length`), 0);
+    await lost.js(`[...document.querySelectorAll('#talk .bubble')].find((b) => b.textContent === 'one more 8').scrollIntoView({ block: 'center' })`);
+    const middle = await still('one more 8');
+    await right('one more 8');
+    const there = await laid();
+    assert.deepEqual([Math.round(there.above), Math.round(there.below), there.strips, there.veil], [10, 8, 1, false], JSON.stringify(there));
+    assert.ok(Math.abs(there.at - middle.top) < 1 && there.right.every((x) => Math.abs(x - there.right[0]) <= 1), JSON.stringify([middle, there]));
+    await lost.shot('30-mouse');
+    await lost.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+    // A right click on another one closes this and opens that, and the last of all does not move either.
+    await lost.js(`document.querySelector('#talk').scrollTop = 1e6`);
+    await lost.say('the last of all');
+    await lost.until(`!document.querySelector('.over-all')`, 'closed');
+    const end = await still('the last of all');
+    await right('one before it falls');
+    const { left } = await laid();      // from the other person: on the other side
+    assert.ok(left.every((x) => Math.abs(x - left[0]) <= 1), JSON.stringify(left));
+    await lost.shot('30a-mouse-theirs');
+    await right('the last of all');
+    assert.equal(await lost.js(`document.querySelector('.lifted').textContent + document.querySelectorAll('.over-all').length + document.querySelectorAll('.held').length`), 'the last of all11');
+    const low2 = await laid();
+    assert.ok(low2.at === end.top && Math.round(low2.below) === 8 && low2.end <= low2.high - 8, JSON.stringify([end, low2]));
+    await lost.shot('30b-mouse-last');
+    await lost.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+    await wait(250);
+    assert.deepEqual([await box('the last of all'), await lost.js(`document.querySelectorAll('.over-all, .held').length`)], [end, 0]);
+    // Nor in a narrow window, where the menu does not fit under it.
+    await lost.call('Emulation.setDeviceMetricsOverride', { width: 480, height: 640, deviceScaleFactor: 2, mobile: false });
+    await drawn();
+    const slim = await still('the last of all');
+    await right('the last of all');
+    const above = await laid();
+    assert.ok(above.at === slim.top && Math.round(above.above) === 10 && above.end < above.top && above.top < above.at, JSON.stringify([slim, above]));
+    await lost.shot('30c-mouse-narrow');
+    await lost.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+    await lost.size(1000, 640);
+    await drawn();
+    await still('one before it falls');
+    await right('one before it falls');
     await lost.tap('React with 🔥');
+    await lost.until(`!document.querySelector('.over-all')`, 'closed');
     await fulano.until(`[...document.querySelectorAll('.chips button')].map((b) => b.textContent).join() === '🔥,🪲'`, 'one each');
     await fulano.shot('31-one-each');
     await fulano.js(`[...document.querySelectorAll('.chips button')].find((b) => b.ariaPressed === 'true').click()`);      // taken back
     await lost.until(`[...document.querySelectorAll('.chips button')].map((b) => b.textContent).join() === '🔥'`, 'one less');
-    await lost.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 500, y: 20 });
-    await lost.until(`!document.querySelector('.tools')`, 'the strip goes');
     await lost.size(390, 780);
     await fulano.tap('Back');
-    step('a few reactions, on top of the menu or with the mouse, and one more tap takes them back');
+    step('a few reactions, on top of the menu with a finger or a mouse, and one more tap takes them back');
   }
 
   // Friends and pokes: the login is enough. If that session is over, through RemiliaNET and back.

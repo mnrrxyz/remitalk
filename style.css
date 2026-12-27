@@ -75,8 +75,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .cut.new { color: var(--mark); } .cut.new::before, .cut.new::after { border-color: var(--mark); opacity: .45; }
 .told { padding: 8px 20px; text-align: center; font-style: italic; font-size: 13px; color: var(--soft); }
 .said { position: relative; display: flex; margin-top: 4px; } .said.first { margin-top: 12px; } .said.mine { justify-content: flex-end; }
-.bubble { max-width: 82%; padding: 6px 10px; background: #fff; border: 1.5px solid var(--line); border-radius: 6px; box-shadow: 0 2px 0 rgb(0 0 0 / .18); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; transition: scale .12s; }
-.bubble.held { scale: 1.03; border-color: var(--title); }
+.bubble { max-width: 82%; padding: 6px 10px; background: #fff; border: 1.5px solid var(--line); border-radius: 6px; box-shadow: 0 2px 0 rgb(0 0 0 / .18); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 /* With a finger, holding is for menus. iPhone also selects whatever text it finds under the finger, even in a menu that has just
    opened there. So nothing is selected, but for what one writes, and what is there to be copied. */
 @media (pointer: coarse) {
@@ -93,18 +92,18 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .lifted.cut-off { -webkit-mask-image: linear-gradient(#000 calc(100% - 48px), transparent); mask-image: linear-gradient(#000 calc(100% - 48px), transparent); }
 body:has(.lift) .held { visibility: hidden; } .still { overflow: hidden; }
 .menu { min-width: 190px; display: grid; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); overflow: hidden; }
-.menu button { all: unset; box-sizing: border-box; cursor: pointer; padding: 11px 16px; border-bottom: 1px solid #ddd; } .menu button:last-child { border: 0; } .menu button:is(:hover, :focus-visible) { background: #eeeef7; } .menu .danger { color: var(--bad); }
+.menu button { all: unset; box-sizing: border-box; cursor: pointer; padding: 8px 14px; border-bottom: 1px solid #ddd; } .menu button:last-child { border: 0; } .menu button:is(:hover, :focus-visible) { background: #eeeef7; } .menu .danger { color: var(--bad); }
 @media (pointer: coarse) { .menu button { padding: 14px 18px; font-size: 16px; } }
 /* Reactions, after RemiliaNET's global chat. The strip has one border, its own, like the menu under it: inside, only what was chosen has
    one. The shadow of the emojis is for the white heart, which cannot be seen without it. */
-.strip { display: flex; padding: 2px; background: #fff; border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 2px 4px rgb(0 0 0 / .12); }
+.strip { display: flex; padding: 3px; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); }
 :is(.strip, .chips) button { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-auto-flow: column; place-content: center; place-items: center; gap: 4px; min-width: 32px; height: 24px; padding: 0 7px; font-size: 12px; border: 1px solid transparent; border-radius: 4px; transition: background-color .1s, border-color .1s; }
 :is(.strip, .chips) span { font-size: 14px; line-height: 18px; filter: drop-shadow(0 0 .6px rgb(0 0 0 / .55)); }
+.strip button { min-width: 36px; height: 34px; padding: 0; } .strip span { font-size: 22px; line-height: 26px; }      /* any smaller, and Apple's emojis are off centre */
 .chips { display: flex; gap: 4px; margin: 4px 0 2px; } .chips.mine { justify-content: flex-end; } .chips button { background: #e8e8e8; border-color: var(--line); } .chips button:disabled { cursor: default; }
-.tools { position: absolute; top: -24px; left: 0; z-index: 2; } .mine .tools { left: auto; right: 0; }
 :is(.strip, .chips) button:is(:hover, :focus-visible):not(:disabled) { background: #eeeef7; } :is(.strip, .chips) button[aria-pressed="true"] { background: #d8dcf0; border-color: #6a73b8; } :is(.strip, .chips) button[aria-pressed="true"]:hover { background: #d0d5ee; }
 :is(.strip, .chips) button:focus-visible { outline: 2px solid var(--title); outline-offset: -2px; }
-@media (pointer: coarse) { .strip { padding: 3px; border-width: 1.5px; border-radius: 9px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); } .strip button { min-width: 46px; height: 44px; padding: 0; border-radius: 6px; } .strip span { font-size: 23px; line-height: 28px; } .chips button { height: 28px; } }
+@media (pointer: coarse) { .strip { border-radius: 9px; } .strip button { min-width: 46px; height: 44px; border-radius: 6px; } .strip span { font-size: 23px; line-height: 28px; } .chips button { height: 28px; } }
 .mine .bubble { background: hsl(var(--h) 70% 94%); border-color: hsl(var(--h) 30% 72%); }
 .bubble.gone { font-style: italic; color: var(--soft); box-shadow: none; background: transparent; border-style: dashed; }
 .under { margin: 5px 0 4px; font-size: 12px; line-height: 16px; color: var(--soft); display: flex; gap: 12px; } .under.mine { justify-content: flex-end; } .under button { all: unset; cursor: pointer; color: var(--title); text-decoration: underline; text-underline-offset: 2px; } .under .wrong { color: var(--bad); text-decoration: none; }
