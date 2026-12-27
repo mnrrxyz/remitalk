@@ -58,6 +58,7 @@ export class Hub {
     this.sockets = new Map();       // socket -> { challenge, sub, device }, or { challenge, permit, hears, ear, away }
     this.making = new Map();        // seals on their way
     this.rung = new Map();          // slot -> when. Only here, and only to not ring twice in a row
+    this.looked = new Map();      // sub -> when how they look changed, lately
     this.makeTables();
     this.leaveBehind();
   }
@@ -301,7 +302,11 @@ const ASKS = {
     const { sub, profile, handle } = this.account(session.sub);
     const today = JSON.stringify({ ...JSON.parse(profile), ...this.looks({ ...user, username: handle }) });
     // Only when something changed. Otherwise this would say who opened the app last.
-    if (today !== profile) {
+    // Each change makes everyone's app fetch the list again, and whoever is sending start over. So only a few in ten minutes.
+    // When they were is only in memory.
+    const lately = (this.looked.get(sub) ?? []).filter((at) => this.now() - at < 10 * 60_000);
+    if (today !== profile && lately.length < 4) {
+      this.looked.set(sub, [...lately, this.now()]);
       this.sql.exec('UPDATE accounts SET profile = ? WHERE sub = ?', today, sub);
       if (this.isHere(sub)) this.changed(sub);
     }

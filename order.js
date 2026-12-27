@@ -9,14 +9,18 @@
 // answers when they wrote.
 
 const AHEAD = 60_000;      // clocks are never exactly the same
+const ENDLESS = 2 ** 50;      // no conversation gets this far: a place like this would keep a message below all that comes after
 
 // The messages of one box, in order. Each one gets `when`, the time to show, and `missing` if one before it did not come.
 // `whole`: these are all, from the first one. `after`: the time of whatever goes above.
 export function arrange(messages, { whole = false, after = 0, now = Date.now() } = {}) {
   const tops = new Map();      // of each writer, the place of their last one
   let last = 0;
-  const placed = [...messages].sort((a, b) => a.seq - b.seq).map((m) => {
-    const fits = m.n > (tops.get(m.from) ?? 0);
+  const kept = new Set();
+  // A retry can end up stored twice if the server lies about having had it: the first one counts.
+  const once = (m) => !m.once || !kept.has(`${m.from}|${m.once}`) && !!kept.add(`${m.from}|${m.once}`);
+  const placed = [...messages].sort((a, b) => a.seq - b.seq).filter(once).map((m) => {
+    const fits = m.n < ENDLESS && m.n > (tops.get(m.from) ?? 0);
     const place = fits ? m.n : last;
     tops.set(m.from, place);
     last = Math.max(last, place);
@@ -67,5 +71,5 @@ export function gather(all) {
 // The place of the next message `from` writes, after these.
 export function next(messages, from, at = Date.now()) {
   const top = (list, what) => list.reduce((most, m) => Math.max(most, m[what] ?? 0), 0);
-  return { at, n: Math.min(top(messages, 'n'), 2 ** 50) + 1, k: Math.min(top(messages.filter((m) => m.from === from), 'k'), 2 ** 50) + 1 };
+  return { at, n: top(messages.filter((m) => m.n < ENDLESS), 'n') + 1, k: Math.min(top(messages.filter((m) => m.from === from), 'k'), 2 ** 50) + 1 };
 }

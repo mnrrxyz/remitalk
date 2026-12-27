@@ -408,3 +408,94 @@ given('a line that sends nonsense is closed, and nothing else happens', async (w
   for (const text of ['null', '7', '"x"', '[]', '{', '']) await new Promise((ok) => { const s = new WebSocket(a.config.SERVER); s.onopen = () => s.send(text); s.onclose = ok; });
   assert.equal((await a.ask('devices')).length, 1);
 });
+
+// Changes what the server answers on the lines of one person.
+function tamper(w, who, change) {
+  const open = w.hub.open.bind(w.hub);
+  w.hub.open = (socket) => {
+    const send = socket.send;
+    socket.send = (text) => { const said = JSON.parse(text); if (said.ok && w.hub.sockets.get(socket)?.sub === who) change(said.ok); send(JSON.stringify(said)); };
+    open(socket);
+  };
+}
+
+given('the server cannot tell someone that they are someone else', async (w) => {
+  const a = await w.join('fulano');
+  await w.join('mengana', a);
+  const { sub } = a.me;
+  a.stop();
+  tamper(w, sub, (ok) => { if (ok.sub === sub && ok.handle) ok.sub = w.remilia.people.sultana.sub; });
+  const again = w.device(a.keys, a.store);
+  await again.start();
+  await assert.rejects(again.chats(), /server says you are someone else/);
+  assert.equal([...w.hub.sockets.values()].filter((s) => s.hears?.length).length, 1);      // only mengana's
+});
+
+given('nor hand one person a permit of another kind, to know them by it', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const [receive, account] = [w.hub.receive.bind(w.hub), w.hub.account];
+  const shownKinds = [];
+  w.hub.receive = async (socket, text) => {
+    const said = JSON.parse(text);
+    if (said.ask === 'permit') shownKinds.push(said.kind);
+    if (said.ask !== 'permits' || w.hub.sockets.get(socket)?.sub !== b.me.sub) return receive(socket, text);
+    w.hub.account = (sub) => ({ ...account.call(w.hub, sub), status: 'removed' });
+    try { return await receive(socket, text); } finally { w.hub.account = account; }
+  };
+  b.stop();
+  await b.store.delete('permits');
+  const again = w.device(b.keys, b.store);
+  await again.start();
+  await assert.rejects(again.chats(), /server’s permits/);
+  assert.ok(!shownKinds.includes('read'));
+});
+
+given('a message the server keeps twice is shown once, and stays deleted', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await a.send(b.me.sub, 'hi', 'ONCE');
+  const [{ eraser }] = w.sql.exec('SELECT eraser FROM boxes');
+  w.sql.exec(`UPDATE boxes SET eraser = 'another'`);      // so that the retry is taken for a new one
+  await a.send(b.me.sub, 'hi', 'ONCE');
+  w.sql.exec(`UPDATE boxes SET eraser = 'a third' WHERE seq = 2`);
+  w.sql.exec('UPDATE boxes SET eraser = ? WHERE seq = 1', eraser);      // the first one is the one that can be erased
+  await calm();
+  assert.equal(w.sql.exec('SELECT * FROM boxes').length, 2);
+  for (const [who, other] of [[a, b], [b, a]]) assert.equal((await who.everything(other.me.sub)).length, 1);
+  await a.erase(b.me.sub, (await a.everything(b.me.sub))[0].id);
+  await calm();
+  assert.deepEqual(await shown(b, a.me.sub), ['them: (deleted)']);
+});
+
+given('a huge number does not pin a message to the bottom', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await a.send(b.me.sub, 'one');
+  await calm();
+  await put(b, a.me.sub, { text: 'stuck', n: 2 ** 52, k: 1 });
+  await a.send(b.me.sub, 'later');
+  await calm();
+  assert.deepEqual(await shown(a, b.me.sub), ['me: one', 'them: stuck', 'me: later']);
+});
+
+given('changing how one looks all the time does not stop the others', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const before = w.hub.turn();
+  for (let i = 0; i < 20; i++) await b.ask('looks', { user: { displayName: `n${i}` } });
+  assert.ok(w.hub.turn() - before <= 4, `${w.hub.turn() - before} turns`);
+  await a.send(b.me.sub, 'still here');
+});
+
+given('if the list of people stops being good, sending says why', async (w) => {
+  let lying = false;
+  tamper(w, w.remilia.people.fulano.sub, (ok) => { if (lying && ok.people) ok.turn += 1000; });
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await a.send(b.me.sub, 'one');
+  lying = true;
+  w.hub.changed('made-up');
+  await calm(200);
+  await assert.rejects(a.send(b.me.sub, 'two'), /same list of people/);
+});

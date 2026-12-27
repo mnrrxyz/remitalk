@@ -18,6 +18,7 @@ import { cover, sealId, uncover } from './permits.js';
 import { backupSecret, createPasskey, makeBackupKey, makeBox, makeVault, openBox, openVault, usePasskey } from './vault.js';
 
 const [PAGE, STOCK] = [60, 5];
+const NOT_YOU = 'The server says you are someone else. Nothing was sent.';
 const NOT_HERE = 'That person is not here any more.';
 
 // The day, where this person is.
@@ -147,7 +148,9 @@ export class Client extends EventTarget {
     const shown = { device: await signEntry(trip.device.privateKey, hello), account: await loginCode(trip.account.privateJwk, trip.key, trip.ticket, await keyId(trip.account.publicKey)) };
     const { me, device } = await this.ask('login', { proof, accessToken: tokens.access_token, ...shown });
     this.me = me;
-    await this.store.set('device', { id: device, privateKey: trip.device.privateKey });
+    const { sub } = JSON.parse(toText(fromB64(tokens.id_token.split('.')[1])));
+    if (me.sub !== sub) throw new Error(NOT_YOU);
+    await this.store.set('device', { id: device, privateKey: trip.device.privateKey, sub });
     await this.store.set('fresh', { keyId: await keyId(trip.account.publicKey), privateJwk: trip.account.privateJwk });
     await this.friends.hold(tokens);      // for friends and pokes. See friends.js
     return this.where();
@@ -239,6 +242,10 @@ export class Client extends EventTarget {
   async begin() {
     if (!this.account || this.account.keyId !== this.me?.keyId) throw new Error('This trial is by invitation.');
     if ((await keyId(this.me.publicKey)) !== this.account.keyId) throw new Error('The server gave a key that is not yours.');
+    // Who one is goes into the address of every box and into the safety codes. RemiliaNET said it at login: the server cannot change it.
+    const device = await this.store.get('device');
+    if (!device.sub) await this.store.set('device', { ...device, sub: this.me.sub });      // logged in before this was kept
+    else if (device.sub !== this.me.sub) throw new Error(NOT_YOU);
     this.own ??= await ownOf(this.account.privateKey, this.me.publicKey);
     this.ear ??= (await this.store.get('ear')) ?? toB64(random(16));
     await this.store.set('ear', this.ear);
@@ -266,8 +273,12 @@ export class Client extends EventTarget {
   async present() {
     let seals = await this.unnamed().ask('seals');
     for (let tries = 0; ; tries++) {
+      // Which kind one gets follows from where one stands, and everyone who stands there gets the same. A different one would tell
+      // this line apart on the other one.
+      const kind = this.me.status === 'in' ? 'talk' : 'read';
       let stock = await this.store.get('permits');
-      if (!stock?.list.length || stock.id !== seals[this.me.status === 'in' ? 'talk' : 'read']) stock = await this.restock();
+      if (!stock?.list.length || stock.kind !== kind || stock.id !== seals[kind]) stock = await this.restock();
+      if (stock.kind !== kind) throw new Error('The server’s permits do not match. Nothing was sent.');
       if (stock.id !== seals[stock.kind]) {
         // Either it has just changed, or the server signs with a different one for each person, to tell who is who.
         if (tries > 2) throw new Error('The server’s permits do not match. Nothing was sent.');
@@ -692,7 +703,7 @@ export class Client extends EventTarget {
       const box = this.boxesOf(sub).find((b) => b.keyId === person.keyId);
       const { keyId: from } = this.account;
       while (box.first > 1 && ![...box.messages.values()].some((m) => m.from === this.me.sub)) await this.goBack(box);      // to know how many I wrote
-      if (!(await this.isEveryones({ turn, hash: this.members.hash }))) { if (tries > 5) throw new Error('The list of people keeps changing. Try again.'); await this.update(); continue; }
+      if (!(await this.isEveryones({ turn, hash: this.members?.hash }))) { if (tries > 5) throw new Error('The list of people keeps changing. Try again.'); await this.update(); continue; }
       const locked = await lockMessage(box.pair, this.own, { ...content, from, ...next([...box.messages.values()], this.me.sub) });
       const message = { ...locked, eraser: await sha256(await this.own.eraser(content.once)) };
       try {
@@ -722,7 +733,7 @@ export class Client extends EventTarget {
     const box = this.boxesOf(sub).find((b) => b.messages.has(id));
     const { from, at, n, k, once, content } = box?.messages.get(id) ?? {};
     if (from !== this.me.sub) throw new Error('Only whoever wrote a message can delete it.');
-    const { data } = await lockMessage(box.pair, this.own, { type: 'deleted', from: this.account.keyId, at, n, k }, id);
+    const { data } = await lockMessage(box.pair, this.own, { type: 'deleted', from: this.account.keyId, at, n, k, once }, id);
     await this.arrived(box, await this.quiet('erase', { box: box.box, id, code: await this.own.eraser(once), data }));
     if (brings(content)) await this.quiet('discard', { file: content.file, code: await this.own.eraser(`file|${content.file}`) });
   }

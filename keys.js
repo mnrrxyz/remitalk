@@ -106,7 +106,7 @@ export async function openMessage({ key, box }, own, me, { id, data }) {
   must(typeof type === 'string' && typeof from === 'string' && [at, n, k].every(whole), 'unknown message');
   must(from !== me || mark === (await own.mark(box, id, said)), 'someone else wrote this');
   const isWhole = type !== 'deleted' && id === (await nameFor(box, said));
-  return isWhole ? { type, from, at, n, k, ...rest } : { type: 'deleted', from, at, n, k };
+  return isWhole ? { type, from, at, n, k, ...rest } : { type: 'deleted', from, at, n, k, ...(type === 'deleted' && rest.once && { once: rest.once }) };
 }
 // A slip is a note to one's own devices. The version is sealed, so an old one cannot pass for a new one.
 export const lockSlip = (key, { address, version }, content, block) => lock(key, ['slip', address, version], content, block);
