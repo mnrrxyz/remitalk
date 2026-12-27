@@ -538,8 +538,10 @@ given('a contact’s copy of a proof does not let them in', async (w) => {
   await assert.rejects(thief.ask('login', { proof: { ...proof, ticket: (await thief.ask('ticket')).ticket }, accessToken: 'x' }), /signed other keys/);
 });
 
-given('logging in ends that RemiliaNET session, so the proof cannot be used to end it later', async (w) => {
-  await w.join('fulano');
+given('logging in leaves one RemiliaNET session, and logging out ends it there too', async (w) => {
+  const a = await w.join('fulano');
+  assert.equal(w.remilia.sessions.size, 1);
+  await a.logOut();
   assert.equal(w.remilia.sessions.size, 0);
 });
 

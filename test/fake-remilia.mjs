@@ -33,12 +33,12 @@ export async function makeRemilia(origin) {
     const viewer = access.get(authorization?.replace('Bearer ', ''));
     if (authorization && path.includes('/api/') && !viewer) return [401, { error: { code: 'invalid_token' } }];
     if (path.endsWith('/token') && body.grant_type === 'refresh_token') {
-      const person = renewals.get(body.refresh_token);
+      const session = renewals.get(body.refresh_token);
       renewals.delete(body.refresh_token);
-      if (!person) return [400, { error: 'invalid_grant' }];
+      if (!session) return [400, { error: 'invalid_grant' }];
       const [access_token, refresh_token] = [toB64(random()), toB64(random())];
-      access.set(access_token, person);
-      renewals.set(refresh_token, person);
+      access.set(access_token, session.person);
+      renewals.set(refresh_token, session);
       return [200, { access_token, refresh_token, expires_in: 900, scope: 'openid' }];
     }
     if (path.includes('/api/v1/friendship/')) {
@@ -66,12 +66,13 @@ export async function makeRemilia(origin) {
       const id_token = await sign({ aud: q.client_id, azp: q.client_id, sub: person.sub, nonce: q.nonce, at_hash: await halfHash('EdDSA', access_token), rich_data: JSON.stringify({ userHandle: person.username, displayName: person.displayName }) });
       access.set(access_token, person);
       const refresh_token = toB64(random());
-      sessions.set(id_token, refresh_token);
-      renewals.set(refresh_token, person);
+      const session = { person };
+      sessions.set(id_token, session);
+      renewals.set(refresh_token, session);
       return [200, { access_token, id_token, refresh_token, expires_in: 900, scope: 'openid' }];
     }
     if (path.endsWith('/certs')) return [200, jwks];
-    if (path.endsWith('/logout')) { renewals.delete(sessions.get(body.id_token_hint)); sessions.delete(body.id_token_hint); return [200, {}]; }
+    if (path.endsWith('/logout')) { const over = sessions.get(body.id_token_hint); for (const [token, session] of renewals) if (session === over) renewals.delete(token); sessions.delete(body.id_token_hint); return [200, {}]; }
     if (path.endsWith('/api/v1/me')) { const person = access.get(authorization?.replace('Bearer ', '')); return person ? [200, shown(person)] : [401, {}]; }
     if (path.includes('/api/v1/users/')) { const person = people[decodeURIComponent(end).toLowerCase()]; if (viewer) asked.push(`${viewer.username} ${end}`); return person ? [200, { ...shown(person), ...(viewer && { viewerContext: seen(viewer, person) }) }] : [404, {}]; }
     if (path.startsWith('/pfp/')) {

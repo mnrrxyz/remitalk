@@ -435,6 +435,7 @@ const views = {
         lines(
           blocked ? line('Unblock', { run: act(block) }) : line('Block', { look: 'danger', run: () => ask(`Block ${name}?`, 'You won’t get their messages, and they won’t know.', 'Block', block) }),
           line('Delete chat', { look: 'danger', run: () => ask('Delete this chat?', `${name} will still have it.`, 'Delete', async () => { await client.hide(sub); await refreshList(); go({ name: 'list' }); }) })));
+      if (!who.person.gone) client.refreshFriends('soon').then((did) => did && body.querySelector('.friendship')?.replaceWith(friendship(sub)), () => {});
     }, (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));
     return win(topBack('资料', 'Profile', { name: 'chat', with: sub }), body);
   },

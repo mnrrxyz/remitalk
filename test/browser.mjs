@@ -536,8 +536,9 @@ try {
   await fulano.until(`!document.querySelector('.sending') && [...document.querySelectorAll('.bubble')].filter((b) => b.textContent === 'slow one').length === 1`, 'sent, once');
   step('a message on its way says so, and is not lost by leaving');
 
-  // Friends and pokes: the first time, through RemiliaNET and back.
-  await fulano.tap('Back');
+  // Friends and pokes: the login is enough. If that session is over, through RemiliaNET and back.
+  await fulano.js(`(async () => { const { store } = await import('/store.js'); await store.delete('remilia'); })()`);
+  await fulano.visit();
   await fulano.tapRow('Zutano');
   await fulano.js(`document.querySelector('.bar .who').click()`);
   await fulano.tap('Add friend');
@@ -555,9 +556,9 @@ try {
   await fulano.tap('Continue');
   await fulano.sees('Requested');      // back on the same profile, and done
   await fulano.shot('42-requested');
-  await zutano.js(`document.querySelector('.bar .who').click()`);
+  await zutano.js(`(() => { const now = Date.now; Date.now = () => now() + 11_000; document.querySelector('.bar .who').click(); })()`);
+  await zutano.sees('Accept request');      // asked a moment ago
   await zutano.tap('Poke');
-  await zutano.tap('Continue');
   await zutano.sees('Poked');
   await zutano.sees('Accept request');
   await zutano.shot('43-asked');
@@ -565,7 +566,7 @@ try {
   await zutano.sees('Friends');
   await zutano.shot('44-friends');
   await fulano.visit();
-  step('friends and pokes go through RemiliaNET once, and come back to where one was');
+  step('friends and pokes need nothing but the login, and if that is over one connects and comes back to where one was');
 
   // Messages only from friends.
   await zutano.tap('Back');

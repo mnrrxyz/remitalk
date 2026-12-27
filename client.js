@@ -107,6 +107,7 @@ export class Client extends EventTarget {
     this.back = null;
     back?.close();
     this.reset();
+    await this.friends.end();
     this.friends.reset();
     await this.store.clear();
   }
@@ -140,8 +141,7 @@ export class Client extends EventTarget {
     this.me = me;
     await this.store.set('device', { id: device, privateKey: trip.device.privateKey });
     await this.store.set('fresh', { keyId: await keyId(trip.account.publicKey), privateJwk: trip.account.privateJwk });
-    // People you write to will hold this proof, and with it could end the RemiliaNET session it came from. So it ends now.
-    await this.fetch(`${this.oidc}/logout`, { method: 'POST', mode: 'no-cors', credentials: 'omit', body: new URLSearchParams({ id_token_hint: tokens.id_token }) }).catch(() => {});
+    await this.friends.hold(tokens);      // for friends and pokes. See friends.js
     return this.where();
   }
   // This browser asks RemiliaNET how its own person looks now, at most every ten minutes. Says false if the handle is not
@@ -740,7 +740,7 @@ export class Client extends EventTarget {
     await this.talk();
     const people = [...this.people.values()].map((p) => p.person).filter((p) => !p.gone && p.keys.size).map(({ sub, userId, handle }) => ({ sub, userId, handle }));
     if (!(await this.friends.refresh(people, now))) return false;
-    if (this.only) { await this.change(this.book, (book) => { book.friends = this.theirs(); }); await this.hook(); }
+    if (this.only && String(this.theirs().sort()) !== String([...this.book.data.friends ?? []].sort())) { await this.change(this.book, (book) => { book.friends = this.theirs(); }); await this.hook(); }
     return true;
   }
 

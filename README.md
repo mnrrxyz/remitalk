@@ -51,8 +51,10 @@ something arrived.
   server and is also a member knows the box they share with each person, can tell that person's line by it, and then the box that
   two lines have in common is the one those two share. The address of a notice says the same to them. Nobody outside can check
   which version the server is running. Reading would still not be possible.
-- Friends and pokes go straight from the browser to RemiliaNET, with a session of its own that is opened the first time one uses
-  them ([friends.js](friends.js)). RemiTalk's server has no part in that. It does get a RemiliaNET token for a moment at each login,
+- Friends and pokes go straight from the browser to RemiliaNET, with the session from the login, which stays on the device until one
+  logs out ([friends.js](friends.js)). RemiTalk's server has no part in that. Everyone here holds the proof that came with that login,
+  and whoever knows how can end the session with it. They cannot use it, read anything or act as someone else: friends and pokes ask to
+  connect again, and nobody else holds anything from the new session. The server does get a RemiliaNET token for a moment at each login,
   to read whose account it is, and does not keep it. That token could also poke and send friend requests, so a server that was
   changed could do that in someone's name for as long as the token lasts.
 - RemiliaNET is asked about a handle the first time you write to its owner, so it can know who you looked up. The app asks for
@@ -104,7 +106,7 @@ database. Until that person starts over, they could also pass for any of that pe
   too, so the old one no longer opens it. Whoever has the old one and an old copy of the database can still open that copy.
 - Each device enters the server with an ECDSA P-256 key of its own, so removing one works.
 - A login binds both keys and a single-use ticket into the OpenID Connect `nonce`. The proof can be shown to contacts
-  and is no good to enter with. The RemiliaNET session it came from is ended at once ([client.js](client.js)).
+  and is no good to enter with.
 - [config.js](config.js) carries a copy of the public keys RemiliaNET signs with, for when it does not answer or retires
   one. Those it shows today are always tried first.
 - An account is RemiliaNET's `sub`, which does not change. Keys and blocks hang from it. The handle is a label, and the

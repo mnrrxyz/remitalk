@@ -4,6 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { memory, world } from './helpers.mjs';
 
+// Browsers make the windows of one page wait for each other. Node 22 does not.
+let last = Promise.resolve();
+if (!navigator.locks) Object.defineProperty(navigator, 'locks', { value: { request: (name, run) => { const mine = last.then(run); last = mine.catch(() => {}); return mine; } } });
 const calm = (ms = 40) => new Promise((ok) => setTimeout(ok, ms));
 const given = (name, run) => test(name, async () => { const w = await world({ watch: true }); try { await run(w); assert.deepEqual(w.errors, []); } finally { w.end(); } });
 // Goes through RemiliaNET as `handle` and comes back.
@@ -18,9 +21,11 @@ const saw = (client, other) => { const { friend, from, to, poke } = client.frien
 const nothing = { friend: false, from: false, to: false, poke: false };
 const reopened = async (w, client) => { client.stop(); const again = Object.assign(w.device(client.keys, client.store), { keys: client.keys }); await again.start(); await again.chats(); return again; };
 
-given('one connects once, comes back to what one was doing, and it has to be the same account', async (w) => {
+given('the login is enough; and if one has to connect again, one comes back to what one was doing, with the same account', async (w) => {
   const a = await w.join('fulano');
-  assert.equal(a.friends.connected, false);
+  assert.equal(a.friends.connected, true);
+  assert.equal((await reopened(w, a)).friends.connected, true);
+  await a.friends.close();
   assert.deepEqual(await connect(w, a, 'fulano', { what: 'poke', sub: 'x' }), { what: 'poke', sub: 'x' });
   assert.equal(a.friends.connected, true);
   assert.equal(await a.friends.isMine(new URLSearchParams({ state: 'other' })), false);
@@ -28,8 +33,10 @@ given('one connects once, comes back to what one was doing, and it has to be the
   const again = await reopened(w, a);
   assert.equal(again.friends.connected, true);
   const b = await w.join('mengana', again);
+  const before = w.remilia.sessions.size;
   await assert.rejects(connect(w, b, 'zutano'), /another RemiliaNET account/);
   assert.equal(b.friends.connected, false);
+  assert.equal(w.remilia.sessions.size, before);      // the other account does not stay open there
 });
 
 given('asking, accepting, declining and poking, seen from both sides', async (w) => {
@@ -37,7 +44,7 @@ given('asking, accepting, declining and poking, seen from both sides', async (w)
   const b = await w.join('mengana', a);
   const c = await w.join('zutano', a);
   await calm(80);
-  for (const [one, handle] of [[a, 'fulano'], [b, 'mengana'], [c, 'zutano']]) { await connect(w, one, handle); await one.refreshFriends(true); }
+  for (const one of [a, b, c]) await one.refreshFriends(true);
   assert.deepEqual(saw(a, b), nothing);
   await a.friends.add(person(a, b));
   assert.deepEqual(saw(a, b), { ...nothing, to: true });
@@ -67,13 +74,21 @@ given('RemiliaNET is asked about everyone here, now and then, and not about who 
   for (const handle of ['mengana', 'zutano', 'perengano']) others.push(await w.join(handle, a));
   await calm(80);
   await a.send(others[0].me.sub, 'hi');
+  await a.friends.close();
   assert.equal(await a.refreshFriends(), false);      // not connected: nothing is asked
   await connect(w, a, 'fulano');
   await a.refreshFriends();
   assert.deepEqual([...w.remilia.asked].sort(), ['fulano mengana', 'fulano perengano', 'fulano zutano']);
   assert.equal(await a.refreshFriends(), false);
-  assert.equal(await (await reopened(w, a)).refreshFriends(), false);
+  const again = await reopened(w, a);
+  assert.equal(await again.refreshFriends(), false);
   assert.equal(w.remilia.asked.length, 3);
+  // Looking at a profile asks again, and still about everyone; but not every time.
+  assert.equal(await again.refreshFriends('soon'), false);
+  again.friends.kept.at -= 11_000;
+  assert.equal(await again.refreshFriends(), false);
+  assert.equal(await again.refreshFriends('soon'), true);
+  assert.equal(w.remilia.asked.length, 6);
 });
 
 given('the session is renewed by itself, once however many ask, and when it is over it says so', async (w) => {
@@ -81,22 +96,33 @@ given('the session is renewed by itself, once however many ask, and when it is o
   await w.join('mengana', a);
   await w.join('zutano', a);
   await calm(80);
-  await connect(w, a, 'fulano');
   const before = a.friends.session;
   a.friends.session.until = 0;
   await a.refreshFriends(true);      // two people at once
   assert.notEqual(a.friends.session.refresh, before.refresh);
   assert.equal(a.friends.kept.all.size, 2);
+  // Two windows of the same browser: the second takes what the first got.
+  const other = await reopened(w, a);
+  const old = other.friends.session.refresh;
+  a.friends.session.until = 0;
+  await a.store.set('remilia', a.friends.session);
+  other.friends.session = { ...a.friends.session };
+  await Promise.all([a.friends.token(), other.friends.token()]);
+  assert.notEqual(a.friends.session.refresh, old);
+  assert.equal(other.friends.session.refresh, a.friends.session.refresh);
   w.remilia.renewals.clear();
   a.friends.session.until = 0;
-  await assert.rejects(a.refreshFriends(true));
-  assert.equal(a.friends.connected, false);
-  assert.equal(a.friends.kept.all.size, 2);      // what was known stays
-  await assert.rejects(a.friends.token(), { code: 'connect' });
+  await a.store.set('remilia', a.friends.session);
+  other.friends.session.until = 0;
+  await assert.rejects(other.refreshFriends(true), { code: 'remilia' });
+  assert.equal(other.friends.connected, false);
+  assert.equal(other.friends.kept.all.size, 2);      // what was known stays
+  await assert.rejects(other.friends.token(), { code: 'connect' });
 });
 
 given('going to RemiliaNET and saying no leaves everything as it was, and any other no says which', async (w) => {
   const a = await w.join('fulano');
+  await a.friends.close();
   const back = async (address, error) => new URLSearchParams({ error, state: new URL(await address).searchParams.get('state') });
   const then = { what: 'poke', sub: 'someone' };
   assert.deepEqual(await a.friends.finish(await back(a.friends.address(then), 'access_denied'), a.me.sub), { what: null, sub: 'someone' });
@@ -109,21 +135,31 @@ given('going to RemiliaNET and saying no leaves everything as it was, and any ot
   await assert.rejects(a.finishLogin(await back(a.loginAddress(), 'server_error')), /server_error/);
 });
 
-given('nobody can end that session with what they hold, and RemiTalk’s server hears nothing of it', async (w) => {
+given('whoever holds the proof can end that session, but only once, and gets nothing else; and RemiTalk’s server hears nothing of it', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   await calm(80);
+  const { proof } = b.members.all.get(a.me.sub).person.keys[0];
+  const end = () => b.fetch(`${b.oidc}/logout`, { method: 'POST', body: new URLSearchParams({ id_token_hint: proof.idToken }) });
+  const renew = async () => { a.friends.session.until = 0; await a.store.set('remilia', a.friends.session); await a.refreshFriends(true); };
+  assert.equal((await b.fetch(`${b.api}/users/zutano`, { headers: { Authorization: `Bearer ${proof.idToken}` } })).status, 401);      // it is not a way in
+  await end();
+  await assert.rejects(renew());
+  assert.equal(a.friends.connected, false);
+  await a.send(b.me.sub, 'still here');      // messages do not need it
+  await calm(80);
+  assert.equal((await b.history(a.me.sub)).messages.at(-1).content.text, 'still here');
   await connect(w, a, 'fulano');
-  const proof = b.members.all.get(a.me.sub).person.keys[0].proof;
-  await b.fetch(`${b.oidc}/logout`, { method: 'POST', body: new URLSearchParams({ id_token_hint: proof.idToken }) });
-  a.friends.session.until = 0;
-  await a.refreshFriends(true);
+  await end();
+  await renew();      // this one is nobody else's
   await a.friends.add(person(a, b));
   await a.friends.poke(person(a, b));
   await a.setOnly(true);
   const heard = w.lines.flatMap((l) => l.said).map((m) => m.text).join('\n');
   for (const secret of [a.friends.session.access, a.friends.session.refresh, 'friendship', 'poke', 'areFriends', '"only"']) assert.ok(!heard.includes(secret), secret);
+  assert.equal([...w.remilia.sessions.values()].filter((s) => s.person.username === 'fulano').length, 1);
   await a.logOut();
+  assert.equal([...w.remilia.sessions.values()].filter((s) => s.person.username === 'fulano').length, 0);
   assert.equal(await a.store.get('remilia'), undefined);
   assert.equal(a.friends.connected, false);
 });
@@ -135,7 +171,6 @@ given('with messages only from friends, the others are put apart, and do not rin
   const d = await w.join('perengano', a);
   await calm(80);
   w.remilia.friends.add('fulano mengana');
-  await connect(w, a, 'fulano');
   await a.refreshFriends(true);
   await a.notify('https://web.push.apple.com/fulano');
   await a.setOnly(true);
@@ -149,12 +184,12 @@ given('with messages only from friends, the others are put apart, and do not rin
   assert.deepEqual(await apart(a), [['mengana', false, 1], ['zutano', true, 1]]);
   assert.equal((await a.history(c.me.sub)).stranger, true);
   assert.equal((await a.history(d.me.sub)).stranger, false);      // nobody wrote yet: one can write first
-  // Another device knows too, though it never went through RemiliaNET.
+  // Another device knows too, though it asked RemiliaNET nothing.
   const phone = w.device(a.keys, memory());
   await phone.start();
   await w.login(phone, 'fulano');
   await phone.open();
-  assert.deepEqual([phone.friends.connected, await apart(phone)], [false, [['mengana', false, 1], ['zutano', true, 1]]]);
+  assert.deepEqual([phone.friends.kept.at, await apart(phone)], [0, [['mengana', false, 1], ['zutano', true, 1]]]);
   // Whoever one writes to first is no stranger, and nor is whoever one lets in.
   await a.send(d.me.sub, 'hello');
   await d.send(a.me.sub, 'hello back');

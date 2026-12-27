@@ -1,7 +1,8 @@
 // RemiliaNET's friends and pokes. All of it goes straight from this browser to RemiliaNET: RemiTalk's server has no part in it.
 //
-// It takes a session with RemiliaNET of its own. The one from the login ends at once, because the people one writes to hold its
-// proof (see client.js). This one is opened the first time someone uses any of this, and nobody else gets anything from it.
+// It takes a session with RemiliaNET, and the one from the login is good for it. Everyone here holds the proof that came with that
+// login, and whoever knows how can end the session with it, though not use it. Then this asks to connect again, and nobody
+// else gets anything from the new one.
 //
 // RemiliaNET says whether two people are friends one person at a time, and asking only about some would tell it who one talks to.
 // So this asks about everyone here, now and then, and what is on the screen comes from what was kept.
@@ -21,9 +22,11 @@ export class Friends {
     this.api = `${new URL(config.ISSUER).origin}/api/v1`;
     this.reset();
   }
-  reset() { this.session = null; this.kept = { at: 0, all: new Map() }; }
+  reset() { this.session = null; this.loaded = false; this.kept = { at: 0, all: new Map() }; }
   // `all`: sub -> { friend, from, to, poke }. from: they asked to be friends. to: this person did. poke: when they can be poked.
   async load() {
+    if (this.loaded) return;
+    this.loaded = true;
     this.session = (await this.store.get('remilia')) ?? null;
     this.kept = (await this.store.get('friends')) ?? { at: 0, all: new Map() };
   }
@@ -49,7 +52,7 @@ export class Friends {
     const tokens = await this.trade({ grant_type: 'authorization_code', code: params.get('code'), redirect_uri: `${this.origin}/callback`, code_verifier: verifier });
     // It comes straight from RemiliaNET, and only says whose session this is.
     const claims = JSON.parse(toText(fromB64(tokens.id_token.split('.')[1])));
-    if (claims.sub !== sub) { await this.close(); throw reach('That is another RemiliaNET account.'); }
+    if (claims.sub !== sub) { await this.end(); throw reach('That is another RemiliaNET account.'); }
     return then;
   }
   async trade(body) {
@@ -57,19 +60,39 @@ export class Friends {
     if (!response) throw reach();
     if (!response.ok) { if (response.status < 500) await this.close(); throw reach(); }
     const tokens = await response.json();
-    this.session = { access: tokens.access_token, refresh: tokens.refresh_token ?? null, until: Date.now() + (tokens.expires_in ?? 60) * 1000 };
-    await this.store.set('remilia', this.session);
+    await this.hold(tokens);
     return tokens;
   }
+  async hold(tokens) {
+    this.session = { access: tokens.access_token, refresh: tokens.refresh_token ?? null, id: tokens.id_token ?? this.session?.id, until: Date.now() + (tokens.expires_in ?? 60) * 1000 };
+    await this.store.set('remilia', this.session);
+  }
   async close() { this.session = null; await this.store.delete('remilia'); }
+  // At RemiliaNET too. Otherwise the next login here would go straight in as the same person.
+  async end() {
+    const id = (this.session ?? await this.store.get('remilia'))?.id;
+    await this.close();
+    if (id) await this.fetch(`${this.oidc}/logout`, { method: 'POST', mode: 'no-cors', credentials: 'omit', signal: AbortSignal.timeout(4000), body: new URLSearchParams({ id_token_hint: id }) }).catch(() => {});
+  }
   // One at a time: a refresh token can be good only once.
   async token() {
     if (this.session && this.session.until - Date.now() < 30_000) {
-      if (!this.session.refresh) await this.close();
-      else await (this.trading ??= this.trade({ grant_type: 'refresh_token', refresh_token: this.session.refresh }).finally(() => { this.trading = null; }));
+      await (this.trading ??= this.renew().finally(() => { this.trading = null; }));
     }
     if (!this.session) throw Object.assign(new Error('Log in to RemiliaNET again.'), { code: 'connect' });
     return this.session.access;
+  }
+  // Two windows of the same browser share it: one waits for the other, and takes what the other got.
+  renew() {
+    const run = async () => {
+      const kept = await this.store.get('remilia');
+      const newer = kept?.refresh !== this.session?.refresh;
+      this.session = kept ?? null;
+      if (!kept || (newer && kept.until - Date.now() >= 30_000)) return;
+      if (kept.refresh) await this.trade({ grant_type: 'refresh_token', refresh_token: kept.refresh }); else await this.close();
+    };
+    const locks = globalThis.navigator?.locks;
+    return locks ? locks.request('remitalk remilia', run) : run();
   }
   async ask(path, method = 'GET', body) {
     const response = await this.fetch(`${this.api}${path}`, { method, credentials: 'omit', headers: { Authorization: `Bearer ${await this.token()}`, ...(body && { 'Content-Type': 'application/json' }) }, ...(body && { body: JSON.stringify(body) }) }).catch((error) => { if (error.code) throw error; return null; });
@@ -86,9 +109,11 @@ export class Friends {
     if (user?.userId !== userId || !seen) return this.kept.all.delete(sub);      // the handle is someone else's now
     this.kept.all.set(sub, { friend: !!seen.areFriends, from: !!seen.pendingRequestFrom, to: !!seen.pendingRequestTo, poke: seen.canPoke === false ? Date.now() + (seen.pokeCooldownSeconds ?? 0) * 1000 : 0 });
   }
-  // Everyone, unless it was done not long ago. Says whether it did.
+  // Everyone, unless it was done not long ago. `now`: true, or 'soon' for whoever is looking at a profile, where what the other
+  // person did a moment ago matters. Says whether it did.
   async refresh(people, now = false) {
-    if (!this.connected || (!now && Date.now() - this.kept.at < OFTEN)) return false;
+    const often = now === 'soon' ? Math.max(10_000, people.length * 1000) : OFTEN;
+    if (!this.connected || (now !== true && Date.now() - this.kept.at < often)) return false;
     return this.refreshing ??= (async () => {
       const [left, ones] = [[...people].sort((a, b) => (a.sub < b.sub ? -1 : 1)), new Set(people.map((p) => p.sub))];
       for (const sub of this.kept.all.keys()) if (!ones.has(sub)) this.kept.all.delete(sub);
