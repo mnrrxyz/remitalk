@@ -85,6 +85,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .row img { pointer-events: none; }
 .over-all { position: fixed; z-index: 9; display: grid; gap: 10px; justify-items: start; }
+/* What is held, away from the rest: see lift in app.js. */
+.lift { inset: 0; display: block; touch-action: none; padding: max(10px, env(safe-area-inset-top)) 0 max(14px, env(safe-area-inset-bottom)); } .lift > * { position: absolute; }
+.veil { inset: 0; background: rgb(216 216 216 / .5); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.lifted { margin: 0; max-width: none; overflow: hidden; pointer-events: none; will-change: transform; } .bubble.lifted { box-shadow: 0 2px 0 rgb(0 0 0 / .18), 0 10px 22px rgb(0 0 0 / .16); }
+.row.lifted { border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 10px 22px rgb(0 0 0 / .16); background: #fff; }
+.lifted.cut-off { -webkit-mask-image: linear-gradient(#000 calc(100% - 48px), transparent); mask-image: linear-gradient(#000 calc(100% - 48px), transparent); }
+body:has(.lift) .held { visibility: hidden; } .still { overflow: hidden; }
 .menu { min-width: 190px; display: grid; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); overflow: hidden; }
 .menu button { all: unset; box-sizing: border-box; cursor: pointer; padding: 11px 16px; border-bottom: 1px solid #ddd; } .menu button:last-child { border: 0; } .menu button:is(:hover, :focus-visible) { background: #eeeef7; } .menu .danger { color: var(--bad); }
 @media (pointer: coarse) { .menu button { padding: 14px 18px; font-size: 16px; } }

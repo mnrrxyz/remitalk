@@ -567,7 +567,7 @@ try {
   assert.deepEqual(selectable, [true, [], 'text', false]);
   await fulano.tap('Mark as unread');
   await fulano.until(`document.querySelector('.row.unread .num')?.getAttribute('aria-label') === 'Unread'`, 'the mark');
-  const right = async () => { const at = await spot('Mengana'); await fulano.mouse('mousePressed', at, 'right'); await fulano.mouse('mouseReleased', at, 'right'); await fulano.until(`!!document.querySelector('.menu')`, 'the menu'); };
+  const right = async () => { await fulano.until(`!document.querySelector('.over-all')`, 'the one before to go'); const at = await spot('Mengana'); await fulano.mouse('mousePressed', at, 'right'); await fulano.mouse('mouseReleased', at, 'right'); await fulano.until(`!!document.querySelector('.menu')`, 'the menu'); };
   await right();
   assert.deepEqual(await menu(), ['Mark as read', 'Mute', 'Delete']);
   await fulano.tap('Mute');
@@ -603,10 +603,27 @@ try {
     await wait(150);
     assert.deepEqual(await fulano.js(`[...document.querySelectorAll('.over-all button')].map((b) => b.textContent)`), ['😹', '🤍', '👍', '😮', '🔥', '🪲', 'Reply', 'Copy', 'Delete']);
     await fulano.shot('28-react');
+    // It comes away from the rest: the strip above and the menu below, as far from it to the eye, on its side, and all of it in sight.
+    const parts = () => fulano.js(`(() => { const box = (s) => { const { left, right, top, bottom } = document.querySelector(s).getBoundingClientRect(); return { left, right, top, bottom }; }; const [strip, copy, menu] = [box('.lift .strip'), box('.lifted'), box('.lift .menu')]; return { above: copy.top - strip.bottom, below: menu.top - copy.bottom, right: [strip.right, copy.right, menu.right], top: strip.top, end: menu.bottom, at: copy.top, high: innerHeight, bar: document.querySelector('#talk').getBoundingClientRect().top, hidden: getComputedStyle(document.querySelector('.bubble.held')).visibility, still: getComputedStyle(document.querySelector('#talk')).overflowY }; })()`);
+    await wait(300);
+    const low = await parts();
+    assert.deepEqual([Math.round(low.above), Math.round(low.below), low.hidden, low.still], [14, 12, 'hidden', 'hidden']);
+    assert.ok(low.right.every((x) => Math.abs(x - low.right[0]) < 1) && low.top >= low.bar && low.end <= low.high - 14, JSON.stringify(low));
     await lost.say('while the menu is open');
     await fulano.sees('while the menu is open');
     assert.equal(await fulano.js(`document.querySelector('.bubble.held')?.textContent + !!document.querySelector('.strip')`), 'one before it fallstrue');      // it stays
     await fulano.tap('React with 🪲');
+    await fulano.until(`!document.querySelector('.lift') && getComputedStyle(document.querySelector('#talk')).overflowY === 'auto' && !document.querySelector('.held')`, 'all back in its place');
+    // One at the top moves down, only as much as the strip needs; and one in the middle stays where it is.
+    const inSight = (words) => fulano.js(`(() => { const r = [...document.querySelectorAll('#talk .bubble')].find((b) => b.textContent === '${words}').getBoundingClientRect(); return { x: r.x + 20, y: r.y + r.height / 2, top: r.top, bottom: r.bottom }; })()`);
+    const lifted = async (words) => { const at = await inSight(words); await fulano.touch('touchStart', { x: at.x, y: at.y }); await fulano.until(`!!document.querySelector('.lift')`, 'lifted'); await fulano.touch('touchEnd'); await wait(350); const now = await parts(); await fulano.js(`document.querySelector('.veil').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }))`); await fulano.until(`!document.querySelector('.over-all')`, 'closed'); return [at, now]; };
+    await fulano.js(`(() => { const t = document.querySelector('#talk'); const b = [...t.querySelectorAll('.bubble')].find((b) => b.textContent === 'one more 2'); t.scrollTop += b.getBoundingClientRect().top - t.getBoundingClientRect().top - 4; })()`);
+    await wait(150);
+    const [up, down] = await lifted('one more 2');
+    assert.ok(down.at > up.top && Math.abs(down.top - down.bar - 10) < 1 && Math.round(down.above) === 14, JSON.stringify([up, down]));
+    const [mid, same] = await lifted('one more 8');
+    assert.ok(Math.abs(mid.top - same.at) < 1, JSON.stringify([mid, same]));
+    await fulano.js(`document.querySelector('#talk').scrollTop = 1e6`);
     const chips = (p) => p.js(`[...document.querySelectorAll('.chips')].map((c) => [...c.querySelectorAll('button')].map((b) => b.textContent + (b.ariaPressed === 'true' ? ' mine' : '')).join())`);
     await fulano.until(`!document.querySelector('.over-all') && !!document.querySelector('.chips')`, 'the reaction');
     await lost.until(`!!document.querySelector('.chips')`, 'the reaction, there');
@@ -728,7 +745,7 @@ try {
   {
     const at = (sel) => fulano.js(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     const felt = () => fulano.js('felt.splice(0)');
-    const hold = async () => { await fulano.touch('touchStart', await at('.row')); await fulano.until(`!!document.querySelector('.menu')`, 'the menu'); await fulano.touch('touchEnd'); };
+    const hold = async () => { await fulano.until(`!document.querySelector('.over-all')`, 'the one before to go'); await fulano.touch('touchStart', await at('.row')); await fulano.until(`!!document.querySelector('.menu')`, 'the menu'); await fulano.touch('touchEnd'); };
     await fulano.js(android);
     await hold();
     assert.deepEqual(await felt(), [18]);

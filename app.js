@@ -560,27 +560,86 @@ let closeMenu = () => {};
 let held = null;      // what the menu that is open is about
 function openMenu(bubble, at, items, byTouch, strip) {
   closeMenu();
-  const menu = h('div', { className: 'over-all', onmousedown: (e) => e.preventDefault() }, strip, h('div', { className: 'menu', role: 'menu' }, items));
+  const menu = h('div', { className: 'menu', role: 'menu' }, items);
+  const layer = h('div', { className: `over-all ${byTouch ? 'lift' : ''}`, onmousedown: (e) => e.preventDefault() }, strip, menu);
+  document.body.append(layer);
+  const putBack = byTouch ? lift(layer, bubble, strip, menu) : beside(layer, at);
   held = bubble;
   held.classList.add('held');
-  document.body.append(menu);
-  const [w, height, edge] = [menu.offsetWidth, menu.offsetHeight, 8];
-  menu.style.left = `${Math.max(edge, Math.min(at.x, innerWidth - w - edge))}px`;
-  menu.style.top = `${at.y + height + edge > innerHeight ? Math.max(edge, at.y - height) : at.y}px`;
-  const away = (e) => { if (!menu.contains(e.target)) { e.preventDefault(); e.stopPropagation(); closeMenu(); } };
+  const away = (e) => { if (![strip, menu].some((part) => part?.contains(e.target))) { e.preventDefault(); e.stopPropagation(); closeMenu(); } };
   const keys = (e) => {
-    const all = [...menu.querySelectorAll('button')];
+    const all = [...layer.querySelectorAll(':is(.strip, .menu) button')];
     const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeMenu(); } else if (step) { e.preventDefault(); all.at((all.indexOf(document.activeElement) + step) % all.length).focus(); }
   };
   const before = document.activeElement;
   const gone = new AbortController();
-  closeMenu = () => { gone.abort(); menu.remove(); held.classList.remove('held'); held = null; closeMenu = () => {}; before?.focus?.({ preventScroll: true }); };
+  closeMenu = () => { gone.abort(); putBack(held); held = null; closeMenu = () => {}; before?.focus?.({ preventScroll: true }); };
   addEventListener('pointerdown', away, { capture: true, signal: gone.signal });
   addEventListener('keydown', keys, { capture: true, signal: gone.signal });
   document.addEventListener('selectstart', (e) => e.preventDefault(), { capture: true, signal: gone.signal });      // the finger is still there
   for (const type of ['resize', 'blur', 'popstate', 'wheel']) addEventListener(type, () => closeMenu(), { signal: gone.signal });
-  if (!byTouch) menu.querySelector('button').focus({ preventScroll: true });      // with a finger, moving the focus would close the keyboard
+  if (!byTouch) layer.querySelector('button').focus({ preventScroll: true });      // with a finger, moving the focus would close the keyboard
+}
+const within = (x, low, high) => Math.max(low, Math.min(x, high));
+// With a mouse, next to it.
+function beside(layer, at) {
+  const [w, height, edge] = [layer.offsetWidth, layer.offsetHeight, 8];
+  layer.style.left = `${within(at.x, edge, innerWidth - w - edge)}px`;
+  layer.style.top = `${at.y + height + edge > innerHeight ? Math.max(edge, at.y - height) : at.y}px`;
+  return (was) => { layer.remove(); was.classList.remove('held'); };
+}
+// With a finger, what was held comes away from the rest, which blurs. It stays where it was if there is room for the strip above and
+// the menu below, both as far from it, and if there is not, it moves as little as it can. One that is too long is cut.
+// What moves is a copy: the real one is hidden, in its place, for when the copy goes back.
+// The strip casts a shadow of 4 under it, and a message one of 2: what is seen between them is the same above and below.
+const [OVER, UNDER] = [14, 12];
+const swift = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1;
+function lift(layer, what, strip, menu) {
+  const [was, screen, around, mine] = [what.getBoundingClientRect(), root.getBoundingClientRect(), what.closest('.scroll'), !!what.closest('.mine')];
+  const copy = what.cloneNode(true);
+  copy.inert = true;
+  copy.classList.add('lifted');
+  layer.classList.toggle('mine', mine);
+  layer.style.setProperty('--h', getComputedStyle(what).getPropertyValue('--h'));
+  const veil = h('div', { className: 'veil' });
+  layer.prepend(veil, copy);
+
+  const row = what.matches('.row');
+  const [left, width] = row ? [8, screen.width - 16] : [was.left, was.width];
+  copy.style.left = `${left}px`;
+  copy.style.width = `${width}px`;
+  const tall = Math.max(was.height, copy.offsetHeight);
+  const { paddingTop, paddingBottom } = getComputedStyle(layer);      // the clock and the home bar
+  const [above, below] = [strip ? strip.offsetHeight + OVER : 0, menu.offsetHeight + UNDER];
+  const bottom = screen.bottom - (root.classList.contains('typing') ? 14 : parseFloat(paddingBottom));
+  let top = around.getBoundingClientRect().top + 10;
+  if (bottom - top - above - below < Math.min(tall, 60)) top = screen.top + parseFloat(paddingTop);      // over the bar too, if it is that tight
+  const height = Math.min(tall, Math.max(40, bottom - top - above - below));
+  const y = within(was.top, top + above, Math.max(top + above, bottom - below - height));
+  copy.style.top = `${y}px`;
+  copy.style.height = `${height}px`;
+  copy.classList.toggle('cut-off', height < tall);
+  for (const [part, at, from] of [[strip, y - above, 'bottom'], [menu, y + height + UNDER, 'top']]) if (part) {
+    part.style.left = `${within(mine ? was.right - part.offsetWidth : left, 8, innerWidth - part.offsetWidth - 8)}px`;
+    part.style.top = `${at}px`;
+    part.style.transformOrigin = `${mine ? 'right' : 'left'} ${from}`;
+  }
+
+  around.classList.add('still');
+  const place = (box) => `translate(${box.left - left}px, ${box.top - y}px) scaleX(${box.width / width})`;
+  const go = (part, frames, ms) => part?.animate(frames, { duration: ms * swift, easing: 'cubic-bezier(.2, .9, .25, 1)', fill: 'both' });
+  go(veil, { opacity: [0, 1] }, 200);
+  go(copy, { transform: [place(was), 'none'] }, 260);
+  for (const part of [strip, menu]) go(part, { opacity: [0, 1], transform: ['scale(.8)', 'none'] }, 220);
+  return (now) => {
+    const back = 150;
+    go(veil, { opacity: [1, 0] }, back);
+    if (now.isConnected) go(copy, { transform: ['none', place(now.getBoundingClientRect())] }, back); else go(copy, { opacity: [1, 0] }, back);
+    for (const part of [strip, menu]) go(part, { opacity: [1, 0] }, back * .7);
+    around.classList.remove('still');
+    setTimeout(() => { layer.remove(); now.classList.remove('held'); }, back * swift);
+  };
 }
 const HOLD = 420;
 function holdable(bubble, items, strip = () => null) {
