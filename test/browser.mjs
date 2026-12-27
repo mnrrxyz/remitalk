@@ -590,6 +590,60 @@ try {
   step('a chat can be held: to come back to it, to silence it and to delete it');
   }
 
+  // Reactions, in the way of RemiliaNET's global chat: with a finger they are on top of the menu, and with a mouse they come by themselves.
+  {
+    await fulano.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });      // a phone has no mouse resting on something
+    await fulano.tapRow('Mengana');
+    const last = () => fulano.js(`(() => { const all = [...document.querySelectorAll('.bubble')].filter((b) => b.textContent === 'one before it falls'); const r = all.at(-1).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await fulano.sees('one before it falls');
+    await wait(200);
+    await fulano.touch('touchStart', await last());
+    await fulano.until(`!!document.querySelector('.over-all .strip')`, 'the strip');
+    await fulano.touch('touchEnd');
+    await wait(150);
+    assert.deepEqual(await fulano.js(`[...document.querySelectorAll('.over-all button')].map((b) => b.textContent)`), ['😹', '🤍', '👍', '😮', '🔥', '🪲', 'Reply', 'Copy', 'Delete']);
+    await fulano.shot('28-react');
+    await lost.say('while the menu is open');
+    await fulano.sees('while the menu is open');
+    assert.equal(await fulano.js(`document.querySelector('.bubble.held')?.textContent + !!document.querySelector('.strip')`), 'one before it fallstrue');      // it stays
+    await fulano.tap('React with 🪲');
+    const chips = (p) => p.js(`[...document.querySelectorAll('.chips')].map((c) => [...c.querySelectorAll('button')].map((b) => b.textContent + (b.ariaPressed === 'true' ? ' mine' : '')).join())`);
+    await fulano.until(`!document.querySelector('.over-all') && !!document.querySelector('.chips')`, 'the reaction');
+    await lost.until(`!!document.querySelector('.chips')`, 'the reaction, there');
+    assert.deepEqual([await chips(fulano), await chips(lost)], [['🪲 mine'], ['🪲']]);
+    await lost.js(`document.querySelector('.chips button').click()`);      // the same one
+    await fulano.until(`document.querySelector('.chips button')?.textContent === '🪲2'`, 'both');
+    await lost.tap('Back');
+    await lost.sees('You reacted 🪲 to “one before it falls”');
+    await lost.shot('29-reacted-list');
+    await lost.tapRow('Fulano');
+    await lost.sees('one before it falls');
+    // With a mouse.
+    await lost.size(1000, 640);
+    const where = () => lost.js(`(() => { const r = [...document.querySelectorAll('.bubble')].filter((b) => b.textContent === 'one before it falls').at(-1).getBoundingClientRect(); return { x: r.x + 20, y: r.y + r.height / 2 }; })()`);
+    let spot;      // once the conversation is still, after changing size
+    for (let was = ''; was !== JSON.stringify(spot = await where()); await wait(250)) was = JSON.stringify(spot);
+    await lost.call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot });
+    await lost.until(`!!document.querySelector('.tools .strip')`, 'the strip, by itself');
+    // Taking a picture moves Chrome's mouse away: meanwhile the page does not hear of it.
+    await lost.js(`(() => { window.still = new AbortController(); for (const k of ['pointerover', 'pointerleave']) addEventListener(k, (e) => e.stopImmediatePropagation(), { capture: true, signal: still.signal }); })()`);
+    await lost.shot('30-hover');
+    await lost.js('still.abort()');
+    await lost.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 500, y: 20 });
+    await lost.call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await where() });
+    await lost.until(`!!document.querySelector('.tools .strip')`, 'the strip, again');
+    await lost.tap('React with 🔥');
+    await fulano.until(`[...document.querySelectorAll('.chips button')].map((b) => b.textContent).join() === '🔥,🪲'`, 'one each');
+    await fulano.shot('31-one-each');
+    await fulano.js(`[...document.querySelectorAll('.chips button')].find((b) => b.ariaPressed === 'true').click()`);      // taken back
+    await lost.until(`[...document.querySelectorAll('.chips button')].map((b) => b.textContent).join() === '🔥'`, 'one less');
+    await lost.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 500, y: 20 });
+    await lost.until(`!document.querySelector('.tools')`, 'the strip goes');
+    await lost.size(390, 780);
+    await fulano.tap('Back');
+    step('a few reactions, on top of the menu or with the mouse, and one more tap takes them back');
+  }
+
   // Friends and pokes: the login is enough. If that session is over, through RemiliaNET and back.
   await fulano.js(`(async () => { const { store } = await import('/store.js'); await store.delete('remilia'); })()`);
   await fulano.visit();
@@ -790,4 +844,5 @@ try {
   server.kill();
   await new Promise((done) => { chrome.on('exit', done); setTimeout(done, 3000); });
   await rm(profile, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+  process.exit();
 }

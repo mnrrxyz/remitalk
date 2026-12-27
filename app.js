@@ -2,6 +2,7 @@
 import * as config from './config.js';
 import { fromB64, random, toB64 } from './bytes.js';
 import { Client } from './client.js';
+import { REACTIONS } from './order.js';
 import { store } from './store.js';
 
 const agent = navigator.userAgent;
@@ -259,6 +260,7 @@ function draw() {
 // What is left half written comes first, unless it is on the screen.
 function preview(c) {
   const draft = state.view.with !== c.with && client.drafts?.get(c.with);
+  if (!draft && c.latest) return `${c.latest.from === client.me.sub ? 'You reacted' : 'Reacted'} ${c.latest.emoji} to “${gist(c.latest.to)}”`;
   return draft ? [h('b', {}, 'Draft: '), draft.text] : `${c.last.from === client.me.sub ? 'You: ' : ''}${gist(c.last)}`;
 }
 // One box for everything: to write to someone new is to look for them. It is always the same one, so that nobody loses what they were
@@ -292,7 +294,7 @@ finder.typed.addEventListener('keydown', (e) => {
 });
 
 const row = (c) => holdable(h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
-  face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, c.last.when ? when(c.last.when) : ''),
+  face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, c.last.when ? when(c.latest?.when ?? c.last.when) : ''),
   h('span', { className: 'last' }, h('span', {}, preview(c)), c.muted && h('span', { className: 'hush', role: 'img', 'aria-label': 'Muted' }, icon('M6 17v-6a6 6 0 0 1 12 0v6', 'M4 17h16', 'M10.5 21h3', 'M3.5 3.5l17 17')),
     (c.unread > 0 || c.marked) && h('i', { className: 'num', 'aria-label': c.unread ? undefined : 'Unread' }, c.unread ? String(c.unread) : ''))), () => real([
   !c.stranger && (c.unread || c.marked ? item('Mark as read', act(async () => { await client.seen(c.with); await refreshList(); })) : item('Mark as unread', act(async () => { await client.markUnread(c.with); await refreshList(); }))),
@@ -547,7 +549,7 @@ async function exportChats(subs) {
   const parts = [];
   for (const sub of subs) {
     const [who, all] = [await client.person(sub), await client.everything(sub)];
-    parts.push(`~${who.person.handle}\n${all.map((m) => `${m.when ? new Date(m.when).toISOString() : 'no time'}  ${m.from === client.me.sub ? 'you' : `~${who.person.handle}`}: ${gist(m)}`).join('\n')}`);
+    parts.push(`~${who.person.handle}\n${all.map((m) => `${m.when ? new Date(m.when).toISOString() : 'no time'}  ${m.from === client.me.sub ? 'you' : `~${who.person.handle}`}: ${gist(m)}${(m.reactions ?? []).map((r) => `  [${r.emoji} ${r.from === client.me.sub ? 'you' : `~${who.person.handle}`}]`).join('')}`).join('\n')}`);
   }
   save(`remitalk-${new Date().toISOString().slice(0, 10)}.txt`, parts.join('\n\n'));
 }
@@ -555,31 +557,33 @@ async function exportChats(subs) {
 // --- the menu of a message or of a chat: right click, or press and hold
 const item = (text, onclick, more) => felt(h('button', { type: 'button', role: 'menuitem', onclick: (event) => { closeMenu(); onclick(event); }, ...more }, text));
 let closeMenu = () => {};
-function openMenu(bubble, at, items, byTouch) {
+let held = null;      // what the menu that is open is about
+function openMenu(bubble, at, items, byTouch, strip) {
   closeMenu();
-  const menu = h('div', { className: 'menu', role: 'menu', onmousedown: (e) => e.preventDefault() }, items);
-  bubble.classList.add('held');
+  const menu = h('div', { className: 'over-all', onmousedown: (e) => e.preventDefault() }, strip, h('div', { className: 'menu', role: 'menu' }, items));
+  held = bubble;
+  held.classList.add('held');
   document.body.append(menu);
   const [w, height, edge] = [menu.offsetWidth, menu.offsetHeight, 8];
   menu.style.left = `${Math.max(edge, Math.min(at.x, innerWidth - w - edge))}px`;
   menu.style.top = `${at.y + height + edge > innerHeight ? Math.max(edge, at.y - height) : at.y}px`;
   const away = (e) => { if (!menu.contains(e.target)) { e.preventDefault(); e.stopPropagation(); closeMenu(); } };
   const keys = (e) => {
-    const all = [...menu.children];
-    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    const all = [...menu.querySelectorAll('button')];
+    const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeMenu(); } else if (step) { e.preventDefault(); all.at((all.indexOf(document.activeElement) + step) % all.length).focus(); }
   };
   const before = document.activeElement;
   const gone = new AbortController();
-  closeMenu = () => { gone.abort(); menu.remove(); bubble.classList.remove('held'); closeMenu = () => {}; before?.focus?.({ preventScroll: true }); };
+  closeMenu = () => { gone.abort(); menu.remove(); held.classList.remove('held'); held = null; closeMenu = () => {}; before?.focus?.({ preventScroll: true }); };
   addEventListener('pointerdown', away, { capture: true, signal: gone.signal });
   addEventListener('keydown', keys, { capture: true, signal: gone.signal });
   document.addEventListener('selectstart', (e) => e.preventDefault(), { capture: true, signal: gone.signal });      // the finger is still there
   for (const type of ['resize', 'blur', 'popstate', 'wheel']) addEventListener(type, () => closeMenu(), { signal: gone.signal });
-  if (!byTouch) menu.firstChild.focus({ preventScroll: true });      // with a finger, moving the focus would close the keyboard
+  if (!byTouch) menu.querySelector('button').focus({ preventScroll: true });      // with a finger, moving the focus would close the keyboard
 }
 const HOLD = 420;
-function holdable(bubble, items) {
+function holdable(bubble, items, strip = () => null) {
   let timer;
   let from;
   const stop = () => clearTimeout(timer);
@@ -588,13 +592,13 @@ function holdable(bubble, items) {
     if (e.pointerType === 'mouse' && (text.toString() && text.containsNode(e.target, true) || e.target.closest('a'))) return;      // on a text that is selected, or an address, the browser's own menu
     e.preventDefault();
     stop();
-    if (!bubble.classList.contains('held')) openMenu(bubble, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : bubble.getBoundingClientRect(), items(), e.pointerType === 'touch');
+    if (!bubble.classList.contains('held')) openMenu(bubble, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : bubble.getBoundingClientRect(), items(), e.pointerType === 'touch', strip());
   });
   // iPhone does not turn a long press into a right click.
   bubble.addEventListener('touchstart', (e) => {
     if (e.touches.length > 1) return stop();
     from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-    timer = setTimeout(() => { buzz(18); openMenu(bubble, from, items(), true); }, HOLD);
+    timer = setTimeout(() => { buzz(18); openMenu(bubble, from, items(), true, strip()); }, HOLD);
   }, { passive: true });
   bubble.addEventListener('touchmove', (e) => { if (Math.hypot(e.touches[0].clientX - from.x, e.touches[0].clientY - from.y) > 9) stop(); }, { passive: true });
   bubble.addEventListener('touchend', (e) => { stop(); if (bubble.classList.contains('held')) e.preventDefault(); });
@@ -614,7 +618,7 @@ function chatView(sub) {
   const below = h('i', { className: 'num', hidden: true });
   const down = h('button', { type: 'button', className: 'down', hidden: true, 'aria-label': 'Go to the last message', onclick: () => talk.scrollTo({ top: talk.scrollHeight, behavior: 'smooth' }) }, icon('M12 5v14', 'M5.5 12.5 12 19l6.5-6.5'), below);
   // `quotes`: messages that others answer and are further back than what was brought. `fresh`: how many came while looking up.
-  const here = { sub, who: null, messages: [], more: false, newFrom: null, to: null, quotes: new Map(), fresh: 0 };
+  const here = { sub, who: null, messages: [], more: false, newFrom: null, to: null, quotes: new Map(), fresh: 0, picked: new Map(), over: null };
   state.chat = here;
   // What was not sent yet outlives this screen.
   const waiting = () => state.waiting.get(sub) ?? [];
@@ -648,8 +652,48 @@ function chatView(sub) {
     if (m) input.focus();
   }
 
+  // --- reactions: a few, as in RemiliaNET's global chat, and in its strip. `picked`: what was just chosen and is on its way.
+  function reactions(m) {
+    const theirs = (m.reactions ?? []).find((r) => r.from !== client.me.sub)?.emoji ?? null;
+    const mine = here.picked.has(m.id) ? here.picked.get(m.id).emoji : (m.reactions ?? []).find((r) => r.from === client.me.sub)?.emoji ?? null;
+    return { mine, theirs };
+  }
+  async function react(m, emoji) {
+    const pick = { emoji: reactions(m).mine === emoji ? null : emoji };      // the same one again takes it back
+    here.picked.set(m.id, pick);
+    paint(true);
+    let wrong;
+    try { await client.react(sub, m.id, pick.emoji); } catch (error) { wrong = error; }
+    if (here.picked.get(m.id) === pick) here.picked.delete(m.id);
+    await (inChat(sub) ?? here).update(true).catch(() => {});
+    refreshList();
+    if (wrong) tell('That didn’t work', plain(wrong));
+  }
+  const strip = (m, wrap = (b) => b) => h('div', { className: 'strip', role: 'group', 'aria-label': 'React' }, REACTIONS.map((emoji) => wrap(h('button', { type: 'button', 'aria-label': `React with ${emoji}`, 'aria-pressed': String(reactions(m).mine === emoji), onclick: () => { closeMenu(); react(m, emoji); } }, h('span', {}, emoji)))));
+  const canReact = (m) => m.seq && !m.deleted && !foot.hidden;
+  // With a mouse, the strip comes when it is over a message, with the answer next to it, and stays if more is painted meanwhile.
+  // With a finger, it is on top of the menu. `over`: the message the mouse is on.
+  function hover(id) {
+    if (id === here.over) return;
+    talk.querySelector('.tools')?.remove();
+    here.over = id;
+    tools();
+  }
+  function tools() {
+    const m = here.over && here.messages.find((x) => x.id === here.over);
+    if (m && canReact(m)) talk.querySelector(`[data-id="${m.id}"]`)?.append(h('div', { className: 'tools' }, strip(m), h('button', { type: 'button', 'aria-label': 'Reply', onclick: () => answer(m) }, icon('M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7L7.5 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z'))));
+  }
+  talk.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') hover(e.target.closest('.said')?.dataset.id ?? null); });
+  talk.addEventListener('pointerleave', () => hover(null));
+  function chips(m, own) {
+    const { mine, theirs } = reactions(m);
+    const all = [...new Set([theirs, mine])].filter(Boolean);
+    const who = (e) => [mine === e && 'You', theirs === e && nameOf(here.who)].filter(Boolean).join(' and ');
+    return all.length > 0 && h('div', { className: `chips ${own ? 'mine' : ''}` }, all.map((e) => h('button', { type: 'button', 'aria-label': `${who(e)} reacted with ${e}`, 'aria-pressed': String(mine === e), disabled: !canReact(m), onclick: () => react(m, e) }, h('span', {}, e), mine === theirs && '2')));
+  }
+
   function paint(stay) {
-    closeMenu();
+    const about = held?.closest('[data-id]')?.dataset.id;
     const [height, at] = [talk.scrollHeight, talk.scrollTop];
     const [parts, mine] = [[], client.me.sub];
     const all = [...here.messages, ...waiting()];
@@ -669,7 +713,7 @@ function chatView(sub) {
             m.seq && !foot.hidden && item('Reply', () => answer(m)),
             item('Copy', () => navigator.clipboard.writeText(m.content.text)),
             own && m.seq && item('Delete', () => ask('Delete this message?', `It will be deleted for you and ${nameOf(here.who)}.`, 'Delete', async () => { await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger' }),
-          ]))));
+          ]), () => canReact(m) && strip(m, felt))), !m.deleted && chips(m, own));
       if (m.failed) {
         parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'Not sent · Retry')));
         if (m.reason) parts.push(h('div', { className: 'told wrong' }, m.reason));
@@ -682,15 +726,19 @@ function chatView(sub) {
     const last = previous?.theirKey;
     if (last && here.who?.person.keys.has(here.who.person.keyId) && last !== here.who.person.keyId && !here.who.person.gone) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)}’s safety code changed`));
     if (here.who && !here.who.person.settled && !waiting().some((m) => m.failed) && !here.who.person.keys.has(here.who.person.keyId)) parts.push(h('div', { className: 'told' }, 'Waiting for RemiliaNET. Some messages may not show yet.'));
-    talk.replaceChildren(...parts);
+    if (here.lost) parts.push(h('div', { className: 'told' }, 'A message is missing'));
+    talk.replaceChildren(...real(parts));
+    // The menu stays open while more arrives, unless what it is about was deleted.
+    if (about) { const again = talk.querySelector(`[data-id="${about}"] .bubble:not(.gone)`); if (again) (held = again).classList.add('held'); else closeMenu(); }
+    tools();
     if (stay === 'top') talk.scrollTop = at + talk.scrollHeight - height;
     else if (stay && height - at - talk.clientHeight > 80) talk.scrollTop = at;
     else talk.scrollTop = talk.scrollHeight;
   }
   // What the app has of this conversation now, in order. Whatever was waiting and arrived stops waiting.
   async function update(stay, past) {
-    const { messages, more } = past ?? await client.history(sub);
-    Object.assign(here, { messages, more });
+    const { messages, more, lost } = past ?? await client.history(sub);
+    Object.assign(here, { messages, more, lost });
     state.waiting.set(sub, waiting().filter((w) => !messages.some((m) => m.once === w.id)));
     paint(stay);
   }
@@ -775,9 +823,9 @@ function chatView(sub) {
   });
   // Something came by itself.
   async function heard(message) {
-    const [own, up] = [message.from === client.me.sub, !atEnd];
-    await update(message.deleted || !own);
-    if (up && !own && !message.deleted) here.fresh++;
+    const [own, up, quiet] = [message.from === client.me.sub, !atEnd, message.deleted || message.content.type === 'react'];
+    await update(quiet || !own);
+    if (up && !own && !quiet) here.fresh++;
     look();
     seen();
   }

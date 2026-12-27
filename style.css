@@ -33,7 +33,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .btn { min-height: 34px; padding: 3px 12px; background: #e8e8e8; border: 1.5px solid var(--line); border-radius: 4px; white-space: nowrap; }
 .btn.big { min-height: 46px; width: 100%; font-size: 16px; background: linear-gradient(#fff, #e4e4ee); border-radius: 8px; box-shadow: 0 2px 0 #a3a3a3, 0 5px 2.5px rgb(0 0 0 / .15); }
 .btn.icon { width: 34px; padding: 0; font-size: 18px; background: linear-gradient(#fff, #e4e4ee); border-radius: 6px; }
-:is(.btn, .opt, .menu button).felt { position: relative; } .over { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; } .opt .over { left: auto; width: 84px; }
+:is(.btn, .opt, .menu button, .strip button).felt { position: relative; } .over { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; } .opt .over { left: auto; width: 84px; }
 .btn:active { translate: 0 1px; } .btn:disabled { opacity: .5; cursor: default; }
 .link { all: unset; cursor: pointer; color: var(--title); text-decoration: underline; text-underline-offset: 3px; text-align: center; }
 :is(button, a, input, textarea, .row, .opt, .send, .down, .close, .quote):focus-visible { outline: 2px solid var(--title); outline-offset: 2px; }
@@ -74,7 +74,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .cut { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 12px; color: var(--soft); } .cut::before, .cut::after { content: ""; flex: 1; border-top: 1px solid #cfcfcf; }
 .cut.new { color: var(--mark); } .cut.new::before, .cut.new::after { border-color: var(--mark); opacity: .45; }
 .told { padding: 8px 20px; text-align: center; font-style: italic; font-size: 13px; color: var(--soft); }
-.said { display: flex; margin-top: 4px; } .said.first { margin-top: 12px; } .said.mine { justify-content: flex-end; }
+.said { position: relative; display: flex; margin-top: 4px; } .said.first { margin-top: 12px; } .said.mine { justify-content: flex-end; }
 .bubble { max-width: 82%; padding: 6px 10px; background: #fff; border: 1.5px solid var(--line); border-radius: 6px; box-shadow: 0 2px 0 rgb(0 0 0 / .18); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; transition: scale .12s; }
 .bubble.held { scale: 1.03; border-color: var(--title); }
 /* With a finger, holding is for menus. iPhone also selects whatever text it finds under the finger, even in a menu that has just
@@ -84,9 +84,19 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .field, .portrait p { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
 }
 .row img { pointer-events: none; }
-.menu { position: fixed; z-index: 9; min-width: 190px; display: grid; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); overflow: hidden; }
+.over-all { position: fixed; z-index: 9; display: grid; gap: 6px; justify-items: start; }
+.menu { min-width: 190px; display: grid; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); overflow: hidden; }
 .menu button { all: unset; box-sizing: border-box; cursor: pointer; padding: 11px 16px; border-bottom: 1px solid #ddd; } .menu button:last-child { border: 0; } .menu button:is(:hover, :focus-visible) { background: #eeeef7; } .menu .danger { color: var(--bad); }
 @media (pointer: coarse) { .menu button { padding: 14px 18px; font-size: 16px; } }
+/* Reactions. Colours and measures come from RemiliaNET's global chat. The shadow is for the white heart, which cannot be seen without it. */
+.strip { display: flex; gap: 2px; background: #e8e8e8; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; box-shadow: 0 2px 4px rgb(0 0 0 / .12); }
+:is(.strip, .chips, .tools) button { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-auto-flow: column; place-content: center; place-items: center; gap: 4px; min-width: 32px; height: 24px; padding: 0 7px; font-size: 12px; background: #e8e8e8; border: 1px solid var(--line); border-radius: 4px; transition: background-color .1s, border-color .1s; }
+:is(.strip, .chips) span { font-size: 14px; line-height: 18px; filter: drop-shadow(0 0 .6px rgb(0 0 0 / .55)); }
+:is(.strip, .chips, .tools) button:is(:hover, :focus-visible):not(:disabled) { background: #dfdfdf; } :is(.strip, .chips) button[aria-pressed="true"]:not(:hover) { background: #d8dcf0; border-color: #6a73b8; } :is(.strip, .chips) button[aria-pressed="true"]:hover { background: #d0d5ee; border-color: #6a73b8; }
+:is(.strip, .chips, .tools) button:focus-visible { outline: 2px solid var(--title); outline-offset: -2px; } .chips button:disabled { cursor: default; }
+.chips { display: flex; gap: 4px; margin: 4px 0 2px; } .chips.mine { justify-content: flex-end; }
+.tools { position: absolute; top: -20px; left: 0; z-index: 2; display: flex; gap: 4px; } .mine .tools { left: auto; right: 0; } .tools > button { min-width: 28px; height: 26px; padding: 0 5px; border-radius: 7px; box-shadow: 0 2px 4px rgb(0 0 0 / .12); } .tools svg { width: 16px; stroke-width: 1.8; }
+@media (pointer: coarse) { .strip { gap: 3px; border-radius: 9px; } .strip button { min-width: 46px; height: 44px; padding: 0; border-radius: 7px; } .strip span { font-size: 23px; line-height: 28px; } .chips button { height: 28px; } }
 .mine .bubble { background: hsl(var(--h) 70% 94%); border-color: hsl(var(--h) 30% 72%); }
 .bubble.gone { font-style: italic; color: var(--soft); box-shadow: none; background: transparent; border-style: dashed; }
 .under { margin: 5px 0 4px; font-size: 12px; line-height: 16px; color: var(--soft); display: flex; gap: 12px; } .under.mine { justify-content: flex-end; } .under button { all: unset; cursor: pointer; color: var(--title); text-decoration: underline; text-underline-offset: 2px; } .under .wrong { color: var(--bad); text-decoration: none; }

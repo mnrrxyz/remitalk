@@ -34,6 +34,36 @@ export function arrange(messages, { whole = false, after = 0, now = Date.now() }
     return m;
   });
 }
+// A reaction is a message that names another one, and is seen on that one and not among them. What counts is the last one of each
+// person about each message, and only if it is one of these: otherwise someone could put any words there. Taking it back is another
+// one, with none. `lost`: a message is missing at the end, before something that is not seen. `latest`: the last reaction, if nothing
+// was said after it.
+export const REACTIONS = ['😹', '🤍', '👍', '😮', '🔥', '🪲'];
+export function gather(all) {
+  const [said, about] = [new Map(), new Map()];
+  let [lost, latest] = [false, null];
+  for (const m of all) {
+    if (m.content?.type === 'react') {
+      lost ||= !!m.missing;
+      const { to, emoji } = m.content;
+      if (!to) continue;
+      if (!about.has(to)) about.set(to, new Map());
+      latest = REACTIONS.includes(emoji) ? { from: m.from, emoji, when: m.when, to } : latest?.to === to && latest.from === m.from ? null : latest;
+      about.get(to).set(m.from, emoji);
+      continue;
+    }
+    said.set(m.id, lost ? { ...m, missing: true } : m);
+    lost = false;
+    latest = null;
+  }
+  for (const [id, by] of about) {
+    const m = said.get(id);
+    const reactions = [...by].filter(([, emoji]) => REACTIONS.includes(emoji)).map(([from, emoji]) => ({ from, emoji }));
+    if (m && !m.deleted && reactions.length) m.reactions = reactions;
+  }
+  const to = latest && said.get(latest.to);
+  return { all: [...said.values()], lost, latest: to?.reactions ? { ...latest, to } : null };
+}
 // The place of the next message `from` writes, after these.
 export function next(messages, from, at = Date.now()) {
   const top = (list, what) => list.reduce((most, m) => Math.max(most, m[what] ?? 0), 0);

@@ -11,7 +11,7 @@ import { Friends, refused } from './friends.js';
 import { checkProof, commitment, handleOf, hashOfList, keyId } from './proof.js';
 import { holdAccountKey, lockMessage, lockSlip, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry, together } from './keys.js';
 import { Line } from './line.js';
-import { arrange, next } from './order.js';
+import { arrange, gather, next } from './order.js';
 import { cover, sealId, uncover } from './permits.js';
 import { backupSecret, createPasskey, makeBackupKey, makeBox, makeVault, openBox, openVault, usePasskey } from './vault.js';
 
@@ -598,7 +598,7 @@ export class Client extends EventTarget {
       cut = cut && !seen.length || !blocked && box.cut > hidden;
       all.push(...seen);
     }
-    return { all, more: whole >= 0 && boxes[whole].first > (marks[boxes[whole].box]?.hidden ?? 0) + 1 ? boxes[whole] : null };
+    return { ...gather(all), more: whole >= 0 && boxes[whole].first > (marks[boxes[whole].box]?.hidden ?? 0) + 1 ? boxes[whole] : null };
   }
   async unread(sub, all) {
     const { boxes: marks = {} } = (await this.about(sub)).data;
@@ -610,21 +610,22 @@ export class Client extends EventTarget {
     const list = [];
     // By address, which is no order: see hearFrom.
     for (const sub of new Set([...this.boxes.values()].filter((b) => b.last).sort((x, y) => (x.box < y.box ? -1 : 1)).map((b) => b.sub))) {
-      let { all, more } = await this.view(sub);
-      while (!all.length && more) { await this.goBack(more); ({ all, more } = await this.view(sub)); }
+      let { all, more, latest } = await this.view(sub);
+      while (!all.length && more) { await this.goBack(more); ({ all, more, latest } = await this.view(sub)); }
       if (!all.length) continue;
       const { person, profile, wrong } = this.people.get(sub);
-      list.push({ with: sub, last: all.at(-1), unread: (await this.unread(sub, all)).length, blocked: !!(await this.about(sub)).data.blocked, muted: await this.isMuted(sub), marked: !!(await this.about(sub)).data.unread, stranger: await this.isStranger(sub), person, ...(!wrong && { profile }) });
+      list.push({ with: sub, last: all.at(-1), latest, unread: (await this.unread(sub, all)).length, blocked: !!(await this.about(sub)).data.blocked, muted: await this.isMuted(sub), marked: !!(await this.about(sub)).data.unread, stranger: await this.isStranger(sub), person, ...(!wrong && { profile }) });
     }
-    return list.sort((a, b) => (b.last.when || Infinity) - (a.last.when || Infinity) || 0);
+    const when = (c) => c.latest?.when || c.last.when || Infinity;
+    return list.sort((a, b) => when(b) - when(a) || 0);
   }
   // The end of a conversation, and `older` for more of it.
   async history(sub, count = PAGE) {
     await this.talk();
     await this.settle();
-    let { all, more } = await this.view(sub);
-    while (all.length < count && more) { await this.goBack(more); ({ all, more } = await this.view(sub)); }
-    return { messages: all, more: !!more, newFrom: (await this.unread(sub, all))[0]?.id ?? null, blocked: !!(await this.about(sub)).data.blocked, stranger: all.length > 0 && await this.isStranger(sub) };
+    let { all, more, lost } = await this.view(sub);
+    while (all.length < count && more) { await this.goBack(more); ({ all, more, lost } = await this.view(sub)); }
+    return { messages: all, more: !!more, lost, newFrom: (await this.unread(sub, all))[0]?.id ?? null, blocked: !!(await this.about(sub)).data.blocked, stranger: all.length > 0 && await this.isStranger(sub) };
   }
   // One message, however far back it is. Null if it is not there.
   async message(sub, id) {
@@ -642,8 +643,11 @@ export class Client extends EventTarget {
   // One at a time in each conversation: the place of each one depends on the one before. `once` tells this message from any
   // other: if there is no way to know whether it arrived, it can be sent again with the same one. `to`: the message it answers, by
   // its name. What that one said does not go along, so nobody can quote someone saying what they did not say.
-  send(sub, text, once = toB64(random(16)), to) {
-    const sent = (this.sending.get(sub) ?? Promise.resolve()).catch(() => {}).then(() => this.deliver(sub, { type: 'text', text, once, ...(to && { to }) }));
+  send(sub, text, once = toB64(random(16)), to) { return this.queue(sub, { type: 'text', text, once, ...(to && { to }) }); }
+  // `emoji`: one of REACTIONS, or null to take it back. For the server it is one more message.
+  react(sub, to, emoji) { return this.queue(sub, { type: 'react', to, emoji, once: toB64(random(16)) }); }
+  queue(sub, content) {
+    const sent = (this.sending.get(sub) ?? Promise.resolve()).catch(() => {}).then(() => this.deliver(sub, content));
     this.sending.set(sub, sent);
     return sent;
   }
@@ -662,7 +666,9 @@ export class Client extends EventTarget {
       const locked = await lockMessage(box.pair, this.own, { ...content, from, ...next([...box.messages.values()], this.me.sub) });
       const message = { ...locked, eraser: await sha256(await this.own.eraser(content.once)) };
       try {
-        const sent = await this.quiet('post', { box: box.box, message, bell: await box.pair.bell(person.keyId), turn });
+        // A reaction rings on nobody's phone. So that it does not show, it goes with a bell too: one that leads nowhere.
+        const bell = content.type === 'react' ? toB64(random(16)) : await box.pair.bell(person.keyId);
+        const sent = await this.quiet('post', { box: box.box, message, bell, turn });
         if (this.only) this.hook();      // whoever one writes to is not a stranger any more, and may ring
         return await this.arrived(box, sent);
       } catch (error) {
