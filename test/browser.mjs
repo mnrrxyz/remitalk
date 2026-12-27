@@ -548,6 +548,43 @@ try {
   await fulano.until(`!document.querySelector('.bar .who .offline').offsetParent && !!document.querySelector('.bar .who .online').offsetParent`, 'the line again');
   step('without a line it says so in the bar, and nothing moves');
 
+  {
+  // Press and hold on a chat, or the other button of the mouse.
+  await fulano.tap('Back');
+  const spot = (name) => fulano.js(`(() => { const r = [...document.querySelectorAll('.row')].find((r) => r.textContent.includes('${name}')).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, height: r.height, top: r.y }; })()`);
+  const menu = () => fulano.js(`[...document.querySelectorAll('.menu button')].map((b) => b.textContent)`);
+  const quiet = await spot('Mengana');
+  await fulano.touch('touchStart', { x: quiet.x, y: quiet.y });
+  await fulano.until(`!!document.querySelector('.menu')`, 'the menu');
+  await fulano.touch('touchEnd');
+  await wait(100);
+  assert.deepEqual([await menu(), await fulano.js(`history.state.name`)], [['Mark as unread', 'Mute', 'Delete'], 'list']);      // and the chat does not open
+  await fulano.shot('25-hold');
+  await fulano.tap('Mark as unread');
+  await fulano.until(`document.querySelector('.row.unread .num')?.getAttribute('aria-label') === 'Unread'`, 'the mark');
+  const right = async () => { const at = await spot('Mengana'); await fulano.mouse('mousePressed', at, 'right'); await fulano.mouse('mouseReleased', at, 'right'); await fulano.until(`!!document.querySelector('.menu')`, 'the menu'); };
+  await right();
+  assert.deepEqual(await menu(), ['Mark as read', 'Mute', 'Delete']);
+  await fulano.tap('Mute');
+  await fulano.until(`!!document.querySelector('.row.muted .hush')`, 'the crossed bell');
+  assert.deepEqual(await fulano.js(`(({ width, height }) => [width, height])(document.querySelector('.row.muted .num').getBoundingClientRect())`), [18, 18]);
+  assert.deepEqual(await spot('Mengana'), quiet);      // nothing grows
+  await fulano.shot('26-muted');
+  await fulano.tapRow('Mengana');
+  await fulano.js(`document.querySelector('.bar .who').click()`);
+  await fulano.until(`document.querySelector('[role=switch]')?.ariaChecked === 'true'`, 'muted in the profile too');
+  await fulano.shot('27-mute-profile');
+  await fulano.line('Mute');
+  await fulano.until(`document.querySelector('[role=switch]').ariaChecked === 'false' && !document.querySelector('.row.muted')`, 'not any more');
+  await fulano.tap('Back');
+  await fulano.tap('Back');
+  await fulano.until(`![...document.querySelectorAll('.row')].some((r) => r.textContent.includes('Mengana') && r.querySelector('.num'))`, 'read');
+  await right();
+  await fulano.tap('Delete');
+  await fulano.answer('Delete this chat?', 'Cancel');
+  step('a chat can be held: to come back to it, to silence it and to delete it');
+  }
+
   // Friends and pokes: the login is enough. If that session is over, through RemiliaNET and back.
   await fulano.js(`(async () => { const { store } = await import('/store.js'); await store.delete('remilia'); })()`);
   await fulano.visit();

@@ -271,9 +271,14 @@ finder.typed.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.isComposing) root.querySelector('#chats .row')?.click();
 });
 
-const row = (c) => h('button', { type: 'button', className: `row ${c.unread ? 'unread' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
+const row = (c) => holdable(h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
   face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, c.last.when ? when(c.last.when) : ''),
-  h('span', { className: 'last' }, h('span', {}, preview(c)), c.unread > 0 && h('i', { className: 'num' }, String(c.unread))));
+  h('span', { className: 'last' }, h('span', {}, preview(c)), c.muted && h('span', { className: 'hush', role: 'img', 'aria-label': 'Muted' }, icon('M6 17v-6a6 6 0 0 1 12 0v6', 'M4 17h16', 'M10.5 21h3', 'M3.5 3.5l17 17')),
+    (c.unread > 0 || c.marked) && h('i', { className: 'num', 'aria-label': c.unread ? undefined : 'Unread' }, c.unread ? String(c.unread) : ''))), () => real([
+  !c.stranger && (c.unread || c.marked ? item('Mark as read', act(async () => { await client.seen(c.with); await refreshList(); })) : item('Mark as unread', act(async () => { await client.markUnread(c.with); await refreshList(); }))),
+  !c.stranger && !c.person.gone && item(c.muted ? 'Unmute' : 'Mute', act(async () => { await client.mute(c.with, !c.muted); await refreshList(); if (state.view.name === 'profile') draw(); })),
+  item('Delete', () => askDelete(c.with, nameOf(c)), { className: 'danger' })]));
+const askDelete = (sub, name) => ask('Delete this chat?', `${name} will still have it.`, 'Delete', async () => { await client.hide(sub); await refreshList(); if (state.view.with === sub) go({ name: 'list' }); else if (state.view.name === 'strangers') draw(); });
 
 function list() {
   const head = top('私信', orConnecting('Messages'), button('⚙︎', () => go({ name: 'settings' }), { className: 'btn icon', 'aria-label': 'Settings' }));
@@ -387,6 +392,12 @@ const refreshFriends = (now) => client.refreshFriends(now).then((did) => did && 
 
 // A line that leads somewhere (`to`) or does something. At the end, how things are; under it, never an explanation.
 const line = (text, { to, run, end, under, look = '' }) => h('button', { type: 'button', className: `opt ${to ? 'goes' : ''} ${look}`, onclick: to ? () => go(to) : run }, h('span', {}, text, under && h('small', {}, under)), end);
+// It moves at once, and goes back if it could not be done.
+function toggle(text, now, run) {
+  const flip = async () => { const on = it.ariaChecked !== 'true'; it.ariaChecked = String(on); try { await run(on); } catch (error) { it.ariaChecked = String(!on); throw error; } };
+  const it = line(text, { end: h('i', { className: 'switch' }, h('i')), run: act(flip) });
+  return Object.assign(it, { role: 'switch', ariaChecked: String(now) });
+}
 const lines = (...all) => h('div', { className: 'opts' }, all);
 const heading = (text) => h('h2', { className: 'heading' }, text);
 // Someone in a list, to do something with.
@@ -423,20 +434,22 @@ const views = {
 
   profile({ with: sub }) {
     const body = h('div', { className: 'scroll dots' });
-    Promise.all([client.person(sub), client.blocked()]).then(([who, all]) => {
+    Promise.all([client.person(sub), client.blocked(), client.isMuted(sub)]).then(([who, all, muted]) => {
       const [name, blocked] = [nameOf(who), all.some((b) => b.sub === sub)];
       const block = async () => { await client.block(sub, !blocked); await refreshList(); draw(); };
+      const hush = toggle('Mute', muted, async (on) => { await client.mute(sub, on); await refreshList(); });
       fill(body,
         h('div', { className: 'portrait' }, face(who, 'large'), chip(who),
           who.person.gone ? h('span', { className: 'handle' }, `~${who.person.handle}`)
             : h('a', { className: 'handle out', href: `https://www.remilia.net/~${encodeURIComponent(who.person.handle)}`, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `~${who.person.handle} on RemiliaNET` }, `~${who.person.handle}`, icon('M9 6h9v9', 'M18 6 6 18')),
           who.profile?.bio && h('p', {}, who.profile.bio), !who.person.gone && friendship(sub)),
         lines(
+          !who.person.gone && hush,
           line('Safety code', { run: act(async () => tell('Safety code', h('p', { className: 'code' }, (await client.safetyCode(sub)).replace(/((?:\d+ ){3}\d+) /g, '$1\n')), `If ${name} sees the same code, only the two of you can read this chat.`)) }),
           line('Export chat', { run: () => ask('Export this chat?', 'Anyone who has the file can read it.', 'Export', () => exportChats([sub]), '') })),
         lines(
           blocked ? line('Unblock', { run: act(block) }) : line('Block', { look: 'danger', run: () => ask(`Block ${name}?`, 'You won’t get their messages, and they won’t know.', 'Block', block) }),
-          line('Delete chat', { look: 'danger', run: () => ask('Delete this chat?', `${name} will still have it.`, 'Delete', async () => { await client.hide(sub); await refreshList(); go({ name: 'list' }); }) })));
+          line('Delete chat', { look: 'danger', run: () => askDelete(sub, name) })));
       if (!who.person.gone) client.refreshFriends('soon').then((did) => did && body.querySelector('.friendship')?.replaceWith(friendship(sub)), () => {});
     }, (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));
     return win(topBack('资料', 'Profile', { name: 'chat', with: sub }), body);
@@ -444,12 +457,8 @@ const views = {
 
   settings() {
     const end = Object.fromEntries(['requests', 'devices', 'backup', 'blocked', 'from'].map((name) => [name, h('span', { className: 'now' })]));
-    // It moves at once, and goes back if it could not be done.
-    const flip = async () => { const on = bell.ariaChecked !== 'true'; bell.ariaChecked = String(on); try { await (on ? notices.start() : notices.stop()); } finally { await state.ring(); } };
-    const bell = line('Notifications', { end: h('i', { className: 'switch' }, h('i')), run: act(flip) });
+    const bell = toggle('Notifications', false, async (on) => { try { await (on ? notices.start() : notices.stop()); } finally { await state.ring(); } });
     state.ring = async () => { bell.ariaChecked = String(await notices.on()); };
-    bell.role = 'switch';
-    bell.ariaChecked = 'false';
     let saved;
     const newKey = async () => showBackup(await client.addBackupKey());
     const body = h('div', { className: 'scroll dots' },
@@ -523,7 +532,8 @@ async function exportChats(subs) {
   save(`remitalk-${new Date().toISOString().slice(0, 10)}.txt`, parts.join('\n\n'));
 }
 
-// --- the menu of a message: right click, or press and hold
+// --- the menu of a message or of a chat: right click, or press and hold
+const item = (text, onclick, more) => h('button', { type: 'button', role: 'menuitem', onclick: (event) => { closeMenu(); onclick(event); }, ...more }, text);
 let closeMenu = () => {};
 function openMenu(bubble, at, items, byTouch) {
   closeMenu();
@@ -553,7 +563,8 @@ function holdable(bubble, items) {
   let from;
   const stop = () => clearTimeout(timer);
   bubble.addEventListener('contextmenu', (e) => {
-    if (e.pointerType === 'mouse' && (getSelection().toString() || e.target.closest('a'))) return;      // on a text that is selected, or an address, the browser's own menu
+    const text = getSelection();
+    if (e.pointerType === 'mouse' && (text.toString() && text.containsNode(e.target, true) || e.target.closest('a'))) return;      // on a text that is selected, or an address, the browser's own menu
     e.preventDefault();
     stop();
     if (!bubble.classList.contains('held')) openMenu(bubble, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : bubble.getBoundingClientRect(), items(), e.pointerType === 'touch');
@@ -628,7 +639,6 @@ function chatView(sub) {
       if (m.id === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
       if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing'));
       const [own, next] = [m.from === mine, all[i + 1]];
-      const item = (text, onclick, more) => h('button', { type: 'button', role: 'menuitem', onclick: () => { closeMenu(); onclick(); }, ...more }, text);
       const bubble = () => h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? linked(m.content.text) : gist(m));
       const { to } = m.content ?? {};
       if (to) parts.push(quote(quoted(to), () => show(to), own ? 'mine' : ''));

@@ -255,6 +255,61 @@ given('pushes go only to devices that are not looking, and to nobody who is bloc
   assert.equal(w.pushed.length, 4);
 });
 
+given('a muted chat rings on no device, not even one that was closed; and rings again on all of them afterwards', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  let now = Date.now();
+  w.hub.now = () => (now += 10_000);
+  const phone = await elsewhere(w, b, 'mengana');
+  await b.notify('https://web.push.apple.com/desk');
+  await phone.notify('https://web.push.apple.com/phone');
+  await b.watching(false);
+  phone.stop();
+  await calm();
+  const rings = async (text) => { const before = w.pushed.length; await a.send(sub, text); await calm(); return w.pushed.slice(before).map((p) => p.split('/').at(-1)).sort(); };
+  assert.deepEqual(await rings('before'), ['desk', 'phone']);
+  await b.mute(a.me.sub, true);
+  assert.deepEqual(await rings('muted'), []);
+  assert.deepEqual((await b.chats()).map((c) => [c.muted, c.unread]), [[true, 2]]);      // it comes all the same
+  assert.equal(await a.isMuted(sub), false);
+  await b.mute(a.me.sub, false);
+  assert.deepEqual(await rings('again'), ['desk']);
+  // The phone never knew: when it is opened it leaves its bell again.
+  const open = await reopened(w, phone);
+  await open.hook();
+  await open.watching(false);
+  assert.equal(await open.isMuted(a.me.sub), false);
+  assert.deepEqual(await rings('both'), ['desk', 'phone']);
+  open.stop();
+  await calm();
+  await b.block(a.me.sub, true);      // the same with whoever was blocked for a while
+  await b.block(a.me.sub, false);
+  const later = await reopened(w, phone);
+  await later.hook();
+  await later.watching(false);
+  assert.deepEqual(await rings('unblocked'), ['desk', 'phone']);
+});
+
+given('a chat can be marked as unread, on every device, until it is opened', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { sub } = (await a.find('mengana')).person;
+  await a.send(sub, 'hello');
+  await calm();
+  const phone = await elsewhere(w, b, 'mengana');
+  const seen = async (one) => { await calm(); return (await one.chats()).map((c) => [c.unread, c.marked]); };
+  await b.seen(a.me.sub);
+  await b.markUnread(a.me.sub);
+  for (const one of [b, phone]) assert.deepEqual(await seen(one), [[0, true]]);
+  await phone.seen(a.me.sub);
+  for (const one of [b, phone]) assert.deepEqual(await seen(one), [[0, false]]);
+  await b.markUnread(a.me.sub);
+  await b.hide(a.me.sub);
+  await a.send(sub, 'and again');
+  for (const one of [b, phone]) assert.deepEqual(await seen(one), [[1, false]]);
+});
+
 given('the server only calls push services, and drops the addresses that are gone', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);

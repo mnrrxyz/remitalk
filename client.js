@@ -614,7 +614,7 @@ export class Client extends EventTarget {
       while (!all.length && more) { await this.goBack(more); ({ all, more } = await this.view(sub)); }
       if (!all.length) continue;
       const { person, profile, wrong } = this.people.get(sub);
-      list.push({ with: sub, last: all.at(-1), unread: (await this.unread(sub, all)).length, blocked: !!(await this.about(sub)).data.blocked, stranger: await this.isStranger(sub), person, ...(!wrong && { profile }) });
+      list.push({ with: sub, last: all.at(-1), unread: (await this.unread(sub, all)).length, blocked: !!(await this.about(sub)).data.blocked, muted: await this.isMuted(sub), marked: !!(await this.about(sub)).data.unread, stranger: await this.isStranger(sub), person, ...(!wrong && { profile }) });
     }
     return list.sort((a, b) => (b.last.when || Infinity) - (a.last.when || Infinity) || 0);
   }
@@ -691,15 +691,18 @@ export class Client extends EventTarget {
   }
   // Notes about each box of a person. `last` is how far it goes now.
   async mark(sub, work) { return this.change(await this.about(sub), (about) => { about.boxes ??= {}; work(about, (run) => { for (const { box, last } of this.boxesOf(sub)) if (last || about.boxes[box]) run(about.boxes[box] ??= {}, last); }); }); }
-  async seen(sub) { await this.mark(sub, (about, each) => each((mark, last) => { mark.seen = Math.max(mark.seen ?? 0, last); })); }
+  async seen(sub) { await this.mark(sub, (about, each) => { delete about.unread; each((mark, last) => { mark.seen = Math.max(mark.seen ?? 0, last); }); }); }
+  // To come back to it. It goes when the chat is opened.
+  async markUnread(sub) { await this.change(await this.about(sub), (about) => { about.unread = true; }); }
   // What someone was writing and did not send. It stays on this device, and goes when logging out.
   keepDraft(sub, draft) { if (draft?.text) this.drafts?.set(sub, draft); else this.drafts?.delete(sub); }
   async saveDrafts() { if (this.drafts) await this.store.set('drafts', this.drafts); }
-  async hide(sub) { this.keepDraft(sub, null); await this.saveDrafts(); await this.mark(sub, (about, each) => each((mark, last) => { mark.hidden = mark.seen = last; })); }
+  async hide(sub) { this.keepDraft(sub, null); await this.saveDrafts(); await this.mark(sub, (about, each) => { delete about.unread; each((mark, last) => { mark.hidden = mark.seen = last; }); }); }
   async block(sub, on) {
     await this.mark(sub, (about, each) => {
       if (!!about.blocked === on) return;
       about.blocked = on;
+      if (on) about.downs = (about.downs ?? 0) + 1;
       each((mark, last) => {
         if (on) { mark.from = last; return; }
         if (last > (mark.from ?? 0)) (mark.skips ??= []).push([mark.from ?? 0, last]);
@@ -709,6 +712,17 @@ export class Client extends EventTarget {
     if (on) await this.unhook(null, [sub]);
     this.hook();
   }
+  // Their messages come as always, and ring on none of this person's devices. `downs` counts the times their bells were taken down:
+  // a device that was closed all along finds that its own is not there any more, and leaves another.
+  async mute(sub, on) {
+    await this.change(await this.about(sub), (about) => {
+      if (!!about.mute === on) return;
+      if (on) Object.assign(about, { mute: true, downs: (about.downs ?? 0) + 1 }); else delete about.mute;
+    });
+    if (on) await this.unhook(null, [sub]);
+    await this.hook();
+  }
+  async isMuted(sub) { return !!(await this.about(sub)).data.mute; }
   async blocked() {
     await this.talk();
     const list = [];
@@ -765,17 +779,18 @@ export class Client extends EventTarget {
     if (held.address) {
       for (const [sub, { person }] of this.people) {
         const key = !person.gone && !person.stale && person.keys.get(person.keyId);
-        if (!key || (await this.about(sub)).data.blocked || await this.isStranger(sub)) continue;
+        const { blocked, mute, downs } = (await this.about(sub)).data;
+        if (!key || blocked || mute || await this.isStranger(sub)) continue;
         const code = await (await this.pair(sub, person.keyId, key.publicKey)).bell(this.account.keyId);
-        wanted.set(await bellOf(code), code);
+        wanted.set(await bellOf(code), { code, hung: `${held.address}${downs ? `#${downs}` : ''}` });
       }
     }
     const down = Object.keys(held.hung).filter((bell) => !wanted.has(bell)).sort();
-    const up = [...wanted].filter(([bell]) => held.hung[bell] !== held.address).sort();
+    const up = [...wanted].filter(([bell, { hung }]) => held.hung[bell] !== hung).sort(([a], [b]) => (a < b ? -1 : 1));
     for (let i = 0; i < down.length; i += 200) await this.quiet('unhook', { bells: await this.slots(down.slice(i, i + 200), this.ear) });
-    for (let i = 0; i < up.length; i += 50) await this.quiet('bells', { bells: await Promise.all(up.slice(i, i + 50).map(async ([bell, code]) => ({ bell, slot: await slotOf(this.ear, bell), data: await lockAddress(code, held.address) }))) });
+    for (let i = 0; i < up.length; i += 50) await this.quiet('bells', { bells: await Promise.all(up.slice(i, i + 50).map(async ([bell, { code }]) => ({ bell, slot: await slotOf(this.ear, bell), data: await lockAddress(code, held.address) }))) });
     if (!down.length && !up.length) return;
-    if (held.address) await this.store.set('bells', { address: held.address, hung: Object.fromEntries([...wanted.keys()].map((bell) => [bell, held.address])) });
+    if (held.address) await this.store.set('bells', { address: held.address, hung: Object.fromEntries([...wanted].map(([bell, { hung }]) => [bell, hung])) });
     else await this.store.delete('bells');
   }
   slots(bells, ear) { return Promise.all(bells.map(async (bell) => ({ bell, slot: await slotOf(ear, bell) }))); }

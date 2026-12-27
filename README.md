@@ -97,7 +97,7 @@ database. Until that person starts over, they could also pass for any of that pe
 - Someone can choose to get messages only from their friends on RemiliaNET. The server does not know who writes to whom, so it is
   their own app that puts the others apart, without a notice and without telling whoever wrote. It asks RemiliaNET about everyone
   here, and not only about the people they talk to.
-- What a person blocked, how far they read, what their devices are and the last day each was used goes in locked notes to their
+- What a person blocked or muted, how far they read, what their devices are and the last day each was used goes in locked notes to their
   own devices. Two devices can write at once without losing anything. It is the day and not the hour, written once a day.
 - A push address is kept locked, with a code that only the two people can work out. Whoever writes sends the code along; the
   server opens the address, rings, and forgets it ([bells.js](bells.js)).
