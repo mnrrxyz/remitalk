@@ -71,6 +71,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .talk { padding: 10px 12px 12px; display: flex; flex-direction: column; }
 .talk > :first-child { margin-top: auto; }
+/* With a keyboard, iPhone lets a finger move the whole page. Only what has something to scroll. */
+.typing .bar, .typing .foot, .typing .talk.short { touch-action: none; }
 .cut { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 12px; color: var(--soft); } .cut::before, .cut::after { content: ""; flex: 1; border-top: 1px solid #cfcfcf; }
 .cut.new { color: var(--mark); } .cut.new::before, .cut.new::after { border-color: var(--mark); opacity: .45; }
 .told { padding: 8px 20px; text-align: center; font-style: italic; font-size: 13px; color: var(--soft); }
@@ -130,7 +132,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 @media (pointer: fine) { .slot.fold { display: none; } }
 @media (prefers-reduced-motion: reduce) { .write { --pace: 0s; } }
 /* The bar goes down gently after the phone's menu. With the keyboard it goes by itself, and only its margin changes: see keepTop in app.js. */
-#app.easing { transition: height .28s cubic-bezier(.45, 0, .2, 1); }  .easing .write, .settling .write { transition: padding-bottom .28s cubic-bezier(.45, 0, .2, 1); }
+#app.easing { transition: height .28s cubic-bezier(.45, 0, .2, 1); }  .write { transition: padding-bottom .28s cubic-bezier(.45, 0, .2, 1); }
 .paper-line { position: relative; flex: 1; min-width: 0; display: grid; }
 /* What is being recorded, over the field: the keyboard, if it was there, stays. */
 .recording { position: absolute; inset: 0; display: flex; align-items: center; gap: 9px; padding: 0 11px; overflow: hidden; background: #fff; border: 1.5px solid #c4c4c4; border-radius: 4px; font-size: 14px; color: var(--soft); transition: opacity var(--pace); } .recording.away { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity var(--pace), visibility 0s .26s; } .recording i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: #c5341b; animation: on 1.2s infinite alternate; } @keyframes on { to { opacity: .25; } } .recording b { flex: none; font-weight: 400; min-width: 4ch; color: var(--ink); }
@@ -150,8 +152,6 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 .shot span { position: absolute; inset: 0; display: grid; place-content: center; padding: 10px; text-align: center; font-size: 13px; line-height: 18px; color: var(--soft); } .shot span:empty { display: none; }
 .unsent { position: relative; display: grid; justify-items: start; }
 .btn.again { position: absolute; top: 50%; left: 50%; translate: -50% -50%; display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 14px 0 12px; background: #fff; border-radius: 6px; } .btn.again:active { translate: -50% calc(-50% + 1px); } .again svg { width: 17px; height: 17px; }
-/* The keyboard is coming: see meetTop. */
-.win.rising { overflow: visible; }
 .viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: rgb(18 18 22 / var(--dark, 1)); touch-action: none; user-select: none; -webkit-user-select: none; } .viewer:focus { outline: 0; } .viewer::backdrop { background: none; } .viewer[open] { display: grid; place-items: center; }
 .viewer > img { max-width: 100vw; max-height: 100dvh; will-change: transform; }
 .over-photo { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 0; right: 0; display: flex; justify-content: space-between; padding: 0 14px; pointer-events: none; } .over-photo button { all: unset; box-sizing: border-box; pointer-events: auto; cursor: pointer; width: 40px; height: 40px; display: grid; place-items: center; color: #fff; background: rgb(60 60 66 / .72); border: 1.5px solid rgb(255 255 255 / .22); border-radius: 7px; } .over-photo svg { width: 20px; } .over-photo button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }

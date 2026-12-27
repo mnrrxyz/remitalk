@@ -20,108 +20,101 @@ const client = new Client({ config, store, origin: location.origin, deviceName: 
 const root = document.querySelector('#app');
 const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', 'backup'], waiting: new Map() };
 
-// The part of the page that can be seen. With the keyboard up, iPhone keeps the page as tall as before and pushes it out of
-// sight; so the app is made as tall as what is left, and put where it can be seen.
+// The part of the page that can be seen. With the keyboard up, iPhone keeps the page as tall as before; so the app is made as tall as what
+// is left. If the page was pushed up to show the field, it is also put where it can be seen.
 let still = false;
+let whole = { width: 0, height: 0 };      // without a keyboard. Some iPhones make the page shorter with it, and some do not
 function fitScreen() {
   const { height, offsetTop } = visualViewport;
-  const typing = document.documentElement.clientHeight - height > 120;
-  const down = parseFloat(root.style.getPropertyValue('--down')) || 0;
-  if (!typing && root.classList.contains('typing')) { settleEarly(); keepTop(down); }
-  const rising = typing && !still && !down && offsetTop > 60 && meetTop(offsetTop);
+  const { clientWidth, clientHeight } = document.documentElement;
+  whole = { width: clientWidth, height: Math.max(clientHeight, whole.width === clientWidth ? whole.height : 0) };
+  const typing = whole.height - height > 120;
+  if (lifted) return;
   if (still) return root.style.setProperty('--down', `${typing ? offsetTop : 0}px`);      // still to the eye: the page itself may move
-  root.style.setProperty('--tall', `${height}px`);
+  const turned = typing !== root.classList.contains('typing');
   root.style.setProperty('--down', `${typing ? offsetTop : 0}px`);      // some iPhones forget to put it back to 0
   root.classList.toggle('typing', typing);
-  if (rising) rising();
+  if (turned && offsetTop < 60 && isApplePhone && !wide.matches && root.querySelector('.foot')) followKeyboard(height);
+  else if (following) following.to = height;
+  else root.style.setProperty('--tall', `${height}px`);
 }
 for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, fitScreen);
-// When the keyboard goes, iPhone says at once that the page is back in its place, but takes it there little by little. What is at the bottom
-// goes down with it, next to the keyboard; what is at the top has to make up for it, or it would fall from outside the screen. The curve is
-// that of the keyboard, a spring that does not bounce, taken from a video. When the page gets to know, it has been going for 10 ms.
-const spring = Array.from({ length: 25 }, (_, i) => { const x = 23.5 * (.0105 + i * .015); return (1 + x) * Math.exp(-x); });
-function keepTop(pushed) {
-  const [bar, talk] = ['.bar.chat', '#talk'].map((part) => root.querySelector(part));
-  if (!pushed || still || !bar || !isApplePhone || matchMedia('(min-width: 760px)').matches) return;
-  const reading = talk.scrollHeight - talk.scrollTop - talk.clientHeight >= 40;      // further up, what is being read stays too
-  root.classList.add('settling');
-  const all = [bar, reading && talk].filter(Boolean).map((part) => {
-    const back = part.animate(spring.map((left) => ({ transform: `translateY(${left * pushed}px)` })), { duration: 360, fill: 'backwards' });
-    // From this very frame, and by its own time, which is a bit before now: one frame late is 50 points.
-    back.startTime = document.timeline.currentTime;
-    requestAnimationFrame((now) => { back.startTime = Math.min(now, back.startTime); });
-    return back.finished;
+// iPhone moves the keyboard little by little, but says at once how much is left. So the app gets there little by little too: who one talks to
+// stays where it is, and the field and the end of the conversation go with the keyboard. It is the height that changes, every frame, and not
+// each part by itself: iPhone does not begin to move all of them in the same frame. The curve is that of the keyboard, a spring that does not
+// bounce, taken from a video; when the page gets to know, it has been going for some 30 ms.
+let following = null;
+function followKeyboard(to) {
+  const mine = following = { to, from: root.getBoundingClientRect().height };
+  const step = (now) => {
+    if (following !== mine) return;
+    mine.at ??= now;
+    const x = 23.5 * (now - mine.at + 30) / 1000;
+    const left = (1 + x) * Math.exp(-x);
+    if (left < .003) following = null;
+    root.style.setProperty('--tall', `${mine.to + (following ? left * (mine.from - mine.to) : 0)}px`);
+    if (following) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+// To show the field, iPhone would push the whole page up, and who one talks to with it. It does not if it is asked not to when the field gets
+// the focus; so it gets it from here, and not by itself. Measured on iOS 27.2: without `preventDefault` it pushes it all the same.
+function focusStill(field) {
+  field.addEventListener('mousedown', (event) => {
+    if (!isApplePhone || document.activeElement === field) return;
+    event.preventDefault();
+    field.focus({ preventScroll: true });
   });
-  Promise.all(all).catch(() => {}).then(() => root.classList.remove('settling'));
+  return field;
 }
-// When the keyboard comes it is the other way round: iPhone says at once where the page will be, and the app is put there, but the page is
-// still on its way up with the keyboard: what is at the top would show up low and climb. How much is left every frame, from when the page
-// gets to know, taken from two videos.
-const rise = [1, .995, .978, .936, .873, .794, .701, .589, .477, .36, .256, .168, .096, .046, .013, 0];
-// It looks before the app gets its new height, and gives back what to do after.
-function meetTop(pushed) {
-  const [bar, talk] = ['.bar.chat', '#talk'].map((part) => root.querySelector(part));
-  if (!bar || !isApplePhone || matchMedia('(min-width: 760px)').matches) return null;
-  const reading = talk.scrollHeight - talk.scrollTop - talk.clientHeight >= 40;
-  return () => { const { all, undo } = hold(pushed, reading, rise.map((left) => -left * pushed), (rise.length - 1) * 1000 / 60, document.timeline.currentTime); Promise.all(all.map((one) => one.finished)).catch(() => {}).then(undo); };
-}
-// Moves the bar over the place where the app is. The conversation is taller meanwhile, by as much as the bar may be away, so that there is no
-// gap under it. Whoever is at the end gets it at the top, and the messages go with the keyboard; whoever is further up gets it at the bottom,
-// and they stay put.
-function hold(pushed, reading, places, duration, startTime) {
-  const [bar, talk] = ['.bar.chat', '#talk'].map((part) => root.querySelector(part));
-  const win = talk.closest('.win');
-  win.classList.add('rising');
-  talk.style[reading ? 'marginBottom' : 'marginTop'] = `${-pushed}px`;
-  const all = [bar, reading && talk].filter(Boolean).map((part) => {
-    const one = part.animate(places.map((y) => ({ transform: `translateY(${y}px)` })), { duration, fill: 'both' });
-    one.startTime = startTime;
-    return one;
-  });
-  return { all, undo() { all.forEach((one) => one.cancel()); win.classList.remove('rising'); talk.style.marginTop = talk.style.marginBottom = ''; if (!reading) talk.scrollTop = talk.scrollHeight; } };
-}
-// When the keyboard is put away with its own button, the page gets to know when it has been going down for some frames. But the field loses
-// the focus before that, and that is seen at once: so the bar is held from there, over the app as it was, until the page knows. `lead`: how
-// long after losing the focus the page starts to move. The first time it is a guess, from a video; then it learns from each time.
-let [early, lead] = [null, Number(localStorage.getItem('lead') ?? 25)];
-const fall = Array.from({ length: 25 }, (_, i) => { const x = 23.5 * i * .015; return (1 + x) * Math.exp(-x) - 1; });
-function holdEarly({ target, relatedTarget }) {
-  const pushed = parseFloat(root.style.getPropertyValue('--down')) || 0;
-  const talk = root.querySelector('#talk');
-  if (relatedTarget || early || opening || still || pushed < 60 || !talk || !target.closest('.write') || !root.classList.contains('typing') || root.querySelector('.rising') || !isApplePhone || wide.matches) return;
-  const mine = early = { at: document.timeline.currentTime };
-  const held = hold(pushed, talk.scrollHeight - talk.scrollTop - talk.clientHeight >= 40, fall.map((gone) => gone * pushed), 360, mine.at + 1000);
-  mine.undo = held.undo;
-  requestAnimationFrame((now) => { mine.at = now; if (early === mine) held.all.forEach((one) => { one.startTime = now + lead; }); });
-  setTimeout(() => { if (early === mine) settleEarly(true); }, 500);      // the keyboard stayed
-}
-function settleEarly(stayed) {
-  if (!early) return;
-  if (!stayed) { lead = Math.round((lead + Math.min(50, Math.max(0, document.timeline.currentTime - 10 - early.at))) / 2); localStorage.setItem('lead', lead); }
-  early.undo();
-  early = null;
-}
-document.addEventListener('focusout', holdEarly);
-document.addEventListener('focusin', () => settleEarly(true));
-const screenIs = (kind) => { root.className = kind; still = false; fitScreen(); };
+const screenIs = (kind) => { root.className = kind; still = false; following = null; fitScreen(); };
 // iPhone puts its menu for choosing files where the finger was, or next to `picker`, and takes the keyboard away as soon as the menu is there:
 // it would be left floating, or over an empty space. So the keyboard goes first, and the bar with it. The menu takes iPhone some
 // 100 ms to begin to show, and it goes by where things are going to be: it is asked for on the way, to be there when the bar gets down.
+// Where the finger was is for iPhone a point of the page, and not of the screen, taken when it is lifted: it has to be where the clip ends up.
+// So while the finger is down the page is moved up as much as the bar will go down, and the app the other way, in the same frame: nothing is
+// seen to move. iPhone does not take that for a tap any more, so what the tap does is done from here.
 let opening = false;
-async function openMenuOf(picker) {
+let lifted = 0;
+function liftPage(by) {
+  lifted = by;
+  document.body.style.height = by ? `calc(100% + ${by}px)` : '';
+  scrollTo(0, by);
+  root.style.setProperty('--down', `${by}px`);
+}
+function touchClip(clip, picker) {
+  let from = null;
+  clip.addEventListener('touchstart', ({ touches: [{ clientX, clientY }], touches }) => {
+    if (!isApplePhone || opening || still || lifted || touches.length > 1 || !root.classList.contains('typing') || visualViewport.offsetTop > 1) return;
+    from = { x: clientX, y: clientY };
+    liftPage(whole.height - visualViewport.height);
+  }, { passive: true });
+  for (const type of ['touchend', 'touchcancel']) clip.addEventListener(type, (event) => {
+    if (!from) return;
+    const [{ clientX, clientY }] = event.changedTouches;
+    const stayed = Math.hypot(clientX - from.x, clientY - from.y) < 40;
+    const there = visualViewport.offsetTop >= lifted - 1;      // iPhone says so once the page has moved. A very quick finger may be before
+    from = null;
+    liftPage(0);
+    event.preventDefault();
+    if (type === 'touchend' && stayed) openMenuOf(picker, there);
+  });
+}
+// Safari takes a `click()` from here for one that nobody asked for; `showPicker()` is good for some seconds after the finger.
+function pickFrom(picker) { try { if (picker.isConnected) { picker.showPicker(); choosing = true; } } catch { } }
+// `there`: whether the finger was where the clip ends up. If not, the menu would be left floating: better not to move.
+async function openMenuOf(picker, there) {
   if (opening) return;
-  const { height, offsetTop } = visualViewport;
   if (!root.classList.contains('typing')) return picker.click();
-  // With the page pushed up as much as the keyboard takes, where the finger was is also where the clip ends up. If not, better not to move.
-  if (Math.abs(document.documentElement.clientHeight - height - offsetTop) > 60) { stayFor(picker); return picker.click(); }
+  if (!there) { stayFor(picker); return pickFrom(picker); }
   opening = true;
+  const until = async (done, most) => { const from = performance.now(); do await new Promise((ok) => setTimeout(ok, 16)); while (!done() && performance.now() - from < most); };
+  await until(() => visualViewport.offsetTop < 1, 200);      // the page is back in its place. Not together with the keyboard, or it would be seen
   document.activeElement?.blur();
-  const from = performance.now();
-  do await new Promise((ok) => setTimeout(ok, 16)); while (root.classList.contains('typing') && performance.now() - from < 1200);
+  await until(() => !root.classList.contains('typing'), 1200);
   await new Promise((ok) => setTimeout(ok, 50));
   opening = false;
-  // Safari takes a late `click()` for one that nobody asked for; `showPicker()` is good for some seconds after the finger.
-  try { if (picker.isConnected) { picker.showPicker(); choosing = true; } } catch { }
+  pickFrom(picker);
 }
 // The other way: all stays where it is until something is chosen, or nothing is, and then it goes down gently.
 function stayFor(picker) {
@@ -936,7 +929,7 @@ const dispatch = (sub, m) => (m.packed ? client.sendFile(sub, m.packed, m.conten
 function chatView(sub) {
   const talk = h('div', { className: 'scroll dots talk', id: 'talk' });
   const head = h('button', { type: 'button', className: 'who', onclick: () => go({ name: 'profile', with: sub }) });
-  const input = h('textarea', { className: 'field', rows: 1, placeholder: 'Message', maxLength: 4000, 'aria-label': 'Message' });
+  const input = focusStill(h('textarea', { className: 'field', rows: 1, placeholder: 'Message', maxLength: 4000, 'aria-label': 'Message' }));
   const sendIt = h('button', { type: 'button', className: 'send', disabled: true, 'aria-label': 'Send', onclick: () => (here.voice ? say() : write()) }, icon('M12 19V5', 'M5.5 11.5 12 5l6.5 6.5'));
   const answering = h('div', { className: 'answering dots', hidden: true });      // a tab on top of the field, as in the global chat
   const attached = h('div', { className: 'answering dots', hidden: true });      // the photo or the file that is about to go
@@ -946,6 +939,7 @@ function chatView(sub) {
   const [chosen, taken] = [picker({ className: 'unseen' }), picker({ accept: 'image/*', capture: 'environment', hidden: true })];
   const tool = (label, look, onclick, ...paths) => h('button', { type: 'button', className: `btn icon tool ${look}`, 'aria-label': label, onclick }, icon(...paths));
   const clip = tool('Add a photo or a file', '', () => openMenuOf(chosen), 'M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6');
+  touchClip(clip, chosen);
   const camera = tool('Take a photo', 'camera', () => taken.click(), 'M4 7.5h3.6L9.2 5h5.6l1.6 2.5H20A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5z', 'M12 9.8a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7');
   const mic = tool('Record a voice message', 'mic', (e) => { if (e.detail) return; listen(); if (here.voice) here.voice.held = false; }, 'M12 3.5a2.8 2.8 0 0 0-2.8 2.8v5.4a2.8 2.8 0 0 0 5.6 0V6.3A2.8 2.8 0 0 0 12 3.5', 'M5.8 11.5a6.2 6.2 0 0 0 12.4 0', 'M12 17.7v3');
   const bin = tool('Discard', 'danger', () => hush(), 'M4.5 7h15', 'M9 7V4.5h6V7', 'M6.5 7l.9 12.5h9.2L17.5 7');
@@ -986,9 +980,9 @@ function chatView(sub) {
   function answer(m) {
     here.to = m;
     answering.hidden = !m;
-    fill(answering, m && h('div', {}, quote(m, () => show(m.id)), h('button', { type: 'button', className: 'close', 'aria-label': 'Cancel reply', onclick: () => { answer(null); input.focus(); } }, icon('M6 6l12 12', 'M18 6 6 18'))));
+    fill(answering, m && h('div', {}, quote(m, () => show(m.id)), h('button', { type: 'button', className: 'close', 'aria-label': 'Cancel reply', onclick: () => { answer(null); input.focus({ preventScroll: true }); } }, icon('M6 6l12 12', 'M18 6 6 18'))));
     keep();
-    if (m) input.focus();
+    if (m) input.focus({ preventScroll: true });
   }
 
   // --- reactions: a few, as in RemiliaNET's global chat, on top of the menu of a message. `picked`: what was just chosen and is on its way.
@@ -1063,7 +1057,10 @@ function chatView(sub) {
     if (stay === 'top') talk.scrollTop = at + talk.scrollHeight - height;
     else if (stay && height - at - talk.clientHeight > 80) talk.scrollTop = at;
     else talk.scrollTop = talk.scrollHeight;
+    measure();
   }
+  // What does not scroll by itself would move the page under the keyboard: see style.css.
+  function measure() { talk.classList.toggle('short', talk.scrollHeight <= talk.clientHeight); }
   // What the app has of this conversation now, in order. Whatever was waiting and arrived stops waiting.
   async function update(stay, past) {
     const { messages, more, lost } = past ?? await client.history(sub);
@@ -1089,7 +1086,7 @@ function chatView(sub) {
     input.value = '';
     grow();
     answer(null);
-    input.focus();
+    input.focus({ preventScroll: true });
     here.newFrom = null;
     deliver(m);
   }
@@ -1231,7 +1228,7 @@ function chatView(sub) {
     below.textContent = here.fresh;
   }
   talk.addEventListener('scroll', look, { passive: true });
-  new ResizeObserver(() => { tall = talk.clientHeight; if (atEnd) talk.scrollTop = talk.scrollHeight; }).observe(talk);
+  new ResizeObserver(() => { tall = talk.clientHeight; if (atEnd) talk.scrollTop = talk.scrollHeight; measure(); }).observe(talk);
 
   const seen = () => { if (here.messages.length && !document.hidden && atEnd) client.seen(sub).then(refreshList, () => {}); };
   async function load() {
