@@ -32,6 +32,7 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS files (file TEXT, part INTEGER, data BLOB, eraser TEXT, PRIMARY KEY (file, part)) WITHOUT ROWID;
 `;
 const FORMAT = 3;      // of messages
+const EVERY = 60_000;      // between one push and the next, from the same bell to the same device
 const TICKET_LIFE = 10 * 60_000;
 const [PAGE, CROWD, EARS] = [100, 20, 500];      // messages at a time, people at a time, addresses a line can listen to
 export const LONGEST = 262_144;       // of what one line says at once
@@ -52,12 +53,13 @@ const need = (ok, reason, code) => { if (!ok) refuse(reason, code); };
 export class Hub {
   // env: { issuer, api, clientId, owner, invited } — owner is the userId of whoever lets people in; invited, a list of
   // userIds that do not have to ask.
-  // notify(address): sends an empty push, and says whether the address still exists.
-  constructor({ sql, env, fetch = (...a) => globalThis.fetch(...a), now = Date.now, onError, notify = async () => true }) {
-    Object.assign(this, { sql, env, fetch, now, onError, notify });
+  // notify(address, more): sends a push, and says whether the address still exists. more: { keys, said }, or nothing for an empty one.
+  // after(ms, run) and stop(timer): a clock.
+  constructor({ sql, env, fetch = (...a) => globalThis.fetch(...a), now = Date.now, onError, notify = async () => true, after = (ms, run) => { const timer = setTimeout(run, ms); timer.unref?.(); return timer; }, stop = (timer) => clearTimeout(timer) }) {
+    Object.assign(this, { sql, env, fetch, now, onError, notify, after, stop });
     this.sockets = new Map();       // socket -> { challenge, sub, device }, or { challenge, permit, hears, ear, away }
     this.making = new Map();        // seals on their way
-    this.rung = new Map();          // slot -> when. Only here, and only to not ring twice in a row
+    this.rung = new Map();          // slot -> { bell, at, more, timer }. Only here, for about a minute, and only to not ring all the time
     this.looked = new Map();      // sub -> when how they look changed, lately
     this.makeTables();
     this.leaveBehind();
@@ -149,21 +151,40 @@ export class Hub {
     }
   }
 
-  // Rings a bell: a push for each device it leads to that is not looking. It says nothing, only that something arrived.
+  // Rings a bell: a push for each device it leads to that is not being looked at. It says which bell it was and how many times it rang,
+  // locked for that device, which is the only one that knows whose bell it is. The first time it rings at once. If it goes on, once a
+  // minute at most, and what is waiting is only counted here, in memory.
   async ring(code) {
     const bell = await bellOf(code);
-    const slots = this.rows('SELECT * FROM bells WHERE bell = ?', bell);
-    if (!slots.length) return;
-    const looking = new Set(await Promise.all([...this.sockets.values()].filter((s) => s.permit && s.ear && !s.away).map((s) => slotOf(s.ear, bell))));
-    if (this.rung.size > 1000) this.rung.clear();
-    await Promise.all(slots.map(async ({ slot, data }) => {
-      if (looking.has(slot) || this.now() - (this.rung.get(slot) ?? 0) < 3000) return;
-      this.rung.set(slot, this.now());
-      const address = await openAddress(code, data).catch(() => '');
-      const exists = isPushService(address) && await this.notify(address).catch((error) => { this.onError?.(error); return true; });
-      if (!exists) this.sql.exec('DELETE FROM bells WHERE bell = ? AND slot = ?', bell, slot);
+    const looking = await this.lookingAt(bell);
+    for (const [slot, last] of this.rung) if (!last.more && this.now() - last.at >= EVERY) this.rung.delete(slot);
+    await Promise.all(this.rows('SELECT slot FROM bells WHERE bell = ?', bell).map(({ slot }) => {
+      if (looking.has(slot)) return this.hush(slot);
+      const last = this.rung.get(slot);
+      const left = last ? last.at + EVERY - this.now() : 0;
+      if (left <= 0) return this.strike(code, bell, slot, 1 + (last?.more ?? 0));
+      last.more++;
+      last.timer ??= this.after(left, () => this.later(this.again(code, bell, slot, last)));
     }));
   }
+  async again(code, bell, slot, last) {
+    const looking = await this.lookingAt(bell);
+    if (this.rung.get(slot) !== last) return;      // someone looked meanwhile, or it has already rung
+    if (looking.has(slot)) this.hush(slot); else await this.strike(code, bell, slot, last.more);
+  }
+  async strike(code, bell, slot, n) {
+    this.hush(slot);
+    this.rung.set(slot, { bell, at: this.now(), more: 0 });
+    const { data } = this.row('SELECT data FROM bells WHERE bell = ? AND slot = ?', bell, slot) ?? {};
+    if (!data) return;      // it was taken down while it waited
+    const { endpoint, keys } = whereTo(await openAddress(code, data).catch(() => ''));
+    const exists = isPushService(endpoint) && await this.notify(endpoint, keys && { keys, said: { bell, n } }).catch((error) => { this.onError?.(error); return true; });
+    if (!exists) this.sql.exec('DELETE FROM bells WHERE bell = ? AND slot = ?', bell, slot);
+  }
+  async lookingAt(bell) { return new Set(await Promise.all([...this.sockets.values()].filter((s) => s.permit && s.ear && !s.away).map((s) => slotOf(s.ear, bell)))); }
+  // Whoever looks has nothing waiting, and hears the next one at once.
+  hush(slot) { this.stop(this.rung.get(slot)?.timer); this.rung.delete(slot); }
+  async hushAll({ ear }) { if (ear) for (const [slot, { bell }] of [...this.rung]) if (await slotOf(ear, bell) === slot) this.hush(slot); }
 
   // --- people
   account(sub) { return this.row('SELECT * FROM accounts WHERE sub = ?', sub); }
@@ -419,12 +440,13 @@ const ASKS = {
     listOf(to, EARS, isCode);
     session.hears = listOf([...new Set([...(session.hears ?? []), ...to])], EARS, isCode);
     if (isCode(ear)) session.ear = ear;
+    if (!session.away) this.later(this.hushAll(session));
     const boxes = Object.fromEntries(to.map((box) => [box, this.row('SELECT MAX(seq) AS top FROM boxes WHERE box = ?', box).top]).filter(([, top]) => top));
     const slips = Object.fromEntries(to.map((address) => [address, this.row('SELECT version, data FROM slips WHERE address = ?', address)]).filter(([, slip]) => slip));
     return { boxes, slips };
   }],
   // Whether this line's device is being looked at. If it is, there is no need to ring.
-  look: ['holder', function (session, { away }) { session.away = !!away; }],
+  look: ['holder', function (session, { away }) { session.away = !!away; if (!away) this.later(this.hushAll(session)); }],
 
   read: ['holder', function (session, { box, before, limit }) {
     need(isCode(box), 'That box is not here.');
@@ -502,6 +524,15 @@ const ASKS = {
   unhook: ['holder', function (session, { bells }) { for (const { bell, slot } of listOf(bells, 200, (b) => isCode(b?.bell) && isCode(b.slot))) this.sql.exec('DELETE FROM bells WHERE bell = ? AND slot = ?', bell, slot); }],
 };
 
+// What a bell leads to: the address for pushes, and the keys to lock what they say. Those left before December 28, 2026 are only the
+// address, and get empty pushes.
+function whereTo(text) {
+  if (!text.startsWith('{')) return { endpoint: text };
+  let said = {};
+  try { said = JSON.parse(text); } catch { /* it leads nowhere */ }
+  const { endpoint, p256dh, auth } = said;
+  return { endpoint, keys: /^[\w-]{87}$/.test(p256dh) && isCode(auth) ? { p256dh, auth } : undefined };
+}
 // The server only ever calls the push services of browsers, whatever address it is given.
 export function isPushService(address) {
   let url;

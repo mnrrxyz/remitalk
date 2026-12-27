@@ -11,7 +11,16 @@ import { makeBackupKey } from '../vault.js';
 
 const texts = (list) => list.messages.map((m) => m.content?.text ?? '(deleted)');
 const calm = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+const PHONE = JSON.stringify({ endpoint: 'https://web.push.apple.com/phone', p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' });
 const given = (name, run) => test(name, async () => { const w = await world(); try { await run(w); assert.deepEqual(w.errors, []); } finally { w.end(); } });
+
+// Each time a bell rings, a minute has gone by: none waits.
+function aMinuteApart(w) {
+  let now = Date.now();
+  const ring = w.hub.ring.bind(w.hub);
+  w.hub.now = () => now;
+  w.hub.ring = (code) => { now += 60_000; return ring(code); };
+}
 
 given('getting in: invitation, request, approval, passkey', async (w) => {
   const owner = await w.join('fulano');
@@ -226,8 +235,7 @@ given('pushes go only to devices that are not looking, and to nobody who is bloc
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const { sub } = (await a.find('mengana')).person;
-  let now = Date.now();
-  w.hub.now = () => (now += 10_000);
+  aMinuteApart(w);
   await b.notify('https://web.push.apple.com/phone');
   await a.send(sub, 'looking');
   await calm();
@@ -261,8 +269,7 @@ given('a muted chat rings on no device, not even one that was closed; and rings 
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const { sub } = (await a.find('mengana')).person;
-  let now = Date.now();
-  w.hub.now = () => (now += 10_000);
+  aMinuteApart(w);
   const phone = await elsewhere(w, b, 'mengana');
   await b.notify('https://web.push.apple.com/desk');
   await phone.notify('https://web.push.apple.com/phone');
@@ -291,6 +298,78 @@ given('a muted chat rings on no device, not even one that was closed; and rings 
   await later.hook();
   await later.watching(false);
   assert.deepEqual(await rings('unblocked'), ['desk', 'phone']);
+});
+
+// The clock of the server, moved by hand: `pass(ms)` runs what was left for then.
+function clock(w) {
+  let now = Date.now();
+  const left = new Set();
+  w.hub.now = () => now;
+  w.hub.after = (ms, run) => { const timer = { at: now + ms, run }; left.add(timer); return timer; };
+  w.hub.stop = (timer) => left.delete(timer);
+  return { left, pass: async (ms) => { now += ms; for (const timer of [...left]) if (timer.at <= now) { left.delete(timer); timer.run(); } await calm(); } };
+}
+given('the first message rings at once; the rest, once a minute at most, all counted', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const c = await w.join('zutano', a);
+  await calm(80);
+  const { sub } = (await a.find('mengana')).person;
+  const { pass, left } = clock(w);
+  await b.notify('https://web.push.apple.com/fromanold');      // an address of before, without keys: it rings empty
+  await b.watching(false);
+  await a.send(sub, 'hi');
+  await calm();
+  assert.deepEqual(w.said, [undefined]);
+  await pass(60_000);
+  await b.notify(PHONE);
+  await calm();
+  const says = async () => { const callers = await b.store.get('callers'); return w.said.splice(0).filter(Boolean).map(({ bell, n, ...more }) => { assert.deepEqual(more, {}); return `${callers.get(bell).handle} ${n}`; }); };
+  w.said.length = 0;
+  await a.send(sub, 'one');
+  await calm();
+  assert.deepEqual(await says(), ['fulano 1']);
+  for (const text of ['two', 'three', 'four']) await a.send(sub, text);
+  await c.send(sub, 'someone else does not wait for them');
+  await calm();
+  assert.deepEqual(await says(), ['zutano 1']);
+  await pass(59_000);
+  assert.deepEqual(await says(), []);
+  await pass(1000);
+  assert.deepEqual(await says(), ['fulano 3']);
+  await pass(60_000);
+  assert.deepEqual([await says(), left.size], [[], 0]);      // nobody wrote again: silence
+  // Whoever looks has nothing waiting, and the next one rings at once.
+  await a.send(sub, 'five');
+  await a.send(sub, 'six');
+  await calm();
+  assert.deepEqual([await says(), left.size], [['fulano 1'], 1]);
+  await b.watching(true);
+  await calm();
+  assert.equal(left.size, 0);
+  await b.watching(false);
+  await a.send(sub, 'seven');
+  await calm();
+  assert.deepEqual(await says(), ['fulano 1']);
+  // Muted while it waited: it does not ring.
+  await a.send(sub, 'eight');
+  await calm();
+  await b.mute(a.me.sub, true);
+  await pass(60_000);
+  assert.deepEqual(await says(), []);
+  assert.deepEqual([...(await b.store.get('callers')).values()].map((who) => who.handle), ['zutano']);
+});
+given('who each bell is, only their own device knows, and it says today’s handle', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await b.notify(PHONE);
+  const callers = await b.store.get('callers');
+  assert.deepEqual([...callers.values()], [{ sub: a.me.sub, handle: 'fulano' }]);
+  for (const bell of callers.keys()) assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells WHERE bell = ?', bell).n, 1);
+  const kept = JSON.stringify(w.hub.rows('SELECT * FROM bells'));
+  for (const word of ['fulano', a.me.sub, b.me.sub, 'web.push']) assert.ok(!kept.includes(word));
+  await b.notify(null);
+  assert.equal((await b.store.get('callers')).size, 0);
 });
 
 given('a chat can be marked as unread, on every device, until it is opened', async (w) => {

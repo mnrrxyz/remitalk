@@ -37,7 +37,7 @@ export class Client extends EventTarget {
   }
   // What is only good for one account key.
   reset() {
-    this.own = this.known = this.members = this.kept = null;
+    this.own = this.known = this.members = this.kept = this.named = null;
     this.people = new Map();      // sub -> { person, profile, wrong }
     this.pairs = new Map();       // keyId -> what this person shares with whoever has that key
     this.slips = new Map();       // address -> { address, version, was, data, size }
@@ -812,7 +812,8 @@ export class Client extends EventTarget {
     return true;
   }
 
-  // --- bells: see bells.js. This device leaves one for everyone here, so that having one says nothing.
+  // --- bells: see bells.js. This device leaves one for everyone here, so that having one says nothing. Whose each one is stays here, in
+  // `callers`, for sw.js to say who wrote.
   notify(address) {
     return this.hook(async () => {
       const held = await this.store.get('bells');
@@ -823,16 +824,20 @@ export class Client extends EventTarget {
   async hang() {
     const held = await this.store.get('bells');
     if (!held || !this.back || this.me?.status !== 'in') return;
-    const wanted = new Map();
+    const [wanted, callers] = [new Map(), new Map()];
     if (held.address) {
       for (const [sub, { person }] of this.people) {
         const key = !person.gone && !person.stale && person.keys.get(person.keyId);
         const { blocked, mute, downs } = (await this.about(sub)).data;
         if (!key || blocked || mute || await this.isStranger(sub)) continue;
         const code = await (await this.pair(sub, person.keyId, key.publicKey)).bell(this.account.keyId);
-        wanted.set(await bellOf(code), { code, hung: `${held.address}${downs ? `#${downs}` : ''}` });
+        const bell = await bellOf(code);
+        wanted.set(bell, { code, hung: `${held.address}${downs ? `#${downs}` : ''}` });
+        callers.set(bell, { sub, handle: person.handle });
       }
     }
+    const named = JSON.stringify([...callers]);
+    if (named !== this.named) { await this.store.set('callers', callers); this.named = named; }
     const down = Object.keys(held.hung).filter((bell) => !wanted.has(bell)).sort();
     const up = [...wanted].filter(([bell, { hung }]) => held.hung[bell] !== hung).sort(([a], [b]) => (a < b ? -1 : 1));
     for (let i = 0; i < down.length; i += 200) await this.quiet('unhook', { bells: await this.slots(down.slice(i, i + 200), this.ear) });

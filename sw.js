@@ -1,16 +1,61 @@
-// Shows the notice. The push arrives empty: Apple, Google and RemiTalk's server only learn that something arrived.
+// Shows the notices. A push says which bell rang and how many times, locked for this device (server/push.js). Whose bell it is, only this
+// device knows: the app leaves it written here (`callers`, in client.js). A push that says nothing, or a bell nobody knows, is shown
+// without a name.
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(Promise.all([self.clients.claim(), caches.delete('stage-0')])));
 
+// The same place where store.js keeps things. What it reads and what it writes go together: two pushes may arrive at once.
+function change(key, work) {
+  return new Promise((ok, fail) => {
+    const open = indexedDB.open('remitalk', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('all');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('all', 'readwrite');
+      const all = tx.objectStore('all');
+      const had = all.get(key);
+      let now;
+      had.onsuccess = () => { now = work(had.result); if (now !== undefined && now !== had.result) all.put(now, key); };
+      tx.oncomplete = () => { open.result.close(); ok(now); };
+      tx.onerror = tx.onabort = () => fail(tx.error);
+    };
+  });
+}
+const noticesOf = async (sub) => (await self.registration.getNotifications()).filter((n) => n.data?.sub === sub);
+
+async function show(said) {
+  const who = said && (await change('callers', (all) => all))?.get(said.bell);
+  if (!who || !(said.n > 0)) return null;
+  const { sub, handle } = who;
+  // How many are unread. The app writes it every time it is looked at.
+  const n = (await change('rang', (all) => new Map(all).set(sub, (all?.get(sub) ?? 0) + said.n))).get(sub);
+  await change('shown', (all) => new Map(all).set(sub, true));
+  // `tag` makes the new one take the place of the old one, but not on iPhone (WebKit, bug 258922). There the old one has to be closed,
+  // and it can only be closed 30 seconds after it was shown: the server lets a minute go by.
+  for (const old of await noticesOf(sub).catch(() => [])) old.close();
+  return [`~${handle}`, { body: n > 1 ? `${n} new messages` : 'New message', icon: '/icon-192.png', tag: sub, renotify: true, data: { sub } }];
+}
 self.addEventListener('push', (event) => {
-  // No app name here: iPhone adds "from RemiTalk" by itself.
-  event.waitUntil(self.registration.showNotification('You have a new message', { icon: '/icon-192.png', tag: 'message', renotify: true }));
+  let said = null;
+  try { said = event.data?.json(); } catch { /* shown without a name */ }
+  // Whatever happens something is shown: iPhone stops the pushes of whoever does not. No app name here: it adds "from RemiTalk" by itself.
+  event.waitUntil(show(said).catch(() => null).then((named) => self.registration.showNotification(...(named ?? ['You have a new message', { icon: '/icon-192.png', tag: 'message', renotify: true }]))));
 });
 
+// The app reads `tapped` when it opens or comes back, and goes to that chat. It does not go in the address: GitHub would see it.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const { sub } = event.notification.data ?? {};
   event.waitUntil((async () => {
+    if (sub) await change('tapped', () => ({ sub, at: Date.now() })).catch(() => {});
     const [page] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    return page ? page.focus() : self.clients.openWindow('/');
+    if (!page) return self.clients.openWindow('/');
+    page.postMessage('tapped');
+    return page.focus();
   })());
+});
+// Swept away, and not tapped: see `tapped` in app.js.
+self.addEventListener('notificationclose', (event) => {
+  const { sub } = event.notification.data ?? {};
+  if (sub) event.waitUntil((async () => { if (!(await noticesOf(sub)).length) await change('shown', (all) => { const left = new Map(all); left.delete(sub); return left; }); })().catch(() => {}));
 });

@@ -155,7 +155,7 @@ async function talk(wrong = async () => {}) {
     await phone.open();
     await wrong(w, a, b, phone);
     const all = [a, phone, ...others];
-    for (const [i, one] of all.entries()) { one.stop(); await calm(5); await one.start(); await one.chats(); await one.notify(`https://web.push.apple.com/device-${i}`); }
+    for (const [i, one] of all.entries()) { one.stop(); await calm(5); await one.start(); await one.chats(); await one.notify(JSON.stringify({ endpoint: `https://web.push.apple.com/device-${i}`, p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) })); }
     await calm(100);
     const [before, from] = [dump(w), Date.now()];
     await calm(5);
@@ -176,6 +176,8 @@ async function talk(wrong = async () => {}) {
     assert.deepEqual(w.errors, []);
     assert.equal(after.boxes.length, 5);
     assert.ok(w.pushed.length > 0 && after.bells.length === all.length * 3, `${after.bells.length} bells`);
+    // What goes in a push, before it is locked: a bell, which is in the database too, and a number.
+    for (const one of w.said) { assert.deepEqual(Object.keys(one), ['bell', 'n']); assert.ok(after.bells.some(({ bell }) => bell === one.bell) && Number.isSafeInteger(one.n)); }
     return { ...(await accuse({ before, after, lines: w.lines, from, to, rowids })), pair: [toA, toB].sort(), lines: w.lines };
   } finally { w.end(); }
 }

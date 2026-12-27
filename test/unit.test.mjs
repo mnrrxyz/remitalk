@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
-import { random, sha256, toB64, utf8 } from '../bytes.js';
+import { fromB64, random, sha256, toB64, utf8 } from '../bytes.js';
 import { bellOf, lockAddress, openAddress, slotOf } from '../bells.js';
 import { arrange, next } from '../order.js';
 import { checkPermit, cover, makeSeal, signCovered, uncover } from '../permits.js';
@@ -10,6 +10,7 @@ import { checkProof, commitment, handleOf, keyId } from '../proof.js';
 import { checkEntry, holdAccountKey, lockMessage, lockSlip, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry } from '../keys.js';
 import { backupSecret, makeBackupKey, makeBox, makeVault, openBox, openVault } from '../vault.js';
 import { versionOf } from '../version.js';
+import { lockPush, push } from '../server/push.js';
 import { makeIssuer } from './issuer.mjs';
 
 const issuer = 'https://issuer.example';
@@ -275,6 +276,30 @@ test('a bell opens with its code, and does not show where it rings', async () =>
   assert.equal(bell.length, (await lockAddress(code, `${address}${'x'.repeat(300)}`)).length);
   assert.notEqual(await bellOf(code), code);
   assert.notEqual(await slotOf('one', 'bell'), await slotOf('two', 'bell'));
+});
+
+// --- what a push says. The example of RFC 8291, section 5.
+const phoneSender = fromB64('BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8');
+const phoneKeys = { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' };
+test('a push is locked as the RFC says', async () => {
+  const [x, y] = [phoneSender.slice(1, 33), phoneSender.slice(33)].map((b) => toB64(b));
+  const jwk = { kty: 'EC', crv: 'P-256', x, y };
+  const curve = { name: 'ECDH', namedCurve: 'P-256' };
+  const pair = { publicKey: await crypto.subtle.importKey('jwk', jwk, curve, true, []), privateKey: await crypto.subtle.importKey('jwk', { ...jwk, d: 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw' }, curve, false, ['deriveBits']) };
+  const text = 'When I grow up, I want to be a watermelon';
+  assert.equal(toB64(await lockPush(phoneKeys, text, { salt: fromB64('DGv6ra1nlYgDCS1FRnbzlw'), pair, size: text.length + 1 })),
+    'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN');
+});
+test('the push service sees no bell and no count, and always the same size', async () => {
+  const { privateKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+  const key = await crypto.subtle.exportKey('jwk', privateKey);
+  const sent = [];
+  const fetch = async (address, { headers, body }) => { sent.push({ headers, body }); return { status: 201 }; };
+  const bell = toB64(random(16));
+  for (const n of [1, 24, 100_000]) assert.equal(await push('https://web.push.apple.com/x', { key, contact: 'https://x.test', more: { keys: phoneKeys, said: { bell, n } }, fetch }), 201);
+  await push('https://web.push.apple.com/x', { key, contact: 'https://x.test', fetch });
+  assert.deepEqual(sent.map((s) => [s.body?.length, s.headers['Content-Encoding']]), [[230, 'aes128gcm'], [230, 'aes128gcm'], [230, 'aes128gcm'], [undefined, undefined]]);
+  for (const { headers, body } of sent) assert.ok(!(JSON.stringify(headers) + Buffer.from(body ?? []).toString('latin1')).includes(bell));
 });
 
 // --- the account key

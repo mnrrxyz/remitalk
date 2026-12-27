@@ -480,7 +480,7 @@ function around() {
     !offer && remind && h('div', { className: 'notice' }, 'Save a backup key so you never lose your messages.',
       h('div', {}, button('Save', act(async () => showBackup(await client.addBackupKey()), wrong)), button('Not now', () => { localStorage.setItem('later', Date.now() + 3 * 86_400_000); draw(); })), wrong)];
 }
-// --- notifications. The push arrives empty, so Apple and Google learn only that something arrived.
+// --- notifications. What a push says is locked, so Apple and Google learn only that something arrived. sw.js shows it.
 // Three things can happen. Never asked: the phone asks. Allowed: it is turned on and off here, and the phone does not ask again.
 // Refused, or turned off in the phone's settings: no page can ask again, and it is only allowed there.
 const notices = {
@@ -499,8 +499,12 @@ const notices = {
   },
   async subscribe() {
     const worker = await navigator.serviceWorker.ready;
-    const { endpoint } = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64(config.PUSH_PUBLIC_KEY) });
-    await client.notify(endpoint);
+    await this.leave(await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64(config.PUSH_PUBLIC_KEY) }));
+  },
+  // The address, and the keys to lock what goes to it.
+  leave(held) {
+    const { endpoint, keys: { p256dh, auth } } = held.toJSON();
+    return client.notify(JSON.stringify({ endpoint, p256dh, auth }));
   },
   async stop() { localStorage.removeItem('notices'); await (await this.held())?.unsubscribe(); await client.notify(null); },
   // The address can change by itself, iPhone sometimes loses it, and it may have just been allowed in the phone's settings. So
@@ -509,7 +513,36 @@ const notices = {
     if (!this.possible || Notification.permission !== 'granted') return;
     const held = await this.held();
     if (held) localStorage.setItem('notices', 'on');
-    if (held) await client.notify(held.endpoint); else if (this.wanted) await this.subscribe();
+    if (held) await this.leave(held); else if (this.wanted) await this.subscribe();
+  },
+  async all() { return this.possible && Notification.permission === 'granted' ? (await navigator.serviceWorker.ready).getNotifications() : []; },
+  // For the next notice to say how many are unread; and what was read here has no notice any more.
+  async count() {
+    if (!this.possible || Notification.permission !== 'granted' || document.hidden || !state.up) return;      // without a line, what is new is not known yet
+    const unread = new Map(state.chats.filter((c) => c.unread).map((c) => [c.with, c.unread]));
+    await store.set('rang', unread);
+    const read = (await this.all()).filter((n) => n.data?.sub && !unread.has(n.data.sub));
+    if (!read.length) return;
+    const shown = new Map(await store.get('shown'));
+    for (const n of read) { shown.delete(n.data.sub); n.close(); }
+    await store.set('shown', shown);
+  },
+  // Whose notice was tapped to get here, if that is known. sw.js says it, but an iPhone does not tell it when the app was only behind (WebKit,
+  // bug 282935). There, if of all that were shown there is one that is not there any more, and it was not swept away, it is that one.
+  async tapped() {
+    const [tapped, shown, there] = [await store.get('tapped'), await store.get('shown'), new Set((await this.all()).map((n) => n.data?.sub))];
+    const gone = [...shown?.keys() ?? []].filter((sub) => !there.has(sub));
+    if (gone.length) await store.set('shown', new Map([...shown].filter(([sub]) => there.has(sub))));
+    if (tapped) await store.delete('tapped');
+    if (tapped && Date.now() - tapped.at < 30_000) return tapped.sub;
+    return isApplePhone && gone.length === 1 ? gone[0] : null;
+  },
+  // Goes to that chat, unless there is something half done.
+  async follow() {
+    if (!this.possible || document.hidden || !root.classList.contains('two')) return;
+    const sub = await this.tapped();
+    if (!sub || inChat(sub) || !client.people.has(sub) || state.chat?.voice || choosing || document.querySelector('dialog')) return;
+    go({ name: 'chat', with: sub });
   },
 };
 const whereToAllow = isApplePhone ? 'Open Settings, then Notifications, then RemiTalk, and allow them.' : installed ? 'Allow them for RemiTalk in this device’s settings.' : 'Allow them for this site in your browser’s settings.';
@@ -524,6 +557,7 @@ async function refreshList() {
   state.chats = await client.chats();
   bringPictures();
   if (root.classList.contains('two')) fillList();
+  notices.count().catch(() => {});
 }
 
 // --- RemiliaNET's friends and pokes. See friends.js. The first time, one has to go through RemiliaNET, and comes back to where one
@@ -1331,6 +1365,7 @@ addEventListener('visibilitychange', () => {
   keepUp(60_000);
   inChat(state.view.with)?.seen();
   if (!client.account) return;
+  notices.follow().catch(() => {});
   checkName();
   notices.refresh().catch(() => {}).then(() => state.ring?.()).catch(() => {});
 });
@@ -1364,7 +1399,10 @@ async function keepUp(every = 10 * 60_000) {
 }
 setInterval(keepUp, 60_000);
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', ({ data }) => { if (data === 'tapped') notices.follow().catch(() => {}); });
+}
 const params = new URLSearchParams(location.search);
 const restarted = JSON.parse(sessionStorage.getItem('restarted'));
 if (restarted?.view) { state.view = restarted.view; sessionStorage.setItem('restarted', JSON.stringify({ at: restarted.at })); }
@@ -1387,4 +1425,5 @@ if (state.view.name === 'list' && await client.where().catch(() => '') === 'read
     }
   }
 }
+await notices.follow().catch(() => {});
 keepUp(0);      // it may have started with what the browser had kept

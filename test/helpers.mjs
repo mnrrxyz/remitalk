@@ -30,7 +30,8 @@ export async function world({ file, watch } = {}) {
   hub.fetch = fetch;
   hub.onError = (e) => errors.push(e);
   const pushed = [];
-  hub.notify = async (address) => { pushed.push(address); return !address.endsWith('gone'); };
+  const said = [];      // what went inside each one
+  hub.notify = async (address, more) => { pushed.push(address); said.push(more?.said); return !address.endsWith('gone'); };
   const lines = [];   // the same, one list for each line to the server: { socket, said: [{ at, up, text }] }
   if (watch) {
     const [open, receive] = [hub.open.bind(hub), hub.receive.bind(hub)];
@@ -56,5 +57,5 @@ export async function world({ file, watch } = {}) {
     return Object.assign(client, { keys });
   };
   const next = (client, type) => new Promise((ok, fail) => { const t = setTimeout(() => fail(new Error(`no ${type}`)), 2000); client.addEventListener(type, (e) => { clearTimeout(t); ok(e.detail); }, { once: true }); });
-  return { remilia, hub, sql, log, lines, errors, pushed, device, login, join, next, end: () => { clients.forEach((c) => c.stop()); [...hub.sockets.keys()].forEach((socket) => socket.close()); server.close(); server.closeAllConnections(); } };
+  return { remilia, hub, sql, log, lines, errors, pushed, said, device, login, join, next, end: () => { clients.forEach((c) => c.stop()); [...hub.sockets.keys()].forEach((socket) => socket.close()); server.close(); server.closeAllConnections(); } };
 }

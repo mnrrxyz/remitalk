@@ -37,7 +37,7 @@ given('one can react, change it and take it back, and both see the same', async 
 given('a reaction is not one more unread message, rings nowhere, and the list says it until something else is said', async (w) => {
   const [a, b] = await two(w);
   let now = Date.now();
-  w.hub.now = () => (now += 10_000);
+  w.hub.now = () => (now += 70_000);
   await a.notify('https://web.push.apple.com/fulano');
   const hi = await a.send(b.me.sub, 'hi');
   await calm();

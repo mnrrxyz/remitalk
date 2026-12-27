@@ -298,11 +298,11 @@ try {
   }
   assert.ok(await fulano.js('history.length') <= deep + 1);
   // Notifications, with a stand-in for the phone: what it answers when asked, and what it holds.
-  const phone = `(() => { let held = sessionStorage.held ? { endpoint: sessionStorage.held } : null; let asked = 0; const says = () => sessionStorage.permission ?? 'default';
+  const phone = `(() => { const keep = (endpoint) => ({ endpoint, toJSON: () => ({ endpoint, keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) } }) }); let held = sessionStorage.held ? keep(sessionStorage.held) : null; let asked = 0; const says = () => sessionStorage.permission ?? 'default';
     window.phone = { asked: () => asked, lose: () => { held = null; delete sessionStorage.held; }, says: (p) => { sessionStorage.permission = p; } };
     Object.defineProperty(Notification, 'permission', { get: says }); Notification.requestPermission = async () => { asked++; if (says() === 'default') sessionStorage.permission = sessionStorage.answer; return says(); };
     PushManager.prototype.getSubscription = async () => held && { ...held, unsubscribe: async () => window.phone.lose() };
-    PushManager.prototype.subscribe = async () => { if (says() !== 'granted') throw new Error('no'); sessionStorage.held = 'https://web.push.apple.com/' + Math.random(); held = { endpoint: sessionStorage.held }; return held; }; })()`;
+    PushManager.prototype.subscribe = async () => { if (says() !== 'granted') throw new Error('no'); sessionStorage.held = 'https://web.push.apple.com/' + Math.random(); held = keep(sessionStorage.held); return held; }; })()`;
   await fulano.call('Page.addScriptToEvaluateOnNewDocument', { source: phone });
   const settings = async () => { await fulano.visit(); await fulano.tap('Settings'); await fulano.sees('Delete account'); };
   const is = (on) => fulano.until(`document.querySelector('[role=switch]')?.ariaChecked === '${on}'`, `notifications ${on ? 'on' : 'off'}`);
@@ -1046,6 +1046,72 @@ try {
   for (const type of ['mousePressed', 'mouseReleased']) { await fulano.call('Input.dispatchMouseEvent', { type, ...found, button: 'left', clickCount: 1 }); await wait(60); }
   await fulano.until(`!!document.querySelector('#talk')`, 'the chat, at the first touch');
   step('one box finds chats and people, and is left alone while the list changes');
+
+  {
+    // Tapping a notice leads to that chat. No real one is shown: `there` is what the phone still has, and what sw.js would write is written here.
+    const agentBefore = await zutano.js('navigator.userAgent');
+    await zutano.call('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(document, 'hidden', { get: () => window.behind ?? false }); Object.defineProperty(Notification, 'permission', { get: () => 'granted' }); PushManager.prototype.getSubscription = async () => null; window.there = [];
+      ServiceWorkerRegistration.prototype.getNotifications = async () => window.there; window.notice = (sub) => ({ data: { sub }, close() { there = there.filter((n) => n !== this); } });
+      window.kept = async (what, key, value) => (await import('/store.js')).store[what](key, value); window.subOf = async (handle) => [...(await kept('get', 'members')).all.values()].find((one) => one.person.handle === handle).person.sub;` });
+    const back = () => zutano.js(`document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))`);
+    const at = (name) => zutano.until(`(document.querySelector('.bar .who .chip')?.textContent ?? 'list') === '${name}' && !!document.querySelector('.win')`, `to be in ${name}`);
+    const stays = async (name, why) => { await wait(350); assert.equal(await zutano.js(`document.querySelector('.bar .who .chip')?.textContent ?? 'list'`), name, why); };
+    await zutano.visit();
+    await zutano.sees('are you looking for me?');
+    const tapped = (handle, ago = 0) => zutano.js(`(async () => { await kept('set', 'tapped', { sub: await subOf('${handle}'), at: Date.now() - ${ago} }); })()`);
+    await tapped('fulano');
+    await back();
+    await at('Fulano');
+    assert.equal(await zutano.js(`kept('get', 'tapped')`), undefined);
+    await tapped('mengana');      // from another chat, with the app in sight
+    await zutano.js(`navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: 'tapped' }))`);
+    await at('Mengana');
+    await tapped('fulano');       // with the app closed
+    await zutano.visit();
+    await at('Fulano');
+    await zutano.tap('Back');
+    await tapped('fulano', 60_000);
+    await back();
+    await stays('list', 'that was long ago');
+    await zutano.tap('Settings');
+    await zutano.line('Log out');
+    await zutano.until(`!!document.querySelector('dialog[open]')`, 'the question');
+    await tapped('fulano');
+    await back();
+    await stays('list', 'something was being asked');
+    await zutano.answer('Log out?', 'Cancel');
+    await zutano.tap('Back');
+    // What was read has no notice, and the next one counts from there.
+    await zutano.js(`(async () => { there = [notice(await subOf('fulano')), notice(await subOf('mengana'))]; await kept('set', 'rang', new Map([[await subOf('fulano'), 7]])); })()`);
+    await zutano.tapRow('Fulano');
+    await zutano.tap('Back');
+    await zutano.tapRow('Mengana');
+    await zutano.until(`there.length === 0`, 'no notices of what was read');
+    await zutano.until(`kept('get', 'rang').then((all) => all.size === 0)`, 'nothing unread');
+    await zutano.tap('Back');
+    // An iPhone does not say which one was tapped if the app was only behind.
+    const shown = (handles, left) => zutano.js(`(async () => { there = []; for (const h of ${JSON.stringify(left)}) there.push(notice(await subOf(h))); const all = new Map(); for (const h of ${JSON.stringify(handles)}) all.set(await subOf(h), true); await kept('set', 'shown', all); })()`);
+    await shown(['fulano'], []);
+    await back();
+    await stays('list', 'only on an iPhone');
+    await zutano.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1' });
+    await zutano.visit();
+    await zutano.sees('are you looking for me?');
+    await shown(['fulano', 'mengana'], ['fulano', 'mengana']);
+    await back();
+    await stays('list', 'opened from its icon');
+    await shown(['fulano', 'mengana'], []);
+    await back();
+    await stays('list', 'it could be either');
+    await shown(['fulano', 'mengana'], ['mengana']);
+    await back();
+    await at('Fulano');
+    await zutano.tap('Back');
+    await back();
+    await stays('list', 'only once');
+    await zutano.call('Emulation.setUserAgentOverride', { userAgent: agentBefore });
+    step('tapping a notice leads to its chat, unless something is half done or it is not clear which one it was');
+  }
 
   // iPhone's keyboard: the page stays as tall, and only this says how much of it can be seen.
   await fulano.call('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window, 'visualViewport', { value: Object.assign(new EventTarget(), { height: 780, width: 390, offsetTop: 0, offsetLeft: 0, scale: 1 }) })` });

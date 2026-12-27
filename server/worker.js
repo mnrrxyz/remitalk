@@ -20,7 +20,7 @@ export class Talk extends DurableObject {
       sql: ctx.storage.sql,
       env: { issuer: env.ISSUER, api: env.API, clientId: env.CLIENT_ID, owner: Number(env.OWNER), invited: (env.INVITED ?? '').split(' ').filter(Boolean).map(Number), waitUntil: (work) => ctx.waitUntil(work) },
       fetch: (address, init) => fetch(address, { ...init, headers: { 'User-Agent': `RemiTalk (${env.PAGES.split(' ')[0]})`, Accept: 'application/json', ...init?.headers } }),
-      notify: key ? async (address) => ![404, 410].includes(await push(address, { key, contact: env.PAGES.split(' ')[0] })) : undefined,
+      notify: key ? async (address, more) => ![404, 410].includes(await push(address, { key, more, contact: env.PAGES.split(' ')[0] })) : undefined,
     });
     // Cloudflare may have put this object to sleep with the lines still open. What each one was is written on it.
     this.lines = new Map();

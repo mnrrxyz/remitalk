@@ -39,8 +39,8 @@ held to that before anything else. [test/rule.test.mjs](test/rule.test.mjs) chec
 
 **What the server keeps.** Who is here, with their public RemiliaNET profile and their last login; how many devices each has; and boxes, by how
 many messages each holds and their size in steps of 512 bytes. Photos, voices and files, in locked parts of 96 KB, with nothing that says who sent
-them, when, or with which message they go. Notices are empty, so Apple and Google learn only that
-something arrived.
+them, when, or with which message they go. What a notice says is locked for the phone that gets it, and always of the same size, so Apple and
+Google learn only that something arrived.
 
 **What the rule does not cover.**
 
@@ -114,6 +114,9 @@ database. Until that person starts over, they could also pass for any of that pe
   own devices. Two devices can write at once without losing anything. It is the day and not the hour, written once a day.
 - A push address is kept locked, with a code that only the two people can work out. Whoever writes sends the code along; the
   server opens the address, rings, and forgets it ([bells.js](bells.js)).
+- A notice says who wrote and how many messages are unread. The server only says which bell rang and how many times, locked for that phone
+  (RFC 8291, [server/push.js](server/push.js)); whose bell it is, only the phone knows ([sw.js](sw.js)). The first message rings at once. If
+  more come, it rings once a minute at most, and until then they are counted in the server's memory and nowhere else.
 - The account key travels between devices inside a vault that the server keeps and cannot open. The vault's key is kept
   in boxes, one for each way of opening ([vault.js](vault.js)). Making a new backup key changes the vault's key
   too, so the old one no longer opens it. Whoever has the old one and an old copy of the database can still open that copy.
@@ -135,7 +138,7 @@ database. Until that person starts over, they could also pass for any of that pe
 Node 22 and Chrome. There is nothing to install.
 
 ```sh
-node --test test/unit.test.mjs test/server.test.mjs test/rule.test.mjs test/attacks.test.mjs test/friends.test.mjs
+node --test test/unit.test.mjs test/server.test.mjs test/rule.test.mjs test/attacks.test.mjs test/friends.test.mjs test/notices.test.mjs
 node test/browser.mjs
 ```
 
@@ -154,7 +157,7 @@ people in, and `http://mengana.localhost:3000`.
 | `client.js`, `store.js` | What the app does, and where a browser keeps its keys |
 | `line.js`, `permits.js` | A connection to the server, and how to use one without a name |
 | `proof.js`, `keys.js`, `vault.js`, `bytes.js` | Whose key it is, messages, the vault |
-| `order.js`, `bells.js` | The order and time of messages, notices |
+| `order.js`, `bells.js`, `sw.js` | The order and time of messages, notices, and how they are shown |
 | `files.js` | How photos, voices and files are locked |
 | `photos.js`, `voice.js` | What is taken off a photo or a recording, and how a voice is recorded |
 | `friends.js` | Friends and pokes on RemiliaNET |
