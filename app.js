@@ -32,11 +32,28 @@ function fitScreen() {
 }
 for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, fitScreen);
 const screenIs = (kind) => { root.className = kind; still = false; fitScreen(); };
-// iPhone opens its menu for choosing files where the finger was, and then takes the keyboard away. If the bar went down with it, the menu
-// would be left floating in the middle of the conversation. So until something is chosen, or nothing is, all stays where it is, and then
-// it goes down gently. `picker`: the field that opened the menu.
+// iPhone puts its menu for choosing files where the finger was, or next to `picker`, and takes the keyboard away as soon as the menu is there:
+// it would be left floating, or over an empty space. So the keyboard goes first, the bar goes down with it, and then the menu opens.
+let opening = false;
+async function openMenuOf(picker) {
+  if (opening) return;
+  const { height, offsetTop } = visualViewport;
+  if (!root.classList.contains('typing')) return picker.click();
+  // With the page pushed up as much as the keyboard takes, where the finger was is also where the clip ends up. If not, better not to move.
+  if (Math.abs(document.documentElement.clientHeight - height - offsetTop) > 60) { stayFor(picker); return picker.click(); }
+  opening = true;
+  root.classList.add('easing');
+  document.activeElement?.blur();
+  const from = performance.now();
+  const frame = () => new Promise((ok) => setTimeout(ok, 16));
+  do await frame(); while (performance.now() - from < 1200 && (root.classList.contains('typing') || root.getAnimations().length));
+  root.classList.remove('easing');
+  opening = false;
+  // Safari takes a late `click()` for one that nobody asked for; `showPicker()` is good for some seconds after the finger.
+  try { if (picker.isConnected) picker.showPicker(); } catch { }
+}
+// The other way: all stays where it is until something is chosen, or nothing is, and then it goes down gently.
 function stayFor(picker) {
-  if (!root.classList.contains('typing')) return;
   still = true;
   const over = new AbortController();
   const end = () => {
@@ -849,7 +866,7 @@ function chatView(sub) {
   const picker = (more) => { const pick = h('input', { type: 'file', tabIndex: -1, 'aria-hidden': 'true', onchange: () => { attach(pick.files[0]); pick.value = ''; }, ...more }); return pick; };
   const [chosen, taken] = [picker({ className: 'unseen' }), picker({ accept: 'image/*', capture: 'environment', hidden: true })];
   const tool = (label, look, onclick, ...paths) => h('button', { type: 'button', className: `btn icon tool ${look}`, 'aria-label': label, onclick }, icon(...paths));
-  const clip = tool('Add a photo or a file', '', () => { stayFor(chosen); chosen.click(); }, 'M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6');
+  const clip = tool('Add a photo or a file', '', () => openMenuOf(chosen), 'M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6');
   const camera = tool('Take a photo', 'camera', () => taken.click(), 'M4 7.5h3.6L9.2 5h5.6l1.6 2.5H20A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5z', 'M12 9.8a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7');
   const mic = tool('Record a voice message', 'mic', (e) => { if (e.detail) return; listen(); if (here.voice) here.voice.held = false; }, 'M12 3.5a2.8 2.8 0 0 0-2.8 2.8v5.4a2.8 2.8 0 0 0 5.6 0V6.3A2.8 2.8 0 0 0 12 3.5', 'M5.8 11.5a6.2 6.2 0 0 0 12.4 0', 'M12 17.7v3');
   const bin = tool('Discard', 'danger', () => hush(), 'M4.5 7h15', 'M9 7V4.5h6V7', 'M6.5 7l.9 12.5h9.2L17.5 7');

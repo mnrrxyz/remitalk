@@ -1029,8 +1029,34 @@ try {
   await height(420, 'talk.scrollTop -= 1;');
   await wait(300);
   assert.ok(await fulano.js(below) < 2, 'the last message is still in sight');
-  // iPhone takes the keyboard away when it opens its menu for choosing files. The bar stays under it until something is chosen, or not.
+  // iPhone takes the keyboard away when it opens its menu for choosing files. So the keyboard goes first, and the menu opens once the bar is
+  // down: there it is next to the clip, whether iPhone puts it where the finger was or where the field for files is.
   await fulano.call('Page.setInterceptFileChooserDialog', { enabled: true });
+  const menus = () => events.filter((e) => e.method === 'Page.fileChooserOpened').length;
+  await fulano.js(`(() => { const talk = document.querySelector('#talk'); Object.assign(visualViewport, { height: 420, offsetTop: 360 }); visualViewport.dispatchEvent(new Event('resize')); document.querySelector('.write textarea').focus(); })()`);
+  await wait(200);
+  const clipAt = () => fulano.js(`Math.round(document.querySelector('.slot button').getBoundingClientRect().top)`);
+  const finger = await clipAt();
+  await fulano.js(`(() => { window.film = []; const [w, top] = ['.write', '.bar.chat'].map((q) => document.querySelector(q)); const from = performance.now(); window.opened = null;
+    const pick = document.querySelector('.unseen'); const open = pick.showPicker; pick.showPicker = function () { window.opened = [Math.round(w.getBoundingClientRect().bottom), performance.now() - from]; open.call(this); };
+    document.querySelector('.write textarea').addEventListener('blur', () => setTimeout(() => { Object.assign(visualViewport, { height: 780, offsetTop: 0 }); visualViewport.dispatchEvent(new Event('resize')); }, 200), { once: true });
+    (function look() { film.push([Math.round(document.querySelector('.slot button').getBoundingClientRect().top - visualViewport.offsetTop), Math.round(top.getBoundingClientRect().top - visualViewport.offsetTop)]); if (performance.now() - from < 900) requestAnimationFrame(look); })(); })()`);
+  await fulano.tap('Add a photo or a file');
+  await wait(100);
+  assert.equal(menus(), 0, 'not before the keyboard is gone');
+  await fulano.until('!!window.opened', 'the menu of the phone');
+  await wait(300);
+  const [[where, took], film] = [await fulano.js('opened'), await fulano.js('film')];
+  assert.equal(menus(), 1);
+  assert.equal(where, 780, 'the bar was down when the menu opened');
+  assert.ok(took < 1000, `soon: ${took}`);
+  assert.equal(finger - await clipAt(), 25, 'the clip is where the finger was, but for the place of the home bar');
+  assert.ok(new Set(film.map(([y]) => y)).size > 6 && film.every(([y], i) => !i || y >= film[i - 1][0]), `it goes down gently: ${film.map(([y]) => y)}`);
+  assert.deepEqual([...new Set(film.map(([, y]) => y))], [0], 'and the top does not move');
+  assert.equal(await fulano.js(`document.querySelector('#app').className`), 'two');
+  // With the page pushed up by another amount, the menu would be left floating: then the bar stays under it until something is chosen, or not.
+  await height(420);
+  await wait(200);
   const up = await layout();
   const unseen = await fulano.js(`(() => { const [a, b] = ['.unseen', '.slot button'].map((q) => document.querySelector(q).getBoundingClientRect()); return [a.x - b.x, a.y - b.y, a.width - b.width].map(Math.round); })()`);
   assert.deepEqual(unseen, [0, 0, 0]);      // iPhone puts its menu where this is

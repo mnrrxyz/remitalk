@@ -129,8 +129,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 .unseen { position: absolute; inset: 0; width: 40px; height: 40px; opacity: 0; pointer-events: none; }
 @media (pointer: fine) { .slot.fold { display: none; } }
 @media (prefers-reduced-motion: reduce) { .write { --pace: 0s; } }
-/* The bar goes down after the phone's menu. */
-#app.easing { transition: height .28s cubic-bezier(.45, 0, .2, 1), transform .28s cubic-bezier(.45, 0, .2, 1); }
+/* The bar goes down gently, with the keyboard or after the phone's menu. Not `transform`: what is on top has to stay there. */
+#app.easing { transition: height .28s cubic-bezier(.45, 0, .2, 1); } .easing .write { transition: padding-bottom .28s cubic-bezier(.45, 0, .2, 1); }
 .paper-line { position: relative; flex: 1; min-width: 0; display: grid; }
 /* What is being recorded, over the field: the keyboard, if it was there, stays. */
 .recording { position: absolute; inset: 0; display: flex; align-items: center; gap: 9px; padding: 0 11px; overflow: hidden; background: #fff; border: 1.5px solid #c4c4c4; border-radius: 4px; font-size: 14px; color: var(--soft); transition: opacity var(--pace); } .recording.away { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity var(--pace), visibility 0s .26s; } .recording i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: #c5341b; animation: on 1.2s infinite alternate; } @keyframes on { to { opacity: .25; } } .recording b { flex: none; font-weight: 400; min-width: 4ch; color: var(--ink); }
