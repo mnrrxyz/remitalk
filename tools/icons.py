@@ -8,7 +8,8 @@ d.rounded_rectangle((132, 150, 892, 840), 60, fill='#ffffff', outline='#b0b0b0',
 d.rounded_rectangle((132, 150, 892, 330), 60, fill='#d8d8d8', outline='#b0b0b0', width=14)
 d.rectangle((146, 270, 878, 330), fill='#d8d8d8')
 d.line((132, 330, 892, 330), fill='#b0b0b0', width=14)
-font = ImageFont.truetype('/System/Library/Fonts/ヒラギノ角ゴシック W5.ttc', 420)
-d.text((512, 590), '信', font=font, fill='#6a73b8', anchor='mm')
+# The same letter as in logo.svg: see tools/logo.swift.
+font = next(f for f in (ImageFont.truetype('/System/Library/Fonts/ヒラギノ明朝 ProN.ttc', 440, index=i) for i in range(4)) if f.getname()[1] == 'W6' and 'ProN' in f.getname()[0])
+d.text((512, 590), '信', font=font, fill='#1d2088', anchor='mm')
 for size in (180, 192, 512):
     img.resize((size, size), Image.LANCZOS).save(f'icon-{size}.png', optimize=True)

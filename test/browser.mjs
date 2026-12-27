@@ -82,23 +82,23 @@ try {
   ['Log in with RemiliaNET', true, true, true, true, 40, true, '8px']);
   await mengana.shot('1-login');
   await Promise.all([fulano, mengana].map((p) => p.tap('Log in with RemiliaNET')));
-  await fulano.sees('Create a passkey');
+  await fulano.sees('PROTECT YOUR MESSAGES');
   await fulano.shot('2-passkey');
   await fulano.tap('Create passkey');
   await fulano.sees('No messages yet');
   step('whoever lets people in logs in and makes a passkey');
 
-  await mengana.sees('invite-only');
+  await mengana.sees('INVITE-ONLY');
   assert.ok(await mengana.js(`(() => { const r = document.querySelector('.alone .win').getBoundingClientRect(); return r.left >= 10 && r.top > 100 && r.bottom < 700; })()`), 'getting in stays in a window');
   await mengana.shot('3-invitation');
   await mengana.tap('Request access');
-  await mengana.sees('Request sent');
+  await mengana.sees('REQUEST SENT');
   await fulano.tap('Settings');
   await fulano.line('Requests');
   await fulano.sees('~mengana');
   await fulano.shot('4-requests');
   await fulano.tap('Approve');
-  await mengana.sees('Create a passkey');
+  await mengana.sees('PROTECT YOUR MESSAGES');
   await mengana.tap('Create passkey');
   await mengana.sees('No messages yet');
   step('someone else asks, is approved, and gets in without reloading');
@@ -208,14 +208,14 @@ try {
   await fulano.js(`localStorage.setItem('no notices', 1)`);
   await fulano.visit();
   await fulano.tap('Save');
-  await fulano.sees('REMITALK-');
+  await fulano.until(`document.querySelectorAll('.code span').length === 9`, 'the key');
   await fulano.shot('9-backup');
   const backup = await fulano.js(`document.querySelector('.code').textContent`);
   await fulano.tap('Done');
   await fulano.sees('Messages');
   const laptop = await person('fulano');
   await laptop.tap('Log in with RemiliaNET');
-  await laptop.sees('Welcome back');
+  await laptop.sees('WELCOME BACK');
   await laptop.shot('10-new-device');
   await laptop.tap('Unlock with passkey');      // there is none here
   await laptop.tap('Use backup key');
@@ -248,7 +248,7 @@ try {
   await fulano.until(`!document.body.innerText.includes('Other devices')`, 'no other devices');
   // Someone who logged in and did not open the messages has no name.
   await laptop.tap('Log in with RemiliaNET');
-  await laptop.sees('Welcome back');
+  await laptop.sees('WELCOME BACK');
   await fulano.tap('Back');
   await fulano.line('Devices', '2');
   await fulano.sees('Unknown device');
@@ -261,14 +261,14 @@ try {
   await fulano.until(`window.cancelled && !document.querySelector('dialog .danger').disabled`, 'the passkey is asked for, and not given');
   assert.equal(await fulano.js(`document.querySelector('dialog .wrong').textContent`), '');
   assert.equal(await fulano.js(`document.querySelectorAll('.opts')[1].querySelectorAll('.opt').length`), 1);
-  await laptop.sees('Welcome back');
+  await laptop.sees('WELCOME BACK');
   await fulano.js(`delete navigator.credentials.get`);
   await fulano.answer('Log out all other devices?', 'Log out', '12h-logout-all');
   await laptop.sees('Log in with RemiliaNET');
   await fulano.until(`!document.body.innerText.includes('Other devices')`, 'no other devices');
   // Or the backup key.
   await laptop.tap('Log in with RemiliaNET');
-  await laptop.sees('Welcome back');
+  await laptop.sees('WELCOME BACK');
   await fulano.tap('Back');
   await fulano.line('Devices', '2');
   await fulano.tap('Log out all other devices');
@@ -382,7 +382,7 @@ try {
   const zutano = await person('zutano');
   await zutano.tap('Log in with RemiliaNET');
   await zutano.tap('Request access');
-  await zutano.sees('Request sent');
+  await zutano.sees('REQUEST SENT');
   await fulano.tap('Back');
   await fulano.tap('Settings');
   await fulano.line('Requests');

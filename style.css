@@ -2,6 +2,7 @@
 :root {
   --back: #eaeaea; --bar: #d8d8d8; --line: #bbb; --panel: #e8e8e8; --ink: rgb(0 0 0 / .8); --soft: rgb(0 0 0 / .56);
   --title: #5a63a8; --mark: #1d2088; --bad: #a8480f;
+  --mincho: "Remilia-Mincho", "Hiragino Mincho ProN", serif;
   --type: "Remilia-Kosugi", Kosugi, "Osaka-Mono", "MS Gothic", ui-monospace, Menlo, monospace;
 }
 * { box-sizing: border-box; }
@@ -15,8 +16,6 @@ body { background: var(--back); color: var(--ink); font: 15px/20px var(--type); 
 }
 #app.sunk { position: absolute; }
 #app.typing { padding-bottom: 12px; }
-#app.alone { place-items: center; }
-#app.alone .win { width: min(100%, 363px); height: auto; max-height: 100%; overflow-y: auto; }      /* 320 inside, like RemiliaNET's button */
 @media (min-width: 760px) and (min-device-width: 500px) { .bar.chat { padding-left: 14px; } .bar.chat > .icon { display: none; } #app.two { grid-template-columns: 310px minmax(0, 1fr); padding: 26px 22px 34px; } }
 @media (max-width: 759px), (max-device-width: 499px) { #app.two > .win:first-child:not(:last-child) { display: none; } }
 
@@ -32,7 +31,6 @@ body { background: var(--back); color: var(--ink); font: 15px/20px var(--type); 
 
 button { font: inherit; color: inherit; cursor: pointer; }
 .btn { min-height: 34px; padding: 3px 12px; background: #e8e8e8; border: 1.5px solid var(--line); border-radius: 4px; white-space: nowrap; }
-.btn.big { min-height: 46px; width: 100%; font-size: 16px; background: linear-gradient(#fff, #e4e4ee); border-radius: 8px; box-shadow: 0 2px 0 #a3a3a3, 0 5px 2.5px rgb(0 0 0 / .15); }
 .btn.icon { width: 34px; padding: 0; font-size: 18px; background: linear-gradient(#fff, #e4e4ee); border-radius: 6px; }
 :is(.btn, .opt, .menu button, .strip button).felt { position: relative; } .over { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; } .opt .over { left: auto; width: 84px; }
 .btn:active { translate: 0 1px; } .btn:disabled { opacity: .5; cursor: default; }
@@ -40,10 +38,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 :is(button, a, input, textarea, .row, .opt, .send, .down, .close, .quote):focus-visible { outline: 2px solid var(--title); outline-offset: 2px; }
 @media (pointer: coarse) { .btn { min-height: 40px; } .btn.icon { width: 40px; } }
 
-.words { padding: 22px 20px; display: grid; gap: 16px; font-size: 16px; line-height: 23px; }
-.words p, .words ol { margin: 0; } .words ol { padding-left: 3ch; }
-.words + .words { border-top: 1px solid #ddd; background: #f6f6f6; padding: 16px 20px; gap: 11px; justify-items: start; }
-.by-hand { display: grid; gap: 12px; }
 .small { font-size: 13px; line-height: 18px; color: var(--soft); }
 .wrong { color: var(--bad); }
 .wrong:empty { display: none; }
@@ -181,6 +175,28 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 .choices { display: grid; margin: 0 -18px -18px; border-top: 1px solid #ddd; } .choices .opt { padding-inline: 18px; } .choices [aria-checked="true"]::after { content: "✓"; color: var(--title); } .choices [aria-checked="true"] { color: var(--title); }
 #chats > .opt { border-bottom: 1px solid #ddd; background: #fff; } #chats > .opt.open { background: #eeeef7; } #chats > .opt:hover { background: #f6f6fb; } .shut .two-buttons { margin-top: 10px; } .shut .two-buttons .btn { margin: 0; } .shut .btn:not(.danger) { color: var(--ink); } .opt:focus-visible { outline-offset: -2px; }
 .portrait { display: grid; justify-items: center; gap: 8px; padding: 22px 18px 18px; text-align: center; border-bottom: 1px solid #ddd; background: #fff; } .portrait p { margin: 0; overflow-wrap: anywhere; } .portrait .chip { margin: 0; font-size: 16px; }
+
+/* Getting in. The window, the title and the buttons are those RemiliaNET logs people in with, and the buttons have the colours of its kit. The
+   background is the one of a conversation. */
+body:has(#app.alone) { background: radial-gradient(rgb(0 0 0 / .13) .7px, transparent .9px) 0 0 / 5px 5px, linear-gradient(#f0f0f1, #d3d3d7) #f0f0f1; }
+body:has(#app.from-two) { background: radial-gradient(rgb(0 0 0 / .13) .7px, transparent .9px) 0 0 / 5px 5px, linear-gradient(#d8d8d8, #d3d3d7) #d8d8d8; }
+#app.alone { display: flex; flex-direction: column; align-items: center; gap: 24px; overflow-y: auto; } #app.alone > :first-child { margin-top: auto; } #app.alone > :last-child { margin-bottom: auto; }
+.logo { flex: none; display: block; filter: drop-shadow(0 3px 0 rgb(120 122 140 / .8)) drop-shadow(0 6px 4px rgb(0 0 0 / .2)); }
+.alone .win { flex: none; width: min(100%, 363px); height: auto; background: #fafafa; border: 1px solid #a4a4a8; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 12px 16px rgb(0 0 0 / .2); }
+.alone .bar { min-height: 36px; padding: 0 14px; background: linear-gradient(#f1f1f1, #b6b6b6); border-bottom: 1px solid #8f8f8f; color: #333; text-shadow: 0 1px 1px rgb(255 255 255 / .6); } .alone .bar i { color: var(--mark); }
+.alone footer { display: flex; align-items: center; gap: 7px; height: 21px; padding: 0 14px; background: linear-gradient(#ececec, #b9b9b9); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: #333; } .alone footer::before { content: ""; width: 6px; height: 6px; background: #555; }
+.words { margin: 6px; padding: 20px 14px 22px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; background: var(--panel); line-height: 21px; } .words p { margin: 0; } .words > .remilia-login { justify-self: center; }
+.words h2, body:has(#app.alone) .ask h2 { margin: 0; font: 400 25px/27px var(--mincho); letter-spacing: -.035em; text-transform: uppercase; color: #2b2d33; text-shadow: 1px 2px 3px rgb(0 0 0 / .22); }
+.btn.big, body:has(#app.alone) .ask .btn { min-height: 40px; width: 100%; padding: 1px 12px 0; font: 400 17px/1 var(--mincho); color: #1f2a2c; background: linear-gradient(#f0f0f0, #c9c9c9 50%, #7c7a7a); border: 1px solid rgb(80 80 80 / .4); border-radius: 8px; text-shadow: 0 1px 0 rgb(255 255 255 / .45); box-shadow: inset 1px 1px 2px rgb(255 255 255 / .6), inset -1px -1px 1px rgb(20 32 72 / .2), 1px 1px 1px rgb(20 32 72 / .3), 1px 2px 4px -1px rgb(20 32 72 / .25); }
+.btn.big.blue { color: #fff; background: linear-gradient(#3b49c7, #273083 50%, #21296c); border-color: rgb(0 100 180 / .4); text-shadow: 0 -1px 0 rgb(20 32 72 / .5); } body:has(#app.alone) .ask .btn.danger { color: #8f2f06; }
+.quiet { all: unset; box-sizing: border-box; cursor: pointer; justify-self: center; min-height: 44px; padding: 13px 14px; margin: -6px 0 -14px; font-size: 13px; line-height: 18px; color: var(--soft); } .quiet:hover { text-decoration: underline; text-underline-offset: 3px; }
+.or { display: flex; align-items: center; gap: 14px; margin: -5px 0; font-size: 12px; line-height: 14px; color: var(--soft); } .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid #b9b9b9; }
+.words label { display: grid; gap: 5px; font-size: 13px; line-height: 18px; } .words label + .wrong { margin-top: -9px; }
+.words ol { list-style: none; margin: 0; padding: 0; counter-reset: step; border-bottom: 1px solid #ccc; } .words li { counter-increment: step; display: flex; align-items: center; gap: 7px; min-height: 42px; border-top: 1px solid #ccc; } .words li::before { content: counter(step); width: 16px; color: var(--mark); } .words li svg { flex: none; width: 26px; height: 26px; padding: 3px; stroke-width: 1.8; background: #fff; border: 1px solid var(--line); border-radius: 5px; }
+/* Who one is, after RemiliaNET's own card. The bars say nothing. */
+.pass { position: relative; min-height: 62px; padding: 8px 9px; border: 2px solid hsl(var(--h) 45% 62%); border-radius: 8px; background: hsl(var(--h) 55% 88%); overflow: hidden; } .pass .face { width: 42px; height: 42px; border-radius: 0; border-color: hsl(var(--h) 45% 62%); } .pass .chip { margin: 0; padding: 0; background: none; color: #2b2d33; max-width: 100%; } .pass .handle { line-height: 18px; color: rgb(0 0 0 / .64); max-width: calc(100% - 100px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pass > span:last-child { flex: 1; }
+.pass::after { content: ""; position: absolute; right: 9px; bottom: 0; width: 92px; height: 17px; border: solid #fff; border-width: 2px 5px 0; background: repeating-linear-gradient(90deg, #111 0 2px, #fff 2px 3px, #111 3px 4px, #fff 4px 7px, #111 7px 8px, #fff 8px 9px, #111 9px 12px, #fff 12px 14px); }
+.code.groups { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px 4px; padding: 13px 10px; line-height: 22px; background: #fff; border: 1px solid var(--line); border-radius: 6px; overflow-wrap: normal; } .groups span:first-child { grid-column: 1 / -1; font-size: 12px; line-height: 14px; letter-spacing: .14em; color: var(--soft); }
 
 /* On a phone, what fills the screen goes from edge to edge: the list, a conversation, the settings. The bar reaches the top,
    behind the clock. iPhone fades whatever is up there into the colour of the page, so the page is the colour of the bar.

@@ -268,56 +268,71 @@ function linked(text) {
   return [...parts, text.slice(from)].filter(Boolean);
 }
 
-// --- getting in
-function alone(...children) { screenIs('alone'); root.replaceChildren(win(...children)); }
+// --- getting in. One window, after the one RemiliaNET logs people in with: the bar says where one is, the title what it is about. One blue button on
+// each screen, for what there is to do; a silver one for the other way; and small, whatever leads out.
+function alone(head, content, logo) {
+  // Once iPhone has painted what is behind the clock like the bar of the list, it stays so until the page is loaded again. So the background begins there.
+  const inside = root.matches('.two, .from-two');
+  screenIs(inside ? 'alone from-two' : 'alone');
+  root.replaceChildren(...real([logo && h('img', { className: 'logo', src: '/logo.svg', width: 260, height: 146, alt: 'RemiTalk' }), win(head, content, h('footer', {}, 'RemiTalk, unofficial app'))]));
+}
 const words = (...children) => h('div', { className: 'words' }, ...children);
+const says = (text) => h('h2', {}, text);
+const blue = (text, onclick) => button(text, onclick, { className: 'btn big blue' });
+const silver = (text, onclick) => button(text, onclick, { className: 'btn big' });
+const small = (text, onclick) => h('button', { type: 'button', className: 'quiet', onclick }, text);
+const or = () => h('div', { className: 'or' }, 'or');
 const me = () => card({ person: client.me, profile: client.me.profile });
+const pass = () => { const mine = me(); mine.classList.add('pass'); mine.style.setProperty('--h', client.me.profile?.hue ?? 0); return mine; };
+// On iPhones with iOS 27, Share is inside the menu of the page, and Add to Home Screen further down in what it opens. Before, and on iPad, it is in sight.
+const shareIsHidden = system === 'iPhone' && Number(agent.match(/Version\/(\d+)/)?.[1]) >= 27;
+const [pageMenu, share, more, plus] = [['M4 7h16', 'M4 12h16', 'M4 17h11'], ['M12 14V3', 'M8.5 6.5 12 3l3.5 3.5', 'M8 10H6v11h12V10h-2'], ['M5 9l7 7 7-7'], ['M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z', 'M12 8.5v7', 'M8.5 12h7']];
 
 const doors = {
   install() {
-    alone(top('安装', 'Install'), words(
-      h('p', {}, 'Add RemiTalk to your Home Screen to get notifications.'),
-      h('ol', {}, h('li', {}, 'Tap Share'), h('li', {}, 'Tap Add to Home Screen'), h('li', {}, 'Open RemiTalk from there')),
-      h('button', { type: 'button', className: 'link', onclick: () => { state.inBrowser = true; show(); } }, 'Not now')));
+    const add = h('li', {}, 'Tap ', icon(...plus), ' Add to Home Screen');
+    alone(top('安装', 'Install'), words(says('Get notifications'),
+      h('ol', {}, shareIsHidden ? [h('li', {}, 'Tap ', icon(...pageMenu), ' then ', icon(...share), ' Share'), h('li', {}, 'Tap ', icon(...more), ' View More')] : h('li', {}, 'Tap ', icon(...share), ' Share'), add),
+      small('Not now', () => { state.inBrowser = true; show(); })), true);
   },
   login() {
     const wrong = problem();
     if (state.wrong) wrong.append(state.wrong);
     state.wrong = null;
-    alone(top('私信', 'RemiTalk'), words(
-      h('p', {}, 'Private messages for friends on RemiliaNET.'),
-      loginButton(act(async () => location.assign(await client.loginAddress()), wrong)), wrong,
-      h('p', { className: 'small' }, 'Unofficial app')));
+    alone(top('登录', 'Log in'), words(h('p', {}, 'Private messages for friends on RemiliaNET.'),
+      loginButton(act(async () => location.assign(await client.loginAddress()), wrong), 'remilia-login--classic-navy remilia-login--block remilia-login--logo-center'), wrong), true);
   },
   invite() {
     const wrong = problem();
-    alone(top('邀请', 'Invitation'), words(me(), h('p', {}, 'RemiTalk is invite-only for now.'),
-      button('Request access', act(async () => { await client.request(); show(); }, wrong), { className: 'btn big' }), wrong, leaveLink()));
+    alone(top('邀请', 'Invitation'), words(says('Invite-only for now'), pass(), blue('Request access', act(async () => { await client.request(); show(); }, wrong)), wrong, leaveLink()));
   },
-  asked() { alone(top('邀请', 'Invitation'), words(me(), h('p', {}, 'Request sent. You’ll get in once it’s approved.'), leaveLink())); },
+  asked() { alone(top('邀请', 'Invitation'), words(says('Request sent'), pass(), h('p', {}, 'You’ll get in once it’s approved.'), leaveLink())); },
   lock() {
     const wrong = problem();
-    alone(top('密钥', 'Passkey'), words(me(), h('p', {}, 'Create a passkey to protect your messages.'),
-      button('Create passkey', act(async () => { await client.lock('passkey'); show(); }, wrong), { className: 'btn big' }), wrong,
-      h('button', { type: 'button', className: 'link', onclick: act(async () => { showBackup(await client.lock('backup')); }, wrong) }, 'Use a backup key instead')));
+    alone(top('密钥', 'Passkey'), words(says('Protect your messages'), pass(), blue('Create passkey', act(async () => { await client.lock('passkey'); show(); }, wrong)), wrong,
+      or(), silver('Use a backup key', act(async () => { showBackup(await client.lock('backup')); }, wrong))));
   },
-  async open() {
+  open() {
+    const wrong = problem();
+    alone(top('密钥', 'Passkey'), words(says('Welcome back'), pass(), blue('Unlock with passkey', act(async () => { await client.open(); show(); }, wrong)), wrong,
+      or(), silver('Use backup key', () => doors.openByHand()),
+      small('Can’t unlock?', () => ask('Start over?', 'You’ll lose your old messages. This can’t be undone.', 'Start over', async () => { await client.startOver(); show(); }))));
+  },
+  openByHand() {
     const wrong = problem();
     const typed = keyField();
-    const byHand = h('div', { className: 'by-hand', hidden: true }, typed, button('Unlock', act(async () => { await client.open(typed.value); show(); }, wrong), { className: 'btn big' }));
-    const link = (text, onclick) => h('button', { type: 'button', className: 'link', onclick }, text);
-    alone(top('密钥', 'Welcome back'), words(me(),
-      button('Unlock with passkey', act(async () => { await client.open(); show(); }, wrong), { className: 'btn big' }), wrong,
-      link('Use backup key', (e) => { byHand.hidden = false; e.target.hidden = true; typed.focus(); }), byHand,
-      link('Can’t unlock?', () => ask('Start over?', 'You’ll lose your old messages. This can’t be undone.', 'Start over', async () => { await client.startOver(); show(); }))));
+    alone(top('密钥', 'Backup key'), words(says('Welcome back'), pass(), h('label', {}, 'Backup key', typed), wrong,
+      blue('Unlock', act(async () => { await client.open(typed.value); show(); }, wrong)), small('Use passkey', () => doors.open())));
+    typed.focus();
   },
 };
-const leaveLink = () => h('button', { type: 'button', className: 'link', onclick: async () => { await client.logOut(); show(); } }, 'Log out');
+const leaveLink = () => small('Log out', async () => { await client.logOut(); show(); });
+// Until the key is copied, that is what there is to do. It can also be written down.
 function showBackup(key) {
-  const copyIt = button('Copy', () => copy(key, copyIt), { className: 'btn big' });
-  alone(top('密钥', 'Backup key'), words(
-    h('p', {}, 'If you lose your passkey, this key is the only way back to your messages. Save it now: you won’t see it again.'),
-    h('p', { className: 'code' }, key), copyIt, button('Done', () => { state.ways = [...new Set([...state.ways, 'backup'])]; show(); }, { className: 'btn big' })));
+  const copyIt = blue('Copy', async () => { await copy(key, copyIt); copyIt.classList.remove('blue'); done.classList.add('blue'); });
+  const done = silver('Done', () => { state.ways = [...new Set([...state.ways, 'backup'])]; show(); });
+  alone(top('密钥', 'Backup key'), words(says('Save your backup key'), h('p', {}, 'If you lose your passkey, this is the only way back to your messages. You won’t see it again.'),
+    h('div', { className: 'code groups' }, key.split('-').map((group) => h('span', {}, group))), copyIt, done));
 }
 
 // --- the app
