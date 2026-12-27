@@ -11,6 +11,9 @@ import { fromB64, random, sha256, toB64, toText } from './bytes.js';
 const [OFTEN, AT_ONCE] = [6 * 3_600_000, 4];
 const reach = (why) => Object.assign(new Error(why ?? 'RemiliaNET did not answer. Try again.'), { code: 'remilia' });
 
+// RemiliaNET sent them back with a no. Which one, if it is one of its own words: an address can say anything.
+export const refused = (params) => `RemiliaNET did not let you in.${/^[a-z_]{1,40}$/.test(params.get('error')) ? ` (${params.get('error')})` : ''}`;
+
 export class Friends {
   constructor({ config, store, origin, fetch }) {
     Object.assign(this, { config, store, origin, fetch });
@@ -41,7 +44,8 @@ export class Friends {
   async finish(params, sub) {
     const { verifier, then } = await this.store.get('friends trip');
     await this.store.delete('friends trip');
-    if (params.get('error')) throw reach('RemiliaNET did not let you in.');
+    if (params.get('error') === 'access_denied') return { ...then, what: null };      // they changed their mind: back to where they were
+    if (params.get('error')) throw reach(refused(params));
     const tokens = await this.trade({ grant_type: 'authorization_code', code: params.get('code'), redirect_uri: `${this.origin}/callback`, code_verifier: verifier });
     // It comes straight from RemiliaNET, and only says whose session this is.
     const claims = JSON.parse(toText(fromB64(tokens.id_token.split('.')[1])));

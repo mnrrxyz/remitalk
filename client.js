@@ -7,7 +7,7 @@
 
 import { bellOf, lockAddress, slotOf } from './bells.js';
 import { fromB64, random, sha256, toB64, toText, utf8 } from './bytes.js';
-import { Friends } from './friends.js';
+import { Friends, refused } from './friends.js';
 import { checkProof, commitment, handleOf, hashOfList, keyId } from './proof.js';
 import { holdAccountKey, lockMessage, lockSlip, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry, together } from './keys.js';
 import { Line } from './line.js';
@@ -127,7 +127,8 @@ export class Client extends EventTarget {
     const trip = await this.store.get('trip');
     await this.store.delete('trip');
     if (!trip || params.get('state') !== trip.state) throw new Error('This is not where the login started. Try again from here.');
-    if (params.get('error')) throw new Error('RemiliaNET did not let you in.');
+    if (params.get('error') === 'access_denied') return this.where();      // they changed their mind
+    if (params.get('error')) throw new Error(refused(params));
     const response = await this.fetch(`${this.oidc}/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', client_id: this.config.CLIENT_ID, code: params.get('code'), redirect_uri: `${this.origin}/callback`, code_verifier: trip.verifier }) });
     if (!response.ok) throw new Error('RemiliaNET did not confirm the login. Try again.');
     const tokens = await response.json();

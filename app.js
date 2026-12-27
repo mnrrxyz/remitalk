@@ -803,8 +803,10 @@ if (state.view.name === 'list' && await client.where().catch(() => '') === 'read
   if (state.wrong) { tell('That didn’t work', state.wrong); state.wrong = null; }
   if (state.then) {
     if (state.then.sub) go({ name: 'profile', with: state.then.sub }); else go({ name: 'settings' });
-    await client.refreshFriends(true).catch(() => {});
-    await withFriends(state.then).catch((error) => tell('That didn’t work', plain(error)));
-    draw();
+    if (state.then.what) {
+      await client.refreshFriends(true).catch(() => {});
+      await withFriends(state.then).catch((error) => tell('That didn’t work', plain(error)));
+      draw();
+    }
   }
 }

@@ -95,6 +95,20 @@ given('the session is renewed by itself, once however many ask, and when it is o
   await assert.rejects(a.friends.token(), { code: 'connect' });
 });
 
+given('going to RemiliaNET and saying no leaves everything as it was, and any other no says which', async (w) => {
+  const a = await w.join('fulano');
+  const back = async (address, error) => new URLSearchParams({ error, state: new URL(await address).searchParams.get('state') });
+  const then = { what: 'poke', sub: 'someone' };
+  assert.deepEqual(await a.friends.finish(await back(a.friends.address(then), 'access_denied'), a.me.sub), { what: null, sub: 'someone' });
+  assert.equal(a.friends.connected, false);
+  await assert.rejects(a.friends.finish(await back(a.friends.address(then), 'temporarily_unavailable'), a.me.sub), { message: 'RemiliaNET did not let you in. (temporarily_unavailable)' });
+  await assert.rejects(a.friends.finish(await back(a.friends.address(then), 'Call 555 now'), a.me.sub), { message: 'RemiliaNET did not let you in.' });
+  const { sub } = a.me;
+  assert.equal(await a.finishLogin(await back(a.loginAddress(), 'access_denied')), 'ready');
+  assert.equal(a.me.sub, sub);
+  await assert.rejects(a.finishLogin(await back(a.loginAddress(), 'server_error')), /server_error/);
+});
+
 given('nobody can end that session with what they hold, and RemiTalk’s server hears nothing of it', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);

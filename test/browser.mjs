@@ -543,6 +543,13 @@ try {
   await fulano.tap('Add friend');
   await fulano.answer('Connect to RemiliaNET?', 'Cancel', '40-connect');
   await fulano.shot('41-profile');
+  // Saying no there: back on the same profile, and nothing else.
+  await fulano.js(`(async () => { const { store } = await import('/store.js'); await store.set('friends trip', { state: 'no', verifier: 'x', then: { what: 'add', sub: history.state.with } }); })()`);
+  await fulano.call('Page.navigate', { url: `http://fulano.localhost:${PORT}/callback?error=access_denied&state=no` });
+  await fulano.until(`location.pathname === '/' && history.state?.name === 'profile'`, 'the profile again');
+  await fulano.sees('Add friend');
+  await wait(200);
+  assert.equal(await fulano.js(`!!document.querySelector('dialog')`), false);
   await fulano.tap('Add friend');
   await fulano.until(`!!document.querySelector('dialog')`, 'a question');
   await fulano.tap('Continue');
