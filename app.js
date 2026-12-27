@@ -355,8 +355,10 @@ const views = {
       const [name, blocked] = [nameOf(who), all.some((b) => b.sub === sub)];
       const block = async () => { await client.block(sub, !blocked); await refreshList(); draw(); };
       fill(body,
-        h('div', { className: 'portrait' }, face(who, 'large'), chip(who), h('span', { className: 'handle' }, `~${who.person.handle}`), who.profile?.bio && h('p', {}, who.profile.bio),
-          !who.person.gone && h('a', { className: 'link', href: `https://www.remilia.net/~${encodeURIComponent(who.person.handle)}`, target: '_blank', rel: 'noopener noreferrer' }, 'View on RemiliaNET')),
+        h('div', { className: 'portrait' }, face(who, 'large'), chip(who),
+          who.person.gone ? h('span', { className: 'handle' }, `~${who.person.handle}`)
+            : h('a', { className: 'handle out', href: `https://www.remilia.net/~${encodeURIComponent(who.person.handle)}`, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `~${who.person.handle} on RemiliaNET` }, `~${who.person.handle}`, icon('M9 6h9v9', 'M18 6 6 18')),
+          who.profile?.bio && h('p', {}, who.profile.bio)),
         lines(
           line('Safety code', { run: act(async () => tell('Safety code', h('p', { className: 'code' }, (await client.safetyCode(sub)).replace(/((?:\d+ ){3}\d+) /g, '$1\n')), `If ${name} sees the same code, only the two of you can read this chat.`)) }),
           line('Export chat', { run: () => ask('Export this chat?', 'Anyone who has the file can read it.', 'Export', () => exportChats([sub]), '') })),

@@ -187,6 +187,7 @@ try {
 
   await fulano.js(`document.querySelector('.bar .who').click()`);
   await fulano.sees('collects beetles');
+  assert.deepEqual(await fulano.js(`(() => { const a = document.querySelector('.portrait a'); return [a.textContent, new URL(a.href).hash || new URL(a.href).pathname, a.target, a.offsetHeight >= 24]; })()`), ['~mengana', '#~mengana', '_blank', true]);
   await fulano.shot('8-profile');
   await fulano.line('Safety code');
   await fulano.sees('only the two of you can read this chat');
