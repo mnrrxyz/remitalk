@@ -239,16 +239,78 @@ function preview(c) {
   const draft = state.view.with !== c.with && client.drafts?.get(c.with);
   return draft ? [h('b', {}, 'Draft: '), draft.text] : `${c.last.from === client.me.sub ? 'You: ' : ''}${gist(c.last)}`;
 }
+// One box for everything: to write to someone new is to look for them. It is always the same one, so that nobody loses what they were
+// typing when the list under it changes.
+const finder = { people: [], asked: '', wrong: h('p', { className: 'small wrong', role: 'alert' }) };
+finder.typed = h('input', { className: 'field', placeholder: 'Search or start a chat', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, enterKeyHint: 'search', 'aria-label': 'Search or start a chat' });
+finder.clear = h('button', { type: 'button', className: 'close', hidden: true, 'aria-label': 'Clear', onclick: () => leaveSearch() }, icon('M6 6l12 12', 'M18 6 6 18'));
+finder.bar = h('div', { className: 'finder' }, icon('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13', 'M15.5 15.5 20 20'), finder.typed, finder.clear);
+const looked = () => finder.typed.value.trim().replace(/^~/, '').toLowerCase();
+async function lookFor() {
+  const text = looked();
+  finder.wrong.replaceChildren();
+  fillList();
+  if (text.length < 2 || client.me.status !== 'in') return;
+  const people = await client.search(text).catch((error) => { finder.wrong.replaceChildren(plain(error)); return []; });
+  if (text !== looked()) return;
+  Object.assign(finder, { people, asked: text });
+  fillList();
+}
+function leaveSearch() {
+  finder.typed.value = '';
+  finder.people = [];
+  finder.typed.blur();
+  fillList();
+}
+finder.typed.addEventListener('input', lookFor);
+for (const type of ['focus', 'blur']) finder.typed.addEventListener(type, () => fillList());
+finder.typed.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') leaveSearch();
+  if (e.key === 'Enter' && !e.isComposing) root.querySelector('#chats .row')?.click();
+});
+
+const row = (c) => h('button', { type: 'button', className: `row ${c.unread ? 'unread' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
+  face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, c.last.when ? when(c.last.when) : ''),
+  h('span', { className: 'last' }, h('span', {}, preview(c)), c.unread > 0 && h('i', { className: 'num' }, String(c.unread))));
+
 function list() {
-  const { view } = state;
+  const head = top('私信', 'Messages', button('⚙︎', () => go({ name: 'settings' }), { className: 'btn icon', 'aria-label': 'Settings' }));
+  head.classList.add('joined');
+  const shown = win(head, finder.bar, offline(), h('div', { id: 'around' }), h('div', { className: 'scroll dots', id: 'chats' }));
+  fillList(shown);
+  return shown;
+}
+// Only what is under the box, and in place: whoever was further down stays there.
+function fillList(shown = root.querySelector('#chats')?.closest('.win')) {
+  if (!shown) return;
+  const text = looked();
+  const searching = !!text || document.activeElement === finder.typed;
+  shown.classList.toggle('searching', searching);
+  finder.clear.hidden = !searching;
+  fill(shown.querySelector('#around'), searching ? null : around());
+  fill(shown.querySelector('#chats'), text ? found(text) : chatList());
+}
+function found(text) {
+  const mine = state.chats.filter(({ person, profile }) => [person.handle, profile?.name ?? ''].some((s) => s.toLowerCase().includes(text)));
+  const others = finder.asked === text ? finder.people.filter(({ person }) => !state.chats.some((c) => c.with === person.sub)) : [];
+  const start = (who) => someone(who, act(async () => { const { person } = await client.find(who.person.handle); leaveSearch(); go({ name: 'chat', with: person.sub }); }, finder.wrong));
+  const invite = button('Copy invite link', () => copy(location.origin, invite), { className: 'btn' });
+  const nobody = !mine.length && !others.length && (text.length < 2 || finder.asked === text || client.me.status !== 'in');
+  return [finder.wrong, mine.length > 0 && [heading('Chats'), mine.map(row)], others.length > 0 && [heading('People'), others.map(start)], nobody && h('div', { className: 'empty' }, h('span', {}, `No results for “${text}”`), invite)];
+}
+function chatList() {
   const [chats, strangers] = [state.chats.filter((c) => !c.stranger), state.chats.filter((c) => c.stranger)];
-  const remind = chats.length > 0 && !state.ways.includes('backup') && timeToRemind();
+  return [strangers.length > 0 && h('button', { type: 'button', className: `opt goes ${state.view.name === 'strangers' ? 'open' : ''}`, onclick: () => go({ name: 'strangers' }) }, h('span', {}, 'Message requests'), h('span', { className: 'now' }, String(strangers.length))),
+    chats.length ? chats.map(row) : h('div', { className: 'empty' }, 'No messages yet', client.me.status === 'in' && button('New message', () => finder.typed.focus()))];
+}
+// What there is to know, above the chats.
+function around() {
+  const some = state.chats.some((c) => !c.stranger);
+  const remind = some && !state.ways.includes('backup') && timeToRemind();
   const wrong = problem();
   const late = Math.abs(client.clock ?? 0) > 5 * 60_000;
-  const offer = chats.length > 0 && notices.possible && Notification.permission === 'default' && !localStorage.getItem('no notices');
-  return win(
-    top('私信', 'Messages', client.me.status === 'in' && button('+', () => go({ name: 'find' }), { className: 'btn icon', 'aria-label': 'New message' }), button('⚙︎', () => go({ name: 'settings' }), { className: 'btn icon', 'aria-label': 'Settings' })),
-    offline(),
+  const offer = some && notices.possible && Notification.permission === 'default' && !localStorage.getItem('no notices');
+  return [
     state.renamed && h('div', { className: 'notice' }, 'Your handle changed on RemiliaNET. Log in again to update it.',
       h('div', {}, loginButton(act(async () => location.assign(await client.loginAddress()), wrong), 'remilia-login--sm')), wrong),
     client.unsettled().length > 0 && h('div', { className: 'notice' }, 'Waiting for RemiliaNET. Some messages may not show yet.'),
@@ -256,14 +318,8 @@ function list() {
     offer && h('div', { className: 'notice' }, 'Get notified of new messages?',
       h('div', {}, button('Turn on', act(async () => { await notices.start(); draw(); }, wrong)), button('Not now', () => { localStorage.setItem('no notices', 1); draw(); })), wrong),
     !offer && remind && h('div', { className: 'notice' }, 'Save a backup key so you never lose your messages.',
-      h('div', {}, button('Save', act(async () => showBackup(await client.addBackupKey()), wrong)), button('Not now', () => { localStorage.setItem('later', Date.now() + 3 * 86_400_000); draw(); })), wrong),
-    h('div', { className: 'scroll dots', id: 'chats' },
-      strangers.length > 0 && h('button', { type: 'button', className: `opt goes ${view.name === 'strangers' ? 'open' : ''}`, onclick: () => go({ name: 'strangers' }) }, h('span', {}, 'Message requests'), h('span', { className: 'now' }, String(strangers.length))),
-      chats.length ? chats.map(row) : h('div', { className: 'empty' }, 'No messages yet', button('New message', () => go({ name: 'find' })))));
+      h('div', {}, button('Save', act(async () => showBackup(await client.addBackupKey()), wrong)), button('Not now', () => { localStorage.setItem('later', Date.now() + 3 * 86_400_000); draw(); })), wrong)];
 }
-const row = (c) => h('button', { type: 'button', className: `row ${c.unread ? 'unread' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => go({ name: 'chat', with: c.with }) },
-  face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, c.last.when ? when(c.last.when) : ''),
-  h('span', { className: 'last' }, h('span', {}, preview(c)), c.unread > 0 && h('i', { className: 'num' }, String(c.unread))));
 // --- notifications. The push arrives empty, so Apple and Google learn only that something arrived.
 // Three things can happen. Never asked: the phone asks. Allowed: it is turned on and off here, and the phone does not ask again.
 // Refused, or turned off in the phone's settings: no page can ask again, and it is only allowed there.
@@ -307,7 +363,7 @@ function timeToRemind() {
 async function refreshList() {
   state.chats = await client.chats();
   bringPictures();
-  if (root.classList.contains('two')) root.firstChild.replaceWith(list());
+  if (root.classList.contains('two')) fillList();
 }
 
 // --- RemiliaNET's friends and pokes. See friends.js. The first time, one has to go through RemiliaNET, and comes back to where one
@@ -355,30 +411,6 @@ function friendship(sub) {
 }
 
 const views = {
-  find() {
-    const [results, wrong] = [h('div', { className: 'scroll dots' }), problem()];
-    const typed = h('input', { className: 'field', placeholder: 'Search', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, enterKeyHint: 'search', 'aria-label': 'Search' });
-    const line = (who) => someone(who, act(async () => go({ name: 'chat', with: (await client.find(who.person.handle)).person.sub }), wrong));
-    const note = (...words) => h('div', { className: 'empty' }, ...words);
-    let turn = 0;
-    async function look() {
-      const mine = ++turn;
-      const text = typed.value.trim().replace(/^~/, '').toLowerCase();
-      wrong.replaceChildren();
-      if (text.length < 2) return results.replaceChildren();
-      const found = await client.search(text).catch((error) => { wrong.replaceChildren(plain(error)); });
-      if (mine !== turn || !found) return;
-      const invite = button('Copy invite link', () => copy(location.origin, invite), { className: 'btn big' });
-      fill(results, found.length ? found.map(line) : note(h('span', {}, `No results for “${text}”`), invite));
-    }
-    let pause;
-    typed.addEventListener('input', () => { clearTimeout(pause); pause = setTimeout(look, 150); });
-    typed.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { const rows = results.querySelectorAll('.row'); if (rows.length === 1) rows[0].click(); } });
-    const view = win(topBack('搜索', 'New message'), h('div', { className: 'write' }, typed), wrong, results);
-    view.addEventListener('shown', () => typed.focus());
-    return view;
-  },
-
   chat({ with: sub }) { return chatView(sub); },
 
   strangers() {

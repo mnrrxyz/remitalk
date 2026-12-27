@@ -47,7 +47,7 @@ async function person(handle, { context, keys = true } = {}) {
   const line = (label, now = '') => { const found = `[...document.querySelectorAll('.opt')].find((o) => !o.disabled && o.firstChild.textContent.startsWith(${JSON.stringify(label)}) && o.lastChild.textContent.includes(${JSON.stringify(now)}))`; return until(`!!${found}`, `the line ${label} ${now}`).then(() => js(`${found}.click()`)); };
   // A question on top of everything: what it asks, and what is answered.
   const answer = async (question, action, picture) => { await until(`document.querySelector('dialog[open] h2')?.textContent === ${JSON.stringify(question)}`, question); if (picture) { await js('document.activeElement.blur()'); await shot(picture); } await tap(action); await until(`!document.querySelector('dialog')`, `${question} goes away`); };
-  const type = (words) => js(`(() => { const f = document.querySelector('textarea.field') ?? document.querySelector('input.field'); f.value = ${JSON.stringify(words)}; f.dispatchEvent(new Event('input')); })()`);
+  const type = (words) => until(`!!document.querySelector('textarea.field, input.field')`, 'where to write').then(() => js(`(() => { const f = document.querySelector('textarea.field') ?? document.querySelector('input.field'); f.value = ${JSON.stringify(words)}; f.dispatchEvent(new Event('input')); })()`));
   const say = async (words) => { await type(words); await tap('Send'); };
   const size = (width, height) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width < 760 });
   const shot = async (name) => { if (!process.env.SHOTS) return; await wait(120); const { data } = await call('Page.captureScreenshot'); await writeFile(join(process.env.SHOTS, `${name}.png`), Buffer.from(data, 'base64')); };
@@ -103,7 +103,6 @@ try {
   await mengana.sees('No messages yet');
   step('someone else asks, is approved, and gets in without reloading');
 
-  await mengana.tap('New message');
   await mengana.type('~zutano');
   await mengana.sees('No results for “zutano”');
   await mengana.type('LAN');
@@ -365,7 +364,6 @@ try {
   await fulano.line('Requests');
   await fulano.tap('Approve');
   await zutano.tap('Create passkey');
-  await zutano.tap('New message');
   await zutano.type('fulano');
   await zutano.tapRow('Fulano');
   await zutano.say('hi, it is zutano');
@@ -570,7 +568,6 @@ try {
   await zutano.shot('46-settings');
   await zutano.tap('Back');
   await lost.visit();
-  await lost.tap('New message');
   await lost.type('zutano');
   await lost.tapRow('Zutano');
   await lost.say('hi, you do not know me');
@@ -596,6 +593,27 @@ try {
   await zutano.sees('You: now i do');
   assert.doesNotMatch(await zutano.text(), /Message requests/);
   step('messages from people who are not friends wait apart, and can be let in');
+
+  // One box finds one's chats and everyone else here, and keeps what is being typed while the list changes.
+  await zutano.js(`document.querySelector('.finder input').focus()`);
+  await zutano.type('an');
+  await zutano.until(`[...document.querySelectorAll('#chats .heading')].map((h) => h.textContent).join() === 'Chats'`, 'chats');
+  assert.deepEqual(await zutano.js(`[...document.querySelectorAll('#chats .row .chip')].map((c) => c.textContent).sort()`), ['Fulano', 'Mengana']);
+  await zutano.shot('50-chats');
+  await lost.say('are you looking for me?');
+  await wait(300);
+  assert.deepEqual(await zutano.js(`[document.querySelector('.finder input').value, document.activeElement === document.querySelector('.finder input'), document.querySelectorAll('#chats .row').length]`), ['an', true, 2]);
+  await zutano.type('nobody at all');
+  await zutano.sees('No results for “nobody at all”');
+  await zutano.tap('Clear');
+  await zutano.until(`document.querySelector('.finder input').value === '' && !document.querySelector('.searching')`, 'the list again');
+  await zutano.sees('are you looking for me?');
+  await zutano.type('fula');
+  await zutano.js(`document.querySelector('.finder input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))`);
+  await zutano.until(`!!document.querySelector('.bar .who .chip')`, 'the conversation');
+  await zutano.tap('Back');
+  assert.equal(await zutano.js(`document.querySelector('.finder input').value`), '');
+  step('one box finds chats and people, and is left alone while the list changes');
 
   // iPhone's keyboard: the page stays as tall, and only this says how much of it can be seen.
   await fulano.call('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window, 'visualViewport', { value: Object.assign(new EventTarget(), { height: 780, width: 390, offsetTop: 0, offsetLeft: 0, scale: 1 }) })` });
