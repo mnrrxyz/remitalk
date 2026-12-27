@@ -119,10 +119,21 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 .answering > div { display: flex; align-items: center; gap: 10px; width: fit-content; max-width: 100%; padding: 6px 8px 6px 10px; background: #fff; border: 1.5px solid #a9aed6; border-radius: 9px; } .answering .quote { max-width: none; min-width: 0; margin: 0; } .answering i { color: var(--soft); }
 .close { all: unset; box-sizing: border-box; cursor: pointer; position: relative; flex: none; width: 24px; height: 24px; display: grid; place-items: center; background: #e8e8e8; border: 1.5px solid var(--line); border-radius: 5px; } .close svg { width: 13px; } .close::after { content: ""; position: absolute; inset: -9px; }      /* easier to hit with a finger */
 .write .tool { flex: none; width: 40px; height: 40px; display: grid; place-items: center; touch-action: none; } .tool svg { width: 20px; stroke-width: 1.8; } .tool.danger { color: var(--bad); } .tool.mic.hot { background: var(--title); border-color: var(--title); color: #fff; scale: 1.12; }
-@media (pointer: fine) { .tool.camera { display: none !important; } }
+/* Places for one button. The one that comes and the one that goes cross over in the same place; and a place with nobody in it closes up,
+   and the field takes it, all at one pace. */
+.write { --pace: .26s cubic-bezier(.45, 0, .2, 1); }
+.slot { position: relative; flex: none; width: 40px; display: grid; justify-items: center; margin-inline: 0; transition: width var(--pace), margin var(--pace); }
+.slot > button { grid-area: 1 / 1; transition: opacity var(--pace), scale var(--pace), visibility 0s; }
+.slot > button.away { visibility: hidden; opacity: 0; scale: .6; pointer-events: none; transition: opacity var(--pace), scale var(--pace), visibility 0s .26s; }
+.slot:not(:has(> button:not(.away))) { width: 0; } .slot:first-child:not(:has(> button:not(.away))) { margin-right: -8px; } .slot.fold:not(:has(> button:not(.away))) { margin-left: -8px; }
+.unseen { position: absolute; inset: 0; width: 40px; height: 40px; opacity: 0; pointer-events: none; }
+@media (pointer: fine) { .slot.fold { display: none; } }
+@media (prefers-reduced-motion: reduce) { .write { --pace: 0s; } }
+/* The bar goes down after the phone's menu. */
+#app.easing { transition: height .28s cubic-bezier(.45, 0, .2, 1), transform .28s cubic-bezier(.45, 0, .2, 1); }
 .paper-line { position: relative; flex: 1; min-width: 0; display: grid; }
 /* What is being recorded, over the field: the keyboard, if it was there, stays. */
-.recording { position: absolute; inset: 0; display: flex; align-items: center; gap: 9px; padding: 0 11px; overflow: hidden; background: #fff; border: 1.5px solid #c4c4c4; border-radius: 4px; font-size: 14px; color: var(--soft); } .recording i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: #c5341b; animation: on 1.2s infinite alternate; } @keyframes on { to { opacity: .25; } } .recording b { flex: none; font-weight: 400; min-width: 4ch; color: var(--ink); }
+.recording { position: absolute; inset: 0; display: flex; align-items: center; gap: 9px; padding: 0 11px; overflow: hidden; background: #fff; border: 1.5px solid #c4c4c4; border-radius: 4px; font-size: 14px; color: var(--soft); transition: opacity var(--pace); } .recording.away { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity var(--pace), visibility 0s .26s; } .recording i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: #c5341b; animation: on 1.2s infinite alternate; } @keyframes on { to { opacity: .25; } } .recording b { flex: none; font-weight: 400; min-width: 4ch; color: var(--ink); }
 .recording canvas { flex: 1; min-width: 0; height: 28px; color: var(--title); } .recording span { display: none; } .foot:has(.hot) .recording span { display: block; flex: none; translate: calc(var(--slid, 0px) * -.5); opacity: calc(1 - var(--slid, 0px) / 140px); white-space: nowrap; font-size: 13px; }
 .answering img { width: 56px; height: 56px; object-fit: cover; border-radius: 4px; background: #dcdcdc; } .answering + .answering:not([hidden]) { margin-top: 0; }
 /* A voice: what was heard of it is darker. */

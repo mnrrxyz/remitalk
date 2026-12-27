@@ -21,15 +21,35 @@ const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', '
 
 // The part of the page that can be seen. With the keyboard up, iPhone keeps the page as tall as before and pushes it out of
 // sight; so the app is made as tall as what is left, and put where it can be seen.
+let still = false;
 function fitScreen() {
   const { height, offsetTop } = visualViewport;
   const typing = document.documentElement.clientHeight - height > 120;
+  if (still) return root.style.setProperty('--down', `${typing ? offsetTop : 0}px`);      // still to the eye: the page itself may move
   root.style.setProperty('--tall', `${height}px`);
   root.style.setProperty('--down', `${typing ? offsetTop : 0}px`);      // some iPhones forget to put it back to 0
   root.classList.toggle('typing', typing);
 }
 for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, fitScreen);
-const screenIs = (kind) => { root.className = kind; fitScreen(); };
+const screenIs = (kind) => { root.className = kind; still = false; fitScreen(); };
+// iPhone opens its menu for choosing files where the finger was, and then takes the keyboard away. If the bar went down with it, the menu
+// would be left floating in the middle of the conversation. So until something is chosen, or nothing is, all stays where it is, and then
+// it goes down gently. `picker`: the field that opened the menu.
+function stayFor(picker) {
+  if (!root.classList.contains('typing')) return;
+  still = true;
+  const over = new AbortController();
+  const end = () => {
+    over.abort();
+    if (!still) return;
+    still = false;
+    root.classList.add('easing');
+    fitScreen();
+    setTimeout(() => root.classList.remove('easing'), 320);
+  };
+  for (const type of ['change', 'cancel']) picker.addEventListener(type, end, { signal: over.signal });
+  for (const type of ['pointerdown', 'focusin']) document.addEventListener(type, end, { capture: true, signal: over.signal });      // whoever is touching the page has no menu on top
+}
 
 // --- building blocks
 function h(tag, props = {}, ...children) {
@@ -825,16 +845,18 @@ function chatView(sub) {
   const answering = h('div', { className: 'answering dots', hidden: true });      // a tab on top of the field, as in the global chat
   const attached = h('div', { className: 'answering dots', hidden: true });      // the photo or the file that is about to go
   // On a phone each of these opens what the phone has for it: its menu, with photos, camera and files, or the camera at once.
-  const picker = (more) => { const pick = h('input', { type: 'file', hidden: true, onchange: () => { attach(pick.files[0]); pick.value = ''; }, ...more }); return pick; };
-  const [chosen, taken] = [picker({}), picker({ accept: 'image/*', capture: 'environment' })];
+  // The first is on top of the clip, though it is not seen, because that is where iPhone puts its menu.
+  const picker = (more) => { const pick = h('input', { type: 'file', tabIndex: -1, 'aria-hidden': 'true', onchange: () => { attach(pick.files[0]); pick.value = ''; }, ...more }); return pick; };
+  const [chosen, taken] = [picker({ className: 'unseen' }), picker({ accept: 'image/*', capture: 'environment', hidden: true })];
   const tool = (label, look, onclick, ...paths) => h('button', { type: 'button', className: `btn icon tool ${look}`, 'aria-label': label, onclick }, icon(...paths));
-  const clip = tool('Add a photo or a file', '', () => chosen.click(), 'M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6');
+  const clip = tool('Add a photo or a file', '', () => { stayFor(chosen); chosen.click(); }, 'M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6');
   const camera = tool('Take a photo', 'camera', () => taken.click(), 'M4 7.5h3.6L9.2 5h5.6l1.6 2.5H20A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5z', 'M12 9.8a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7');
   const mic = tool('Record a voice message', 'mic', (e) => { if (e.detail) return; listen(); if (here.voice) here.voice.held = false; }, 'M12 3.5a2.8 2.8 0 0 0-2.8 2.8v5.4a2.8 2.8 0 0 0 5.6 0V6.3A2.8 2.8 0 0 0 12 3.5', 'M5.8 11.5a6.2 6.2 0 0 0 12.4 0', 'M12 17.7v3');
   const bin = tool('Discard', 'danger', () => hush(), 'M4.5 7h15', 'M9 7V4.5h6V7', 'M6.5 7l.9 12.5h9.2L17.5 7');
   const [lasts, waves] = [h('b', {}, '0:00'), h('canvas')];
-  const heardNow = h('div', { className: 'recording', hidden: true, role: 'status' }, h('i'), lasts, waves, h('span', {}, '‹ Slide to cancel'));
-  const foot = h('div', { className: 'foot' }, answering, attached, h('div', { className: 'write' }, clip, bin, h('div', { className: 'paper-line' }, input, heardNow), camera, mic, sendIt, chosen, taken));
+  const heardNow = h('div', { className: 'recording away', role: 'status' }, h('i'), lasts, waves, h('span', {}, '‹ Slide to cancel'));
+  const foot = h('div', { className: 'foot' }, answering, attached, h('div', { className: 'write' }, h('div', { className: 'slot' }, clip, bin, chosen), h('div', { className: 'paper-line' }, input, heardNow), h('div', { className: 'slot fold' }, camera, taken), h('div', { className: 'slot' }, mic, sendIt)));
+  foot.addEventListener('transitionend', (e) => { if (e.propertyName === 'width') grow(); });      // the words may fit in fewer lines now
   const shut = h('p', { className: 'shut', hidden: true });
   const below = h('i', { className: 'num', hidden: true });
   const down = h('button', { type: 'button', className: 'down', hidden: true, 'aria-label': 'Go to the last message', onclick: () => talk.scrollTo({ top: talk.scrollHeight, behavior: 'smooth' }) }, icon('M12 5v14', 'M5.5 12.5 12 19l6.5-6.5'), below);
@@ -1013,14 +1035,19 @@ function chatView(sub) {
   function bar() {
     const [{ voice, thing }, full] = [here, !!input.value.trim() || !!here.thing];
     const free = voice && !voice.held;
-    const was = mic.hidden;
-    [clip.hidden, bin.hidden, heardNow.hidden, camera.hidden] = [!!voice, !free, !voice, !!voice || full];
-    mic.hidden = !canRecord() || !!free || full && !voice;
-    sendIt.hidden = !(free || full) && canRecord();
+    const was = mic.inert;
+    // What is not needed gives its place up little by little: see .slot in style.css.
+    const away = (part, gone) => { part.classList.toggle('away', gone); part.inert = gone; };
+    away(clip, !!voice);
+    away(bin, !free);
+    away(heardNow, !voice);
+    away(camera, !!voice || full);
+    away(mic, !canRecord() || !!free || full && !voice);
+    away(sendIt, !(free || full) && canRecord());
     sendIt.disabled = free ? !voice.on : thing ? !thing.packed : !full;
     foot.classList.toggle('talking', !!voice);
     mic.classList.toggle('hot', !!voice?.held);
-    if (was !== mic.hidden) changed = Date.now();
+    if (was !== mic.inert) changed = Date.now();
   }
 
   // --- recording. A tap starts it, and it goes on by itself until it is sent or thrown away. Held, it goes when the finger is lifted, and

@@ -39,7 +39,7 @@ async function person(handle, { context, keys = true } = {}) {
   };
   const sees = (words) => until(`document.body.innerText.includes(${JSON.stringify(words)})`, words);
   const tap = async (label) => {
-    const found = `[...(document.querySelector('dialog[open]') ?? document).querySelectorAll('button')].find((b) => !b.disabled && b.offsetParent && (b.textContent.trim() === ${JSON.stringify(label)} || b.ariaLabel === ${JSON.stringify(label)}))`;
+    const found = `[...(document.querySelector('dialog[open]') ?? document).querySelectorAll('button')].find((b) => !b.disabled && b.offsetParent && !b.closest('[inert]') && (b.textContent.trim() === ${JSON.stringify(label)} || b.ariaLabel === ${JSON.stringify(label)}))`;
     await until(`!!${found}`, `button ${label}`);
     await js(`${found}.click()`);
   };
@@ -777,32 +777,35 @@ try {
     await fulano.tapRow('Mengana');
     await fulano.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     await fulano.until(`!!document.querySelector('.bubble')`, 'the conversation');
-    const shown = () => fulano.js(`[...document.querySelectorAll('.write button')].filter((b) => b.offsetParent).map((b) => b.ariaLabel).join()`);
+    const shown = () => fulano.js(`[...document.querySelectorAll('.write button')].filter((b) => b.offsetParent && !b.inert).map((b) => b.ariaLabel).join()`);
     const field = () => fulano.js(`document.querySelector('.write textarea').getBoundingClientRect().width`);
     assert.equal(await shown(), 'Add a photo or a file,Take a photo,Record a voice message');
     const narrow = await field();
     await fulano.shot('37-bar');
-    await fulano.type('one');
+    // It widens little by little, and to the end: the place of one button less.
+    const pace = await fulano.js(`(async () => { const f = document.querySelector('.write textarea'); f.value = 'one'; f.dispatchEvent(new Event('input')); const all = []; const from = performance.now(); while (performance.now() - from < 420) { all.push(Math.round(f.getBoundingClientRect().width)); await new Promise((ok) => setTimeout(ok, 16)); } return all; })()`);
     assert.equal(await shown(), 'Add a photo or a file,Send');
-    assert.equal(Math.round(await field() - narrow), 48);      // the place of one button less
+    assert.equal(Math.round(await field() - narrow), 48);
+    assert.ok(new Set(pace).size > 6 && pace.every((w, i) => !i || w >= pace[i - 1]), `gently: ${pace}`);
     await fulano.shot('38-bar-writing');
     await fulano.type('');
     assert.equal(await shown(), 'Add a photo or a file,Take a photo,Record a voice message');
-    await wait(400);
+    await wait(450);
+    assert.equal(Math.round(await field()), Math.round(narrow));
     const spot = () => fulano.js(`(() => { const r = document.querySelector('.mic').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     const seen = (p) => p.js(`document.querySelectorAll('.bubble.voice').length`);
     // A tap: it goes on by itself.
     const at = await spot();
     await fulano.touch('touchStart', at);
     await fulano.touch('touchEnd');
-    await fulano.until(`!!document.querySelector('.recording')?.offsetParent && !document.querySelector('.send').disabled`, 'listening');
+    await fulano.until(`!document.querySelector('.recording').inert && !document.querySelector('.send').disabled`, 'listening');
     assert.equal(await shown(), 'Discard,Send');
     await fulano.until(`document.querySelector('.recording b').textContent === '0:02'`, 'two seconds');
     assert.ok(await fulano.js(`(() => { const c = document.querySelector('.recording canvas'); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((x) => x); })()`), 'what is heard is drawn');
     await fulano.shot('39-recording');
     await fulano.tap('Send');
     await lost.until(`document.querySelectorAll('.bubble.voice').length === 1`, 'the voice, there');
-    await fulano.until(`!document.querySelector('.sending') && !document.querySelector('.recording')?.offsetParent`, 'sent');
+    await fulano.until(`!document.querySelector('.sending') && document.querySelector('.recording').inert`, 'sent');
     assert.equal(await shown(), 'Add a photo or a file,Take a photo,Record a voice message');
     // It is heard, and says so.
     await fulano.js(`document.querySelector('.play').click()`);
@@ -1026,7 +1029,20 @@ try {
   await height(420, 'talk.scrollTop -= 1;');
   await wait(300);
   assert.ok(await fulano.js(below) < 2, 'the last message is still in sight');
-  step('with the keyboard up, who you talk to and the last message stay in sight');
+  // iPhone takes the keyboard away when it opens its menu for choosing files. The bar stays under it until something is chosen, or not.
+  await fulano.call('Page.setInterceptFileChooserDialog', { enabled: true });
+  const up = await layout();
+  const unseen = await fulano.js(`(() => { const [a, b] = ['.unseen', '.slot button'].map((q) => document.querySelector(q).getBoundingClientRect()); return [a.x - b.x, a.y - b.y, a.width - b.width].map(Math.round); })()`);
+  assert.deepEqual(unseen, [0, 0, 0]);      // iPhone puts its menu where this is
+  await fulano.tap('Add a photo or a file');
+  await height(780);
+  await wait(150);
+  assert.deepEqual((await layout()).write, up.write);
+  const goes = await fulano.js(`(async () => { const w = document.querySelector('.write'); document.querySelector('.unseen').dispatchEvent(new Event('cancel')); const all = []; const from = performance.now(); while (performance.now() - from < 420) { all.push(Math.round(w.getBoundingClientRect().bottom)); await new Promise((ok) => setTimeout(ok, 16)); } return all; })()`);
+  assert.ok(new Set(goes).size > 6 && goes.every((y, i) => !i || y >= goes[i - 1]) && goes.at(-1) === 780, `it goes down gently: ${goes}`);
+  assert.equal(await fulano.js(`document.querySelector('#app').className`), 'two');
+  assert.ok(await fulano.js(below) < 2, 'and the last message with it');
+  step('with the keyboard up, who you talk to and the last message stay in sight, and the bar under the menu of the phone');
 
   const problems = events.filter((e) => (e.method === 'Log.entryAdded' && e.params.entry.level === 'error') || e.method === 'Runtime.exceptionThrown').map((e) => e.params.entry?.text ?? e.params.exceptionDetails.exception?.description ?? e.params.exceptionDetails.text);
   assert.deepEqual(problems.filter((t) => !/404|ERR_BLOCKED_BY_CLIENT/.test(t)), []);
