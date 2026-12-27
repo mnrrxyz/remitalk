@@ -25,12 +25,32 @@ let still = false;
 function fitScreen() {
   const { height, offsetTop } = visualViewport;
   const typing = document.documentElement.clientHeight - height > 120;
+  if (!typing && root.classList.contains('typing')) keepTop(parseFloat(root.style.getPropertyValue('--down')));
   if (still) return root.style.setProperty('--down', `${typing ? offsetTop : 0}px`);      // still to the eye: the page itself may move
   root.style.setProperty('--tall', `${height}px`);
   root.style.setProperty('--down', `${typing ? offsetTop : 0}px`);      // some iPhones forget to put it back to 0
   root.classList.toggle('typing', typing);
 }
 for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, fitScreen);
+// When the keyboard goes, iPhone says at once that the page is back in its place, but takes it there little by little. What is at the bottom
+// goes down with it, next to the keyboard; what is at the top has to make up for it, or it would fall from outside the screen. The curve is
+// that of the keyboard, a spring that does not bounce, taken from a video. It has been going for a frame when the page gets to know.
+const spring = Array.from({ length: 25 }, (_, i) => { const x = 23.5 * (.017 + i * .015); return (1 + x) * Math.exp(-x); });
+let settling;
+function keepTop(pushed) {
+  const [bar, talk] = ['.bar.chat', '#talk'].map((part) => root.querySelector(part));
+  if (!pushed || still || !bar || !isApplePhone || matchMedia('(min-width: 760px)').matches) return;
+  const reading = talk.scrollHeight - talk.scrollTop - talk.clientHeight >= 40;      // further up, what is being read stays too
+  root.classList.add('settling');
+  const all = [bar, reading && talk].filter(Boolean).map((part) => {
+    const back = part.animate(spring.map((left) => ({ transform: `translateY(${left * pushed}px)` })), { duration: 360, fill: 'backwards' });
+    // From this very frame, and by its own time, which is a bit before now: one frame late is 50 points.
+    back.startTime = document.timeline.currentTime;
+    requestAnimationFrame((now) => { back.startTime = Math.min(now, back.startTime); });
+    return back.finished;
+  });
+  settling = Promise.all(all).catch(() => {}).then(() => root.classList.remove('settling'));
+}
 const screenIs = (kind) => { root.className = kind; still = false; fitScreen(); };
 // iPhone puts its menu for choosing files where the finger was, or next to `picker`, and takes the keyboard away as soon as the menu is there:
 // it would be left floating, or over an empty space. So the keyboard goes first, the bar goes down with it, and then the menu opens.
@@ -42,12 +62,10 @@ async function openMenuOf(picker) {
   // With the page pushed up as much as the keyboard takes, where the finger was is also where the clip ends up. If not, better not to move.
   if (Math.abs(document.documentElement.clientHeight - height - offsetTop) > 60) { stayFor(picker); return picker.click(); }
   opening = true;
-  root.classList.add('easing');
   document.activeElement?.blur();
   const from = performance.now();
-  const frame = () => new Promise((ok) => setTimeout(ok, 16));
-  do await frame(); while (performance.now() - from < 1200 && (root.classList.contains('typing') || root.getAnimations().length));
-  root.classList.remove('easing');
+  do await new Promise((ok) => setTimeout(ok, 16)); while (root.classList.contains('typing') && performance.now() - from < 1200);
+  await settling;
   opening = false;
   // Safari takes a late `click()` for one that nobody asked for; `showPicker()` is good for some seconds after the finger.
   try { if (picker.isConnected) picker.showPicker(); } catch { }

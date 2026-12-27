@@ -1006,6 +1006,7 @@ try {
 
   // iPhone's keyboard: the page stays as tall, and only this says how much of it can be seen.
   await fulano.call('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window, 'visualViewport', { value: Object.assign(new EventTarget(), { height: 780, width: 390, offsetTop: 0, offsetLeft: 0, scale: 1 }) })` });
+  await fulano.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1' });
   await fulano.visit();
   await fulano.tapRow('Mengana');
   await fulano.until(`document.querySelectorAll('#talk .bubble').length > 3`, 'the conversation');
@@ -1018,7 +1019,7 @@ try {
   assert.equal(typing.bar[1] - typing.bar[0], before.bar[1] - before.bar[0]);
   assert.ok(typing.last[1] <= typing.talk[1] && typing.last[0] >= typing.talk[0], 'the last message can be seen');
   await fulano.js(`Object.assign(visualViewport, { height: 780, offsetTop: 24 }); visualViewport.dispatchEvent(new Event('resize'))`);
-  await wait(150);
+  await wait(500);
   assert.deepEqual(await layout(), before);
   // Also in a long conversation, and if the keyboard comes up while it is still settling.
   const height = (h, first = '') => fulano.js(`(() => { const talk = document.querySelector('#talk'); ${first} Object.assign(visualViewport, { height: ${h}, offsetTop: 0 }); visualViewport.dispatchEvent(new Event('resize')); })()`);
@@ -1033,27 +1034,45 @@ try {
   // down: there it is next to the clip, whether iPhone puts it where the finger was or where the field for files is.
   await fulano.call('Page.setInterceptFileChooserDialog', { enabled: true });
   const menus = () => events.filter((e) => e.method === 'Page.fileChooserOpened').length;
-  await fulano.js(`(() => { const talk = document.querySelector('#talk'); Object.assign(visualViewport, { height: 420, offsetTop: 360 }); visualViewport.dispatchEvent(new Event('resize')); document.querySelector('.write textarea').focus(); })()`);
-  await wait(200);
+  const keyboard = () => fulano.js(`Object.assign(visualViewport, { height: 420, offsetTop: 360 }); visualViewport.dispatchEvent(new Event('resize')); document.querySelector('.write textarea').focus()`).then(() => wait(250));
+  // How an iPhone does it, as seen in a video: the page goes back to its place with the keyboard, and this is how much of the way was done every
+  // frame. But the page is told a frame later, and that it is already there. The film has where things are on the screen.
+  const slide = (act) => fulano.js(`(async () => {
+    const done = [0, .053, .167, .311, .449, .568, .667, .753, .816, .864, .896, .927, .944, .962, .972, .979, .987, .99, .992, .995, .997, .998, .999, 1];
+    const pushed = (ms) => { const i = Math.max(0, ms / 16.67), [a, b] = [Math.floor(i), Math.floor(i) + 1].map((k) => done[Math.min(k, done.length - 1)]); return 360 * (1 - a - (b - a) * (i % 1)); };
+    const at = (part) => part.getBoundingClientRect();
+    const [bar, write, talk] = ['.bar.chat', '.write', '#talk'].map((q) => document.querySelector(q));
+    const read = [...talk.querySelectorAll('.bubble')].find((b) => at(b).top > at(bar).bottom + 40);
+    const pick = document.querySelector('.unseen'), open = pick.showPicker; window.opened = null;
+    pick.showPicker = function () { window.opened = [Math.round(at(write).bottom), performance.now() - from]; open.call(this); };
+    const frame = () => new Promise((ok) => requestAnimationFrame(ok));
+    const [from, film] = [await frame(), []];
+    document.querySelector('.write textarea').addEventListener('blur', () => requestAnimationFrame(() => { Object.assign(visualViewport, { height: 780, offsetTop: 0 }); visualViewport.dispatchEvent(new Event('resize')); }), { once: true });
+    ${act}
+    for (let now = from; now - from < 700;) { now = await frame(); const s = pushed(now - from); film.push([at(bar).top - s, at(write).bottom - 780, at(read).top - s].map(Math.round)); }
+    return film;
+  })()`);
+  const range = (all) => [Math.min(...all), Math.max(...all)];
+  await keyboard();
   const clipAt = () => fulano.js(`Math.round(document.querySelector('.slot button').getBoundingClientRect().top)`);
   const finger = await clipAt();
-  await fulano.js(`(() => { window.film = []; const [w, top] = ['.write', '.bar.chat'].map((q) => document.querySelector(q)); const from = performance.now(); window.opened = null;
-    const pick = document.querySelector('.unseen'); const open = pick.showPicker; pick.showPicker = function () { window.opened = [Math.round(w.getBoundingClientRect().bottom), performance.now() - from]; open.call(this); };
-    document.querySelector('.write textarea').addEventListener('blur', () => setTimeout(() => { Object.assign(visualViewport, { height: 780, offsetTop: 0 }); visualViewport.dispatchEvent(new Event('resize')); }, 200), { once: true });
-    (function look() { film.push([Math.round(document.querySelector('.slot button').getBoundingClientRect().top - visualViewport.offsetTop), Math.round(top.getBoundingClientRect().top - visualViewport.offsetTop)]); if (performance.now() - from < 900) requestAnimationFrame(look); })(); })()`);
-  await fulano.tap('Add a photo or a file');
-  await wait(100);
-  assert.equal(menus(), 0, 'not before the keyboard is gone');
-  await fulano.until('!!window.opened', 'the menu of the phone');
-  await wait(300);
-  const [[where, took], film] = [await fulano.js('opened'), await fulano.js('film')];
+  const film = await slide(`document.querySelector('[aria-label="Add a photo or a file"]').click();`);
+  const [where, took] = await fulano.js('opened');
   assert.equal(menus(), 1);
   assert.equal(where, 780, 'the bar was down when the menu opened');
-  assert.ok(took < 1000, `soon: ${took}`);
+  assert.ok(took > 300 && took < 700, `once the keyboard is gone, and soon: ${took}`);
   assert.equal(finger - await clipAt(), 25, 'the clip is where the finger was, but for the place of the home bar');
-  assert.ok(new Set(film.map(([y]) => y)).size > 6 && film.every(([y], i) => !i || y >= film[i - 1][0]), `it goes down gently: ${film.map(([y]) => y)}`);
-  assert.deepEqual([...new Set(film.map(([, y]) => y))], [0], 'and the top does not move');
+  const [low, high] = range(film.map(([top]) => top));
+  assert.ok(low > -25 && high < 25, `who it is stays at the top: ${film.map(([top]) => top)}`);
+  assert.deepEqual(range(film.map(([, gap]) => gap)), [0, 0], 'and the bar goes down next to the keyboard');
+  // Further up in the conversation, closing the keyboard moves nothing of what is being read.
+  await keyboard();
+  await fulano.js(`document.querySelector('#talk').scrollTop -= 250`);
+  await wait(150);
+  const kept = range((await slide(`document.activeElement.blur();`)).map(([,, read]) => read));
+  assert.ok(kept[1] - kept[0] < 40, `what is being read: ${kept}`);
   assert.equal(await fulano.js(`document.querySelector('#app').className`), 'two');
+  await fulano.js(`document.querySelector('#talk').scrollTop = 1e6`);
   // With the page pushed up by another amount, the menu would be left floating: then the bar stays under it until something is chosen, or not.
   await height(420);
   await wait(200);
