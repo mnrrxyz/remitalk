@@ -519,7 +519,8 @@ function chatView(sub) {
     }
     return m;
   }
-  const quote = (m, more = {}) => h('button', { type: 'button', className: 'quote', hue: m?.from === client.me.sub ? here.hue : here.who?.profile?.hue ?? 0, ...more }, m && h('b', {}, whose(m)), h('span', {}, m ? gist(m) : m === false ? 'Message not available' : '…'));
+  // As in RemiliaNET's global chat: an arrow goes up from the answer to a smaller line, with who said it and what.
+  const quote = (m, onclick, look = '') => h('button', { type: 'button', className: `quote ${look}`, onclick }, icon('M4 21V8h13', 'M16 4.5 21 8l-5 3.5z'), h('span', {}, m && h('b', {}, `${whose(m)}: `), h('i', {}, m ? gist(m) : m === false ? 'Message not available' : '…')));
   async function show(id) {
     if (!talk.querySelector(`[data-id="${id}"]`)) await update(true);      // it was brought to be quoted
     const found = talk.querySelector(`[data-id="${id}"]`);
@@ -532,7 +533,7 @@ function chatView(sub) {
   function answer(m) {
     here.to = m;
     answering.hidden = !m;
-    fill(answering, m && quote(m, { tabIndex: -1, onclick: () => show(m.id) }), m && h('button', { type: 'button', className: 'close', 'aria-label': 'Cancel reply', onclick: () => { answer(null); input.focus(); } }, icon('M6 6l12 12', 'M18 6 6 18')));
+    fill(answering, m && quote(m, () => show(m.id)), m && h('button', { type: 'button', className: 'close', 'aria-label': 'Cancel reply', onclick: () => { answer(null); input.focus(); } }, icon('M6 6l12 12', 'M18 6 6 18')));
     keep();
     if (m) input.focus();
   }
@@ -550,7 +551,9 @@ function chatView(sub) {
       if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing'));
       const [own, next] = [m.from === mine, all[i + 1]];
       const item = (text, onclick, more) => h('button', { type: 'button', role: 'menuitem', onclick: () => { closeMenu(); onclick(); }, ...more }, text);
-      const bubble = () => h('div', { className: 'bubble', tabIndex: 0 }, m.content.to && quote(quoted(m.content.to), { onclick: () => show(m.content.to) }), m.content.type === 'text' ? linked(m.content.text) : gist(m));
+      const bubble = () => h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? linked(m.content.text) : gist(m));
+      const { to } = m.content ?? {};
+      if (to) parts.push(quote(quoted(to), () => show(to), own ? 'mine' : ''));
       parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, 'data-id': m.id, hue: own ? here.hue : undefined },
         m.deleted ? h('div', { className: 'bubble gone' }, gist(m))
           : holdable(bubble(), () => real([

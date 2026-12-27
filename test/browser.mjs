@@ -485,12 +485,12 @@ try {
   await fulano.visit();
   await fulano.sees('Draft: this one');
   await fulano.tapRow('Mengana');
-  await fulano.until(`document.querySelector('textarea').value === 'this one' && document.querySelector('.answering .quote span')?.textContent === 'which one?'`, 'the draft, and what it answers');
+  await fulano.until(`document.querySelector('textarea').value === 'this one' && document.querySelector('.answering .quote')?.textContent === 'Mengana: which one?'`, 'the draft, and what it answers');
   await fulano.tap('Send');
-  await lost.until(`[...document.querySelectorAll('.bubble .quote')].some((q) => q.textContent === 'Youwhich one?')`, 'an answer to one of theirs');
+  await lost.until(`[...document.querySelectorAll('#talk .quote')].some((q) => q.textContent === 'You: which one?' && q.nextElementSibling.textContent === 'this one')`, 'an answer to one of theirs');
   assert.equal(await fulano.js(`document.querySelector('textarea').value + document.querySelector('.answering').hidden`), 'true');
   await lost.shot('22-answer');
-  await lost.js(`[...document.querySelectorAll('.bubble .quote')].at(-1).click()`);
+  await lost.js(`[...document.querySelectorAll('#talk .quote')].at(-1).click()`);
   await lost.until(`document.querySelector('.said.shown')?.textContent === 'which one?'`, 'the one it answers, shown');
   // One that the other person deleted for themselves.
   await press(fulano, 'now?');
