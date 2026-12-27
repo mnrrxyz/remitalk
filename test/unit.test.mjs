@@ -1,7 +1,7 @@
 // node --test test/unit.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { random, sha256, toB64, utf8 } from '../bytes.js';
 import { bellOf, lockAddress, openAddress, slotOf } from '../bells.js';
 import { arrange, next } from '../order.js';
@@ -9,6 +9,7 @@ import { checkPermit, cover, makeSeal, signCovered, uncover } from '../permits.j
 import { checkProof, commitment, handleOf, keyId } from '../proof.js';
 import { checkEntry, holdAccountKey, lockMessage, lockSlip, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry } from '../keys.js';
 import { backupSecret, makeBackupKey, makeBox, makeVault, openBox, openVault } from '../vault.js';
+import { versionOf } from '../version.js';
 import { makeIssuer } from './issuer.mjs';
 
 const issuer = 'https://issuer.example';
@@ -303,4 +304,29 @@ test('a backup key can be typed carelessly, and does not look like a seed phrase
   assert.deepEqual(backupSecret(` ${key.toLowerCase().replaceAll('-', ' ')} `), backupSecret(key));
   assert.throws(() => backupSecret('twelve words that somebody keeps for a wallet and should never type here'), /starts with REMITALK/);
   assert.throws(() => backupSecret(key.slice(0, -1)), /eight groups/);
+});
+
+// --- version
+const site = (change = {}, when = () => 'Sun, 27 Dec 2026 15:36:16 GMT') => {
+  const read = [];
+  const get = async (path) => {
+    read.push(path);
+    const text = change[path] ?? await readFile(new URL(`..${path === '/' ? '/index.html' : path}`, import.meta.url), 'utf8');
+    return { ok: text !== 404, headers: new Headers({ 'Last-Modified': when(path) }), text: async () => text };
+  };
+  return { read, get };
+};
+test('the version of the app is of all the code it runs, and changes with any of it', async () => {
+  const { read, get } = site();
+  const { version, whole } = await versionOf('no-cache', get);
+  assert.ok(whole);
+  const code = (await readdir(new URL('..', import.meta.url))).filter((f) => /\.(js|css)$/.test(f) && !['callback.js', 'sw.js'].includes(f));
+  assert.deepEqual(read.sort(), ['/', '/brand/remilianet-login.css', ...code.map((f) => `/${f}`)].sort());      // each one, once
+  assert.equal((await versionOf('no-cache', site().get)).version, version);
+  for (const path of ['/', '/style.css', '/line.js', '/version.js']) assert.notEqual((await versionOf('no-cache', site({ [path]: 'something else' }).get)).version, version, path);
+});
+test('half published, or if anything does not come, there is no new version', async () => {
+  assert.equal((await versionOf('no-cache', site({}, (path) => (path === '/keys.js' ? 'Sun, 27 Dec 2026 15:20:00 GMT' : 'Sun, 27 Dec 2026 15:36:16 GMT')).get)).whole, false);
+  assert.equal((await versionOf('no-cache', site({}, () => '').get)).whole, true);      // a server that does not say when
+  await assert.rejects(versionOf('no-cache', site({ '/keys.js': 404 }).get), /did not come/);
 });

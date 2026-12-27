@@ -46,7 +46,8 @@ something arrived.
 
 - A web app downloads its code on every visit, so whoever publishes it could publish a version that copies messages. Nothing
   in a browser prevents that today. This is why the page is served straight from this repository: everyone gets the same
-  files, and every change to them is public.
+  files, and every change to them is public. An app that was left open moves to a new version by itself when one comes back to it: what is
+  fixed reaches everyone sooner, and so would a bad version.
 - The server keeps nothing that ties a person to a box, but whoever runs it could change it to find out who talks to whom, and
   that would include earlier conversations. A person's two lines come from the same place at the same time. Someone who runs the
   server and is also a member knows the box they share with each person, can tell that person's line by it, and then the box that
@@ -157,6 +158,7 @@ people in, and `http://mengana.localhost:3000`.
 | `files.js` | How photos, voices and files are locked |
 | `photos.js`, `voice.js` | What is taken off a photo or a recording, and how a voice is recorded |
 | `friends.js` | Friends and pokes on RemiliaNET |
+| `version.js` | Whether there is a newer app than the one that is open |
 | `callback.html`, `callback.js` | Where RemiliaNET sends people back |
 | `brand/` | RemiliaNET's login button, from its [login kit](https://docs.remilia.net/brand/login-button), unchanged. The typeface is under the SIL Open Font License |
 | `server/` | The server: `worker.js` on Cloudflare, `node.mjs` on a computer |

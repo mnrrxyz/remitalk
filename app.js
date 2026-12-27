@@ -6,6 +6,7 @@ import { REACTIONS } from './order.js';
 import { brings, LARGEST, nameOf as fileName, pack } from './files.js';
 import { shrink, sizeOf } from './photos.js';
 import { store } from './store.js';
+import { versionOf } from './version.js';
 import { canRecord, isWebm, record, soundOnly, spoken } from './voice.js';
 
 const agent = navigator.userAgent;
@@ -68,7 +69,7 @@ async function openMenuOf(picker) {
   await new Promise((ok) => setTimeout(ok, 50));
   opening = false;
   // Safari takes a late `click()` for one that nobody asked for; `showPicker()` is good for some seconds after the finger.
-  try { if (picker.isConnected) picker.showPicker(); } catch { }
+  try { if (picker.isConnected) { picker.showPicker(); choosing = true; } } catch { }
 }
 // The other way: all stays where it is until something is chosen, or nothing is, and then it goes down gently.
 function stayFor(picker) {
@@ -1256,15 +1257,48 @@ const looking = () => client.watching(!document.hidden).catch(() => {});
 addEventListener('visibilitychange', () => {
   looking();
   if (document.hidden) return client.saveDrafts().catch(() => {});
+  came = Date.now();
+  keepUp(60_000);
   inChat(state.view.with)?.seen();
   if (!client.account) return;
   checkName();
   notices.refresh().catch(() => {}).then(() => state.ring?.()).catch(() => {});
 });
 
+// --- keeping up. An app that is left open goes on as it was when it was opened, for days, without what was fixed since. So on coming back
+// to it, and every so often, it looks for a new one, and starts again in the same place. Never with something half done, nor while
+// someone is using it.
+const running = versionOf('force-cache').catch(() => null);
+let [newer, lookedAt, touched, came, choosing] = [false, 0, 0, Date.now(), false];
+for (const type of ['pointerdown', 'keydown', 'input', 'wheel']) addEventListener(type, () => { touched = Date.now(); }, { capture: true, passive: true });
+// Choosing a file, or taking a photo, may leave the app and come back to it.
+for (const type of ['click', 'change', 'cancel', 'pointerdown']) addEventListener(type, ({ target }) => { if (type === 'pointerdown' || target.type === 'file') choosing = type === 'click'; }, true);
+const isCalm = () => {
+  const [chat, talk] = [inChat(state.view.with), root.querySelector('#talk')];
+  if (talk && talk.scrollHeight - talk.scrollTop - talk.clientHeight > 240) return false;      // reading further up: that place would be lost
+  return root.classList.contains('two') && !document.querySelector('dialog, .menu') && !choosing && !chat?.voice && !chat?.thing && !finder.typed.value && (speaking?.paused ?? true)
+    && ![...state.waiting.values()].some((all) => all.length) && Date.now() - touched > (document.hidden || touched < came ? 1 : 5) * 60_000;
+};
+async function keepUp(every = 10 * 60_000) {
+  const before = JSON.parse(sessionStorage.getItem('restarted'));
+  if (Math.abs(Date.now() - (before?.at ?? 0)) < 5 * 60_000) return;      // whatever happens, not again and again
+  if (!newer && Date.now() - lookedAt > every) {
+    lookedAt = Date.now();
+    const [mine, theirs] = await Promise.all([running, versionOf('no-cache').catch(() => null)]);
+    newer = !!mine && !!theirs?.whole && theirs.version !== mine.version;
+  }
+  if (!newer || !isCalm()) return;
+  await client.saveDrafts().catch(() => {});
+  sessionStorage.setItem('restarted', JSON.stringify({ at: Date.now(), view: history.state }));
+  location.reload();
+}
+setInterval(keepUp, 60_000);
+
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 const params = new URLSearchParams(location.search);
-history.replaceState({ name: 'list' }, '', '/');        // the login code does not stay in the address or the history
+const restarted = JSON.parse(sessionStorage.getItem('restarted'));
+if (restarted?.view) { state.view = restarted.view; sessionStorage.setItem('restarted', JSON.stringify({ at: restarted.at })); }
+history.replaceState(state.view, '', '/');        // the login code does not stay in the address or the history
 try {
   await client.start();
   if (await client.friends.isMine(params)) state.then = await client.friends.finish(params, client.me?.sub);
@@ -1283,3 +1317,4 @@ if (state.view.name === 'list' && await client.where().catch(() => '') === 'read
     }
   }
 }
+keepUp(0);      // it may have started with what the browser had kept

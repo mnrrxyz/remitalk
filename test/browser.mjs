@@ -1113,6 +1113,48 @@ try {
   assert.ok(await fulano.js(below) < 2, 'and the last message with it');
   step('with the keyboard up, who you talk to and the last message stay in sight, and the bar under the menu of the phone');
 
+  // An app that was left open gets the new one when one comes back to it, in the same place. This page is told that the server has another.
+  const away = (minutes) => fulano.js(`(() => { const now = Date.now; Date.now = () => now() + ${minutes} * 60_000; document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); })()`);
+  const publish = `window.old = true; window.real ??= window.fetch; window.fetch = async (path, how) => { const a = await window.real(path, how); return path !== '/line.js' || how?.cache !== 'no-cache' ? a : new Response(await a.text() + '// new'); };`;
+  await fulano.visit();
+  await fulano.tapRow('Mengana');
+  await away(20);
+  await wait(400);
+  await fulano.js(`window.old = true`);
+  await away(20);
+  await wait(400);
+  assert.equal(await fulano.js('window.old'), true);      // nothing new, nothing happens
+  await fulano.js(publish);
+  const half = {
+    'a window': [`document.body.append(Object.assign(document.createElement('dialog'), { id: 'half' }))`, `document.querySelector('#half').remove()`],
+    'the camera': [`document.querySelector('input[type=file]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))`, `document.querySelector('input[type=file]').dispatchEvent(new Event('cancel'))`],
+    'a search': [`document.querySelector('.finder input') ? document.querySelector('.finder input').value = 'men' : 0`, `document.querySelector('.finder input') ? document.querySelector('.finder input').value = '' : 0`],
+  };
+  for (const [what, [start, end]] of Object.entries(half)) {
+    await fulano.js(start);
+    await away(20);
+    await wait(400);
+    assert.equal(await fulano.js('window.old'), true, `it does not start again over ${what}`);
+    await fulano.js(end);
+  }
+  await fulano.type('half a thought');
+  await fulano.js(`document.querySelector('textarea').dispatchEvent(new Event('input', { bubbles: true }))`);
+  await fulano.js(`document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))`);
+  await wait(400);
+  assert.equal(await fulano.js('window.old'), true, 'not on someone who is writing');
+  await away(20);
+  await fulano.until(`!window.old && document.querySelector('textarea')?.value === 'half a thought'`, 'the new one, where one was, with what was half written');
+  await fulano.type('');
+  await fulano.js(`sessionStorage.setItem('restarted', JSON.stringify({ at: Date.now() }))`);
+  await fulano.js(publish);
+  await away(4);
+  await wait(400);
+  assert.equal(await fulano.js('window.old'), true, 'not again and again');
+  await fulano.tap('Back');
+  await fulano.sees('Messages');
+  assert.equal(await fulano.js(`!!document.querySelector('#talk')`), false);
+  step('an app left open starts again with the new version, in the same place, and never over something half done');
+
   const problems = events.filter((e) => (e.method === 'Log.entryAdded' && e.params.entry.level === 'error') || e.method === 'Runtime.exceptionThrown').map((e) => e.params.entry?.text ?? e.params.exceptionDetails.exception?.description ?? e.params.exceptionDetails.text);
   assert.deepEqual(problems.filter((t) => !/404|ERR_BLOCKED_BY_CLIENT/.test(t)), []);
   step('no errors in the console');
