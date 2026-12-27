@@ -20,7 +20,7 @@ export async function world({ file, watch } = {}) {
     const url = new URL(address);
     log.push(`${method} ${address} ${JSON.stringify(headers)} ${body}`);
     if (remilia.down) throw new TypeError('Failed to fetch');
-    const [status, answer, more] = await remilia.answer(url.pathname, Object.fromEntries(url.searchParams), Object.fromEntries(new URLSearchParams(String(body))), headers.Authorization);
+    const [status, answer, more] = await remilia.answer(url.pathname, Object.fromEntries(url.searchParams), String(body).startsWith('{') ? JSON.parse(body) : Object.fromEntries(new URLSearchParams(String(body))), headers.Authorization);
     return { ok: status < 300, status, headers: more, json: async () => answer };
   };
   const sql = makeSql(file);

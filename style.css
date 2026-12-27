@@ -112,6 +112,9 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 .ask { width: min(calc(100vw - 40px), 330px); padding: 0; color: inherit; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); } .ask::backdrop { background: rgb(0 0 0 / .28); }
 .ask > div { display: grid; gap: 10px; padding: 18px; } .ask h2 { margin: 0; font: inherit; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; } .ask p { margin: 0; overflow-wrap: anywhere; } .ask .code { font-size: 15px; line-height: 24px; white-space: pre-line; }
 .two-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 6px; } .two-buttons .btn { min-height: 42px; }
+.friendship { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin-top: 4px; } .friendship .btn { min-width: 104px; } .tag { padding: 7px 14px; color: var(--title); background: #ecedf7; border-radius: 4px; }
+.choices { display: grid; margin: 0 -18px -8px; border-top: 1px solid #ddd; } .choices .opt { padding-inline: 18px; } .choices [aria-checked="true"]::after { content: "✓"; color: var(--title); } .choices [aria-checked="true"] { color: var(--title); }
+#chats > .opt { border-bottom: 1px solid #ddd; background: #fff; } #chats > .opt.open { background: #eeeef7; } .shut .two-buttons { margin-top: 10px; } .shut .two-buttons .btn { margin: 0; } .shut .btn:not(.danger) { color: var(--ink); } .opt:focus-visible { outline-offset: -2px; }
 .portrait { display: grid; justify-items: center; gap: 8px; padding: 22px 18px 18px; text-align: center; border-bottom: 1px solid #ddd; background: #fff; } .portrait p { margin: 0; overflow-wrap: anywhere; } .portrait .chip { margin: 0; font-size: 16px; }
 
 /* On a phone, what fills the screen goes from edge to edge: the list, a conversation, the settings. The bar reaches the top,

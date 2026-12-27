@@ -231,7 +231,7 @@ try {
   step('a new device opens the same messages with the backup key');
 
   await fulano.tap('Settings');
-  await fulano.until(`[...document.querySelectorAll('.now')].filter((n) => n.textContent).length === 3`, 'how things are');      // nobody is asking to get in
+  await fulano.until(`[...document.querySelectorAll('.now')].filter((n) => n.textContent).length === 4`, 'how things are');      // nobody is asking to get in
   await fulano.shot('12-settings');
   await fulano.line('Devices', '2');
   await fulano.sees('Last active today');
@@ -533,6 +533,69 @@ try {
   await lost.sees('slow one');
   await fulano.until(`!document.querySelector('.sending') && [...document.querySelectorAll('.bubble')].filter((b) => b.textContent === 'slow one').length === 1`, 'sent, once');
   step('a message on its way says so, and is not lost by leaving');
+
+  // Friends and pokes: the first time, through RemiliaNET and back.
+  await fulano.tap('Back');
+  await fulano.tapRow('Zutano');
+  await fulano.js(`document.querySelector('.bar .who').click()`);
+  await fulano.tap('Add friend');
+  await fulano.answer('Connect to RemiliaNET?', 'Cancel', '40-connect');
+  await fulano.shot('41-profile');
+  await fulano.tap('Add friend');
+  await fulano.until(`!!document.querySelector('dialog')`, 'a question');
+  await fulano.tap('Continue');
+  await fulano.sees('Requested');      // back on the same profile, and done
+  await fulano.shot('42-requested');
+  await zutano.js(`document.querySelector('.bar .who').click()`);
+  await zutano.tap('Poke');
+  await zutano.tap('Continue');
+  await zutano.sees('Poked');
+  await zutano.sees('Accept request');
+  await zutano.shot('43-asked');
+  await zutano.tap('Accept request');
+  await zutano.sees('Friends');
+  await zutano.shot('44-friends');
+  await fulano.visit();
+  step('friends and pokes go through RemiliaNET once, and come back to where one was');
+
+  // Messages only from friends.
+  await zutano.tap('Back');
+  await zutano.tap('Back');
+  await zutano.tap('Settings');
+  await zutano.line('Messages from', 'Everyone');
+  await zutano.until(`document.querySelector('dialog h2')?.textContent === 'Messages from'`, 'the choice');
+  await zutano.shot('45-choice');
+  await zutano.tap('Friends');
+  await zutano.until(`[...document.querySelectorAll('.now')].some((n) => n.textContent === 'Friends')`, 'chosen');
+  await zutano.shot('46-settings');
+  await zutano.tap('Back');
+  await lost.visit();
+  await lost.tap('New message');
+  await lost.type('zutano');
+  await lost.tapRow('Zutano');
+  await lost.say('hi, you do not know me');
+  await zutano.sees('Message requests');
+  assert.doesNotMatch(await zutano.text(), /you do not know me/);
+  await zutano.shot('47-list');
+  await zutano.line('Message requests', '1');
+  await zutano.sees('you do not know me');
+  await zutano.tapRow('Mengana');
+  await zutano.sees('Let Mengana message you?');
+  assert.equal(await zutano.js(`document.querySelector('textarea').offsetParent`), null);
+  await zutano.shot('48-request');
+  await zutano.tap('Back');
+  await zutano.sees('Message requests');
+  await zutano.tapRow('Mengana');
+  await zutano.tap('Accept');
+  await zutano.until(`!!document.querySelector('textarea').offsetParent`, 'a way to answer');
+  await zutano.say('now i do');
+  await lost.sees('now i do');
+  await zutano.tap('Back');
+  await zutano.sees('No message requests');
+  await zutano.tap('Back');
+  await zutano.sees('You: now i do');
+  assert.doesNotMatch(await zutano.text(), /Message requests/);
+  step('messages from people who are not friends wait apart, and can be let in');
 
   // iPhone's keyboard: the page stays as tall, and only this says how much of it can be seen.
   await fulano.call('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window, 'visualViewport', { value: Object.assign(new EventTarget(), { height: 780, width: 390, offsetTop: 0, offsetLeft: 0, scale: 1 }) })` });

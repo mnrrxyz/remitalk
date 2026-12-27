@@ -51,6 +51,10 @@ something arrived.
   server and is also a member knows the box they share with each person, can tell that person's line by it, and then the box that
   two lines have in common is the one those two share. The address of a notice says the same to them. Nobody outside can check
   which version the server is running. Reading would still not be possible.
+- Friends and pokes go straight from the browser to RemiliaNET, with a session of its own that is opened the first time one uses
+  them ([friends.js](friends.js)). RemiTalk's server has no part in that. It does get a RemiliaNET token for a moment at each login,
+  to read whose account it is, and does not keep it. That token could also poke and send friend requests, so a server that was
+  changed could do that in someone's name for as long as the token lasts.
 - RemiliaNET is asked about a handle the first time you write to its owner, so it can know who you looked up. The app asks for
   everyone's picture, so that pictures do not say who you talk to.
 - Cloudflare lets the owner of the account take the database back to any moment of the last 30 days. Whatever is deleted takes
@@ -88,6 +92,9 @@ database. Until that person starts over, they could also pass for any of that pe
 - Everyone's app keeps the whole list of people, checks it, and listens to the box it has with each of them, used or not. The
   server is never asked about one person, and first messages need nothing special. On the line without a name the app asks which
   list everyone has, and stops if it is not the one it was given: a list made for one person would give away their line.
+- Someone can choose to get messages only from their friends on RemiliaNET. The server does not know who writes to whom, so it is
+  their own app that puts the others apart, without a notice and without telling whoever wrote. It asks RemiliaNET about everyone
+  here, and not only about the people they talk to.
 - What a person blocked, how far they read, what their devices are and the last day each was used goes in locked notes to their
   own devices. Two devices can write at once without losing anything. It is the day and not the hour, written once a day.
 - A push address is kept locked, with a code that only the two people can work out. Whoever writes sends the code along; the
@@ -113,7 +120,7 @@ database. Until that person starts over, they could also pass for any of that pe
 Node 22 and Chrome. There is nothing to install.
 
 ```sh
-node --test test/unit.test.mjs test/server.test.mjs test/rule.test.mjs test/attacks.test.mjs
+node --test test/unit.test.mjs test/server.test.mjs test/rule.test.mjs test/attacks.test.mjs test/friends.test.mjs
 node test/browser.mjs
 ```
 
@@ -133,6 +140,7 @@ people in, and `http://mengana.localhost:3000`.
 | `line.js`, `permits.js` | A connection to the server, and how to use one without a name |
 | `proof.js`, `keys.js`, `vault.js`, `bytes.js` | Whose key it is, messages, the vault |
 | `order.js`, `bells.js` | The order and time of messages, notices |
+| `friends.js` | Friends and pokes on RemiliaNET |
 | `callback.html`, `callback.js` | Where RemiliaNET sends people back |
 | `brand/` | RemiliaNET's login button, from its [login kit](https://docs.remilia.net/brand/login-button), unchanged. The typeface is under the SIL Open Font License |
 | `server/` | The server: `worker.js` on Cloudflare, `node.mjs` on a computer |

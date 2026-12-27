@@ -99,6 +99,10 @@ function ask(title, text, action, run, more = 'danger') {
     button(action, act(async () => { await run(); close(); }, wrong), { className: `btn ${more}` })));
 }
 function tell(title, ...text) { const close = open(h('h2', {}, title), text.map((t) => (typeof t === 'string' ? h('p', {}, t) : t)), h('div', { className: 'two-buttons' }, button('OK', () => close()))); }
+// One of a few. The one in use has a mark.
+function choose(title, options, now, pick) {
+  const close = open(h('h2', {}, title), h('div', { className: 'choices' }, options.map((o) => h('button', { type: 'button', className: 'opt', role: 'radio', 'aria-checked': String(o === now), onclick: act(async () => { close(); if (o !== now) await pick(o); }) }, h('span', {}, o)))));
+}
 async function copy(text, b) { await navigator.clipboard.writeText(text); const was = b.textContent; b.textContent = 'Copied'; setTimeout(() => { b.textContent = was; }, 1500); }
 function save(name, text) {
   const link = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name });
@@ -210,6 +214,7 @@ async function show() {
   [state.chats, state.ways] = await Promise.all([client.chats(), client.ways()]);
   bringPictures();
   notices.refresh().catch(() => {});
+  refreshFriends();
   checkName();
   looking();
   draw();
@@ -235,7 +240,8 @@ function preview(c) {
   return draft ? [h('b', {}, 'Draft: '), draft.text] : `${c.last.from === client.me.sub ? 'You: ' : ''}${gist(c.last)}`;
 }
 function list() {
-  const { chats, view } = state;
+  const { view } = state;
+  const [chats, strangers] = [state.chats.filter((c) => !c.stranger), state.chats.filter((c) => c.stranger)];
   const remind = chats.length > 0 && !state.ways.includes('backup') && timeToRemind();
   const wrong = problem();
   const late = Math.abs(client.clock ?? 0) > 5 * 60_000;
@@ -251,12 +257,13 @@ function list() {
       h('div', {}, button('Turn on', act(async () => { await notices.start(); draw(); }, wrong)), button('Not now', () => { localStorage.setItem('no notices', 1); draw(); })), wrong),
     !offer && remind && h('div', { className: 'notice' }, 'Save a backup key so you never lose your messages.',
       h('div', {}, button('Save', act(async () => showBackup(await client.addBackupKey()), wrong)), button('Not now', () => { localStorage.setItem('later', Date.now() + 3 * 86_400_000); draw(); })), wrong),
-    h('div', { className: 'scroll dots', id: 'chats' }, chats.length ? chats.map((c) => h('button', {
-      type: 'button', className: `row ${c.unread ? 'unread' : ''} ${view.with === c.with ? 'open' : ''}`, onclick: () => go({ name: 'chat', with: c.with }),
-    }, face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, c.last.when ? when(c.last.when) : ''),
-    h('span', { className: 'last' }, h('span', {}, preview(c)), c.unread > 0 && h('i', { className: 'num' }, String(c.unread)))))
-      : h('div', { className: 'empty' }, 'No messages yet', button('New message', () => go({ name: 'find' })))));
+    h('div', { className: 'scroll dots', id: 'chats' },
+      strangers.length > 0 && h('button', { type: 'button', className: `opt goes ${view.name === 'strangers' ? 'open' : ''}`, onclick: () => go({ name: 'strangers' }) }, h('span', {}, 'Message requests'), h('span', { className: 'now' }, String(strangers.length))),
+      chats.length ? chats.map(row) : h('div', { className: 'empty' }, 'No messages yet', button('New message', () => go({ name: 'find' })))));
 }
+const row = (c) => h('button', { type: 'button', className: `row ${c.unread ? 'unread' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => go({ name: 'chat', with: c.with }) },
+  face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, c.last.when ? when(c.last.when) : ''),
+  h('span', { className: 'last' }, h('span', {}, preview(c)), c.unread > 0 && h('i', { className: 'num' }, String(c.unread))));
 // --- notifications. The push arrives empty, so Apple and Google learn only that something arrived.
 // Three things can happen. Never asked: the phone asks. Allowed: it is turned on and off here, and the phone does not ask again.
 // Refused, or turned off in the phone's settings: no page can ask again, and it is only allowed there.
@@ -303,6 +310,23 @@ async function refreshList() {
   if (root.classList.contains('two')) root.firstChild.replaceWith(list());
 }
 
+// --- RemiliaNET's friends and pokes. See friends.js. The first time, one has to go through RemiliaNET, and comes back to where one
+// was with what one was doing done.
+async function withFriends(then) {
+  if (client.friends.connected) {
+    try { return await perform(then); } catch (error) { if (error.code !== 'connect') throw error; }
+  }
+  ask('Connect to RemiliaNET?', 'RemiTalk will be able to see your friends, send requests and poke for you.', 'Continue', async () => location.assign(await client.friends.address(then)), '');
+}
+async function perform({ what, sub }) {
+  const { friends } = client;
+  if (what === 'only') { if (!friends.kept.at) await client.refreshFriends(true); await client.setOnly(true); return refreshList(); }
+  const { person } = await client.person(sub);
+  await friends[what](person);
+  if (state.view.name === 'profile' && state.view.with === sub) draw();
+}
+const refreshFriends = (now) => client.refreshFriends(now).then((did) => did && refreshList(), () => {});
+
 // A line that leads somewhere (`to`) or does something. At the end, how things are; under it, never an explanation.
 const line = (text, { to, run, end, under, look = '' }) => h('button', { type: 'button', className: `opt ${to ? 'goes' : ''} ${look}`, onclick: to ? () => go(to) : run }, h('span', {}, text, under && h('small', {}, under)), end);
 const lines = (...all) => h('div', { className: 'opts' }, all);
@@ -320,6 +344,14 @@ function lastUsed(date) {
   const days = Math.round((new Date().setHours(12, 0, 0, 0) - at) / 86_400_000);
   if (days < 2) return `Last active ${days < 1 ? 'today' : 'yesterday'}`;
   return `Last active on ${at.toLocaleDateString('en', days < 7 ? { weekday: 'long' } : { month: 'long', day: 'numeric', ...(at.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) })}`;
+}
+
+// Under someone's name: whether they are a friend, and what one can do about it.
+function friendship(sub) {
+  const f = client.friends.of(sub) ?? { friend: client.isFriend(sub) };
+  const does = (text, what, off) => h('button', { type: 'button', className: 'btn', disabled: !!off, onclick: act(() => withFriends({ what, sub })) }, text);
+  return h('div', { className: 'friendship' }, f.friend ? h('span', { className: 'tag' }, 'Friends') : f.from ? [does('Accept request', 'accept'), does('Decline', 'decline')] : does(f.to ? 'Requested' : 'Add friend', 'add', f.to),
+    f.poke > Date.now() ? does('Poked', 'poke', true) : does('Poke', 'poke'));
 }
 
 const views = {
@@ -349,6 +381,11 @@ const views = {
 
   chat({ with: sub }) { return chatView(sub); },
 
+  strangers() {
+    const all = state.chats.filter((c) => c.stranger);
+    return win(topBack('请求', 'Message requests'), h('div', { className: 'scroll dots' }, all.length ? all.map(row) : h('div', { className: 'empty' }, 'No message requests')));
+  },
+
   profile({ with: sub }) {
     const body = h('div', { className: 'scroll dots' });
     Promise.all([client.person(sub), client.blocked()]).then(([who, all]) => {
@@ -358,7 +395,7 @@ const views = {
         h('div', { className: 'portrait' }, face(who, 'large'), chip(who),
           who.person.gone ? h('span', { className: 'handle' }, `~${who.person.handle}`)
             : h('a', { className: 'handle out', href: `https://www.remilia.net/~${encodeURIComponent(who.person.handle)}`, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `~${who.person.handle} on RemiliaNET` }, `~${who.person.handle}`, icon('M9 6h9v9', 'M18 6 6 18')),
-          who.profile?.bio && h('p', {}, who.profile.bio)),
+          who.profile?.bio && h('p', {}, who.profile.bio), !who.person.gone && friendship(sub)),
         lines(
           line('Safety code', { run: act(async () => tell('Safety code', h('p', { className: 'code' }, (await client.safetyCode(sub)).replace(/((?:\d+ ){3}\d+) /g, '$1\n')), `If ${name} sees the same code, only the two of you can read this chat.`)) }),
           line('Export chat', { run: () => ask('Export this chat?', 'Anyone who has the file can read it.', 'Export', () => exportChats([sub]), '') })),
@@ -370,7 +407,7 @@ const views = {
   },
 
   settings() {
-    const end = Object.fromEntries(['requests', 'devices', 'backup', 'blocked'].map((name) => [name, h('span', { className: 'now' })]));
+    const end = Object.fromEntries(['requests', 'devices', 'backup', 'blocked', 'from'].map((name) => [name, h('span', { className: 'now' })]));
     // It moves at once, and goes back if it could not be done.
     const flip = async () => { const on = bell.ariaChecked !== 'true'; bell.ariaChecked = String(on); try { await (on ? notices.start() : notices.stop()); } finally { await state.ring(); } };
     const bell = line('Notifications', { end: h('i', { className: 'switch' }, h('i')), run: act(flip) });
@@ -382,7 +419,10 @@ const views = {
     const body = h('div', { className: 'scroll dots' },
       h('div', { className: 'group' }, me()),
       client.me.owner && lines(line('Requests', { to: { name: 'requests' }, end: end.requests })),
-      lines(notices.possible && bell, line('Devices', { to: { name: 'devices' }, end: end.devices }),
+      lines(line('Messages from', { end: end.from, run: () => choose('Messages from', ['Everyone', 'Friends'], client.only ? 'Friends' : 'Everyone', async (o) => {
+        if (o === 'Friends') await withFriends({ what: 'only' }); else { await client.setOnly(false); await refreshList(); }
+        from();
+      }) }), notices.possible && bell, line('Devices', { to: { name: 'devices' }, end: end.devices }),
         line('Backup key', { end: end.backup, run: (event) => (saved ? ask('Replace your backup key?', 'The old one will stop working.', 'Replace', newKey, '') : act(newKey)(event)) }),
         line('Blocked', { to: { name: 'blocked' }, end: end.blocked })),
       lines(line('Export chats', { run: () => ask('Export all your chats?', 'Anyone who has the file can read them.', 'Export', () => exportChats(state.chats.map((c) => c.with)), '') }),
@@ -390,6 +430,8 @@ const views = {
       lines(
         line('Log out', { run: () => ask('Log out?', 'You’ll need your passkey or your backup key to read your messages here again.', 'Log out', async () => { await client.logOut(); state.view = { name: 'list' }; show(); }) }),
         line('Delete account', { look: 'danger', run: () => ask('Delete your account?', 'This can’t be undone. The people you wrote to will still have those chats.', 'Delete', async () => { await client.leave(); state.view = { name: 'list' }; show(); }) })));
+    const from = () => end.from.replaceChildren(client.only ? 'Friends' : 'Everyone');
+    from();
     const say = (where, what) => what().then((text) => where.replaceChildren(text), () => {});
     if (client.me.owner) say(end.requests, async () => String((await client.ask('requests')).filter((r) => r.status === 'asked').length || ''));
     if (notices.possible) state.ring().catch(() => {});
@@ -641,8 +683,10 @@ function chatView(sub) {
       here.hue ??= client.me.profile?.hue ?? 230;
       here.newFrom ??= past.newFrom;
       head.replaceChildren(face(who, 'small'), h('span', {}, chip(who), h('span', { className: 'handle' }, `~${who.person.handle}`)));
-      const why = client.me.status !== 'in' ? 'You can’t send messages any more' : past.blocked ? `You blocked ${nameOf(who)}` : who.person.gone ? `${nameOf(who)} left RemiTalk` : null;
-      fill(shut, why, past.blocked && client.me.status === 'in' && button('Unblock', act(async () => { await client.block(sub, false); await load(); refreshList(); })));
+      const stranger = past.stranger && !past.blocked && client.me.status === 'in' && !who.person.gone;
+      const why = stranger ? `Let ${nameOf(who)} message you?` : client.me.status !== 'in' ? 'You can’t send messages any more' : past.blocked ? `You blocked ${nameOf(who)}` : who.person.gone ? `${nameOf(who)} left RemiTalk` : null;
+      fill(shut, why, stranger && h('span', { className: 'two-buttons' }, button('Block', () => ask(`Block ${nameOf(who)}?`, 'You won’t get their messages, and they won’t know.', 'Block', async () => { await client.block(sub, true); await refreshList(); go({ name: 'list' }); }), { className: 'btn danger' }),
+        button('Accept', act(async () => { await client.letIn(sub); await load(); refreshList(); }))), past.blocked && client.me.status === 'in' && button('Unblock', act(async () => { await client.block(sub, false); await load(); refreshList(); })));
       [foot.hidden, shut.hidden] = [!!why, !why];
       await update(false, past);
       seen();
@@ -672,7 +716,7 @@ function chatView(sub) {
   }
   const retry = () => waiting().filter((m) => m.failed).forEach((m) => deliver(m));
   Object.assign(here, { paint, update, load, seen, heard, retry });
-  const view = win(h('header', { className: 'bar back chat' }, back(), head), offline(), talk, h('div', { className: 'float' }, down), foot, shut);
+  const view = win(h('header', { className: 'bar back chat' }, back(history.state?.under?.startsWith('strangers') ? { name: 'strangers' } : undefined), head), offline(), talk, h('div', { className: 'float' }, down), foot, shut);
   view.addEventListener('shown', () => { load().then(resume); if (matchMedia('(pointer: fine)').matches) input.focus(); });
   return view;
 }
@@ -717,6 +761,17 @@ const params = new URLSearchParams(location.search);
 history.replaceState({ name: 'list' }, '', '/');        // the login code does not stay in the address or the history
 try {
   await client.start();
-  if (params.has('state')) await client.finishLogin(params);
+  if (await client.friends.isMine(params)) state.then = await client.friends.finish(params, client.me?.sub);
+  else if (params.has('state')) await client.finishLogin(params);
 } catch (error) { state.wrong = plain(error); }
 await show().catch((error) => { state.wrong = plain(error); doors.login(); });
+// Back from RemiliaNET, to where one was, to do what one was about to do.
+if (state.view.name === 'list' && await client.where().catch(() => '') === 'ready') {
+  if (state.wrong) { tell('That didn’t work', state.wrong); state.wrong = null; }
+  if (state.then) {
+    if (state.then.sub) go({ name: 'profile', with: state.then.sub }); else go({ name: 'settings' });
+    await client.refreshFriends(true).catch(() => {});
+    await withFriends(state.then).catch((error) => tell('That didn’t work', plain(error)));
+    draw();
+  }
+}

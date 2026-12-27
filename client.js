@@ -7,6 +7,7 @@
 
 import { bellOf, lockAddress, slotOf } from './bells.js';
 import { fromB64, random, sha256, toB64, toText, utf8 } from './bytes.js';
+import { Friends } from './friends.js';
 import { checkProof, commitment, handleOf, hashOfList, keyId } from './proof.js';
 import { holdAccountKey, lockMessage, lockSlip, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry, together } from './keys.js';
 import { Line } from './line.js';
@@ -28,6 +29,7 @@ export class Client extends EventTarget {
     this.oidc = `${config.ISSUER}/protocol/openid-connect`;
     this.api = `${new URL(config.ISSUER).origin}/api/v1`;
     this.me = null;
+    this.friends = new Friends({ config, store, origin, fetch });
     this.reset();
   }
   // What is only good for one account key.
@@ -105,6 +107,7 @@ export class Client extends EventTarget {
     this.back = null;
     back?.close();
     this.reset();
+    this.friends.reset();
     await this.store.clear();
   }
 
@@ -224,6 +227,7 @@ export class Client extends EventTarget {
     this.known ??= (await this.store.get('known')) ?? new Map();
     this.kept ??= (await this.store.get('slips')) ?? new Map();
     this.drafts ??= (await this.store.get('drafts')) ?? new Map();
+    await this.friends.load();
     if (this.back) this.back.close();
     this.back = this.line();
     await this.back.up;
@@ -603,7 +607,7 @@ export class Client extends EventTarget {
       while (!all.length && more) { await this.goBack(more); ({ all, more } = await this.view(sub)); }
       if (!all.length) continue;
       const { person, profile, wrong } = this.people.get(sub);
-      list.push({ with: sub, last: all.at(-1), unread: (await this.unread(sub, all)).length, blocked: !!(await this.about(sub)).data.blocked, person, ...(!wrong && { profile }) });
+      list.push({ with: sub, last: all.at(-1), unread: (await this.unread(sub, all)).length, blocked: !!(await this.about(sub)).data.blocked, stranger: await this.isStranger(sub), person, ...(!wrong && { profile }) });
     }
     return list.sort((a, b) => (b.last.when || Infinity) - (a.last.when || Infinity) || 0);
   }
@@ -613,7 +617,7 @@ export class Client extends EventTarget {
     await this.settle();
     let { all, more } = await this.view(sub);
     while (all.length < count && more) { await this.goBack(more); ({ all, more } = await this.view(sub)); }
-    return { messages: all, more: !!more, newFrom: (await this.unread(sub, all))[0]?.id ?? null, blocked: !!(await this.about(sub)).data.blocked };
+    return { messages: all, more: !!more, newFrom: (await this.unread(sub, all))[0]?.id ?? null, blocked: !!(await this.about(sub)).data.blocked, stranger: all.length > 0 && await this.isStranger(sub) };
   }
   // One message, however far back it is. Null if it is not there.
   async message(sub, id) {
@@ -652,6 +656,7 @@ export class Client extends EventTarget {
       const message = { ...locked, eraser: await sha256(await this.own.eraser(content.once)) };
       try {
         const sent = await this.quiet('post', { box: box.box, message, bell: await box.pair.bell(person.keyId), turn });
+        if (this.only) this.hook();      // whoever one writes to is not a stranger any more, and may ring
         return await this.arrived(box, sent);
       } catch (error) {
         if (error.code !== 'behind' || tries > 5) throw error;
@@ -704,6 +709,40 @@ export class Client extends EventTarget {
     return list;
   }
 
+  // --- strangers. Someone can ask to get messages only from their friends on RemiliaNET. The server does not know who writes to
+  // whom, so it is their own app that puts the others apart: they are not lost, and whoever wrote is not told. The choice, and who
+  // the friends are, go in the book, for the other devices.
+  get only() { return this.book?.data.only === 'friends'; }
+  isFriend(sub) { return this.friends.of(sub)?.friend ?? !!this.book?.data.friends?.includes(sub); }
+  // Not a friend, not let in, and never written to.
+  async isStranger(sub) {
+    if (!this.only || this.isFriend(sub) || (await this.about(sub)).data.ok) return false;
+    for (;;) {
+      const { all, more } = await this.view(sub);
+      if (all.some((m) => m.from === this.me.sub)) return false;
+      if (!more) return true;
+      await this.goBack(more);
+    }
+  }
+  async setOnly(on) {
+    await this.talk();
+    await this.change(this.book, (book) => { if (on) Object.assign(book, { only: 'friends', friends: this.theirs() }); else { delete book.only; delete book.friends; } });
+    await this.hook();
+  }
+  theirs() { return [...this.friends.kept.all].filter(([, f]) => f.friend).map(([sub]) => sub).sort(); }
+  async letIn(sub) {
+    await this.change(await this.about(sub), (about) => { about.ok = true; });
+    await this.hook();
+  }
+  // Asks RemiliaNET about everyone here, so that it does not learn who matters.
+  async refreshFriends(now) {
+    await this.talk();
+    const people = [...this.people.values()].map((p) => p.person).filter((p) => !p.gone && p.keys.size).map(({ sub, userId, handle }) => ({ sub, userId, handle }));
+    if (!(await this.friends.refresh(people, now))) return false;
+    if (this.only) { await this.change(this.book, (book) => { book.friends = this.theirs(); }); await this.hook(); }
+    return true;
+  }
+
   // --- bells: see bells.js. This device leaves one for everyone here, so that having one says nothing.
   notify(address) {
     return this.hook(async () => {
@@ -719,7 +758,7 @@ export class Client extends EventTarget {
     if (held.address) {
       for (const [sub, { person }] of this.people) {
         const key = !person.gone && !person.stale && person.keys.get(person.keyId);
-        if (!key || (await this.about(sub)).data.blocked) continue;
+        if (!key || (await this.about(sub)).data.blocked || await this.isStranger(sub)) continue;
         const code = await (await this.pair(sub, person.keyId, key.publicKey)).bell(this.account.keyId);
         wanted.set(await bellOf(code), code);
       }
