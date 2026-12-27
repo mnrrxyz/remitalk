@@ -1111,7 +1111,7 @@ try {
   await fulano.js(`document.querySelector('#talk').scrollTop = 1e6`);
   // The other way: iPhone says at once where the page will be, and takes it there with the keyboard, this much left every frame.
   const coming = () => fulano.js(`(async () => {
-    const left = [.99, .9, .79, .67, .54, .41, .29, .19, .11, .05, .01, 0];
+    const left = [1, .995, .978, .936, .873, .794, .701, .589, .477, .36, .256, .168, .096, .046, .013, 0];
     const [bar, talk] = ['.bar.chat', '#talk'].map((q) => document.querySelector(q));
     const frame = () => new Promise((ok) => requestAnimationFrame(ok));
     const from = await frame(), film = [];
@@ -1134,13 +1134,37 @@ try {
     await wait(150);
     const up = await coming();
     const [a, z] = range(up.map(([top]) => top));
-    assert.ok(a > -60 && z < 60, `who it is stays at the top when the keyboard comes: ${up.map(([top]) => top)}`);
+    assert.ok(a > -30 && z < 30, `who it is stays at the top when the keyboard comes: ${up.map(([top]) => top)}`);
     assert.ok(up.every(([, gap]) => gap <= 1), `and there is no gap under it: ${up.map(([, gap]) => gap)}`);
     await wait(100);
     assert.equal(await fulano.js(`document.querySelector('#talk').style.cssText + document.querySelector('.rising')`), 'null');
     if (!further) assert.ok(await fulano.js(below) < 2, 'the last message is in sight');
-    await height(780);
-    await wait(500);
+    // Put away with the keyboard's own button: the field loses the focus, the page starts to move, and is told three frames later.
+    const gone = await fulano.js(`(async () => {
+      const [bar, talk, field] = ['.bar.chat', '#talk', '.write textarea'].map((q) => document.querySelector(q));
+      const frame = () => new Promise((ok) => requestAnimationFrame(ok));
+      field.focus(); await frame();
+      const read = [...talk.querySelectorAll('.bubble')].find((b) => b.getBoundingClientRect().top > bar.getBoundingClientRect().bottom + 40);
+      field.blur();
+      const from = await frame(), film = [];
+      let told = false;
+      for (let now = from; now - from < 500;) {
+        now = await frame();
+        if (!told && now - from > 45) { told = true; Object.assign(visualViewport, { height: 780, offsetTop: 0 }); visualViewport.dispatchEvent(new Event('resize')); }
+        const x = 23.5 * Math.max(0, now - from - 35) / 1000;
+        const pushed = 360 * (1 + x) * Math.exp(-x);
+        const r = bar.getBoundingClientRect();
+        film.push([r.top - pushed, talk.getBoundingClientRect().top - r.bottom, read.getBoundingClientRect().top - pushed].map(Math.round));
+      }
+      return film;
+    })()`);
+    const [low, high] = range(gone.map(([top]) => top));
+    assert.ok(low > -45 && high < 45, `nor when it goes: ${gone.map(([top]) => top)}`);
+    assert.ok(gone.every(([, gap]) => gap <= 1), `no gap then either: ${gone.map(([, gap]) => gap)}`);
+    if (further) { const [a, z] = range(gone.map(([,, read]) => read)); assert.ok(z - a < 60, `what is being read: ${gone.map(([,, read]) => read)}`); } else assert.ok(await fulano.js(below) < 2, 'and the last message is still in sight');
+    if (process.env.FILM) console.error('film', further, JSON.stringify(gone));
+    assert.equal(await fulano.js(`document.querySelector('#talk').style.cssText + document.querySelector('.rising') + document.querySelector('#app').className`), 'nulltwo');
+    await wait(200);
   }
   await fulano.js(`document.querySelector('#talk').scrollTop = 1e6`);
   // With the page pushed up by another amount, the menu would be left floating: then the bar stays under it until something is chosen, or not.

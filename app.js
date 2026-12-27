@@ -27,7 +27,7 @@ function fitScreen() {
   const { height, offsetTop } = visualViewport;
   const typing = document.documentElement.clientHeight - height > 120;
   const down = parseFloat(root.style.getPropertyValue('--down')) || 0;
-  if (!typing && root.classList.contains('typing')) keepTop(down);
+  if (!typing && root.classList.contains('typing')) { settleEarly(); keepTop(down); }
   const rising = typing && !still && !down && offsetTop > 60 && meetTop(offsetTop);
   if (still) return root.style.setProperty('--down', `${typing ? offsetTop : 0}px`);      // still to the eye: the page itself may move
   root.style.setProperty('--tall', `${height}px`);
@@ -55,27 +55,54 @@ function keepTop(pushed) {
   Promise.all(all).catch(() => {}).then(() => root.classList.remove('settling'));
 }
 // When the keyboard comes it is the other way round: iPhone says at once where the page will be, and the app is put there, but the page is
-// still on its way up with the keyboard: what is at the top would show up low and climb. How much is left every frame, taken from a video.
-const rise = [.99, .9, .79, .67, .54, .41, .29, .19, .11, .05, .01, 0];
+// still on its way up with the keyboard: what is at the top would show up low and climb. How much is left every frame, from when the page
+// gets to know, taken from two videos.
+const rise = [1, .995, .978, .936, .873, .794, .701, .589, .477, .36, .256, .168, .096, .046, .013, 0];
 // It looks before the app gets its new height, and gives back what to do after.
 function meetTop(pushed) {
   const [bar, talk] = ['.bar.chat', '#talk'].map((part) => root.querySelector(part));
   if (!bar || !isApplePhone || matchMedia('(min-width: 760px)').matches) return null;
   const reading = talk.scrollHeight - talk.scrollTop - talk.clientHeight >= 40;
-  return () => {
-    // While the bar climbs, the conversation is taller by what the bar has to go up, so that there is no gap under it. Whoever is at the end
-    // gets it at the top, and the messages come up with the keyboard; whoever is further up gets it at the bottom, and they stay put.
-    const win = talk.closest('.win');
-    win.classList.add('rising');
-    talk.style[reading ? 'marginBottom' : 'marginTop'] = `${-pushed}px`;
-    const all = [bar, reading && talk].filter(Boolean).map((part) => {
-      const up = part.animate(rise.map((left) => ({ transform: `translateY(${-left * pushed}px)` })), { duration: (rise.length - 1) * 1000 / 60, fill: 'backwards' });
-      up.startTime = document.timeline.currentTime;
-      return up.finished;
-    });
-    Promise.all(all).catch(() => {}).then(() => { win.classList.remove('rising'); talk.style.marginTop = talk.style.marginBottom = ''; });
-  };
+  return () => { const { all, undo } = hold(pushed, reading, rise.map((left) => -left * pushed), (rise.length - 1) * 1000 / 60, document.timeline.currentTime); Promise.all(all.map((one) => one.finished)).catch(() => {}).then(undo); };
 }
+// Moves the bar over the place where the app is. The conversation is taller meanwhile, by as much as the bar may be away, so that there is no
+// gap under it. Whoever is at the end gets it at the top, and the messages go with the keyboard; whoever is further up gets it at the bottom,
+// and they stay put.
+function hold(pushed, reading, places, duration, startTime) {
+  const [bar, talk] = ['.bar.chat', '#talk'].map((part) => root.querySelector(part));
+  const win = talk.closest('.win');
+  win.classList.add('rising');
+  talk.style[reading ? 'marginBottom' : 'marginTop'] = `${-pushed}px`;
+  const all = [bar, reading && talk].filter(Boolean).map((part) => {
+    const one = part.animate(places.map((y) => ({ transform: `translateY(${y}px)` })), { duration, fill: 'both' });
+    one.startTime = startTime;
+    return one;
+  });
+  return { all, undo() { all.forEach((one) => one.cancel()); win.classList.remove('rising'); talk.style.marginTop = talk.style.marginBottom = ''; if (!reading) talk.scrollTop = talk.scrollHeight; } };
+}
+// When the keyboard is put away with its own button, the page gets to know when it has been going down for some frames. But the field loses
+// the focus before that, and that is seen at once: so the bar is held from there, over the app as it was, until the page knows. `lead`: how
+// long after losing the focus the page starts to move. The first time it is a guess, from a video; then it learns from each time.
+let [early, lead] = [null, Number(localStorage.getItem('lead') ?? 25)];
+const fall = Array.from({ length: 25 }, (_, i) => { const x = 23.5 * i * .015; return (1 + x) * Math.exp(-x) - 1; });
+function holdEarly({ target, relatedTarget }) {
+  const pushed = parseFloat(root.style.getPropertyValue('--down')) || 0;
+  const talk = root.querySelector('#talk');
+  if (relatedTarget || early || opening || still || pushed < 60 || !talk || !target.closest('.write') || !root.classList.contains('typing') || root.querySelector('.rising') || !isApplePhone || wide.matches) return;
+  const mine = early = { at: document.timeline.currentTime };
+  const held = hold(pushed, talk.scrollHeight - talk.scrollTop - talk.clientHeight >= 40, fall.map((gone) => gone * pushed), 360, mine.at + 1000);
+  mine.undo = held.undo;
+  requestAnimationFrame((now) => { mine.at = now; if (early === mine) held.all.forEach((one) => { one.startTime = now + lead; }); });
+  setTimeout(() => { if (early === mine) settleEarly(true); }, 500);      // the keyboard stayed
+}
+function settleEarly(stayed) {
+  if (!early) return;
+  if (!stayed) { lead = Math.round((lead + Math.min(50, Math.max(0, document.timeline.currentTime - 10 - early.at))) / 2); localStorage.setItem('lead', lead); }
+  early.undo();
+  early = null;
+}
+document.addEventListener('focusout', holdEarly);
+document.addEventListener('focusin', () => settleEarly(true));
 const screenIs = (kind) => { root.className = kind; still = false; fitScreen(); };
 // iPhone puts its menu for choosing files where the finger was, or next to `picker`, and takes the keyboard away as soon as the menu is there:
 // it would be left floating, or over an empty space. So the keyboard goes first, and the bar with it. The menu takes iPhone some
