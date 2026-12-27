@@ -29,11 +29,13 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS boxes (box TEXT, seq INTEGER, id TEXT, data TEXT, eraser TEXT, PRIMARY KEY (box, seq), UNIQUE (box, id), UNIQUE (box, eraser)) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS slips (address TEXT PRIMARY KEY, version INTEGER, data TEXT) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS bells (bell TEXT, slot TEXT, data TEXT, PRIMARY KEY (bell, slot)) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS files (file TEXT, part INTEGER, data BLOB, eraser TEXT, PRIMARY KEY (file, part)) WITHOUT ROWID;
 `;
 const FORMAT = 3;      // of messages
 const TICKET_LIFE = 10 * 60_000;
 const [PAGE, CROWD, EARS] = [100, 20, 500];      // messages at a time, people at a time, addresses a line can listen to
 export const LONGEST = 262_144;       // of what one line says at once
+const [PARTS, PART, ROOM] = [16, 98_400, 3 * 2 ** 30];      // of a file: how many, how long, and for all of them. Messages need room too
 const isText = (s, max) => typeof s === 'string' && s.length > 0 && s.length <= max;
 const isCode = (s) => typeof s === 'string' && /^[\w-]{22}$/.test(s);
 const isHash = (s) => typeof s === 'string' && /^[\w-]{43}$/.test(s);
@@ -448,6 +450,33 @@ const ASKS = {
     need(erased, 'Only whoever wrote a message can delete it.');
     this.hear(box, { event: 'message', box, message: erased }, socket);
     return erased;
+  }],
+
+  // Photos, locked and in parts of one size, at an address that whoever sent them made up. Which message they go with, and how they
+  // open, is inside that message. A part that is there stays as it is: only whoever put it there can take it away.
+  put: ['writer', function (session, { file, part, data, eraser }) {
+    need(isCode(file) && Number.isSafeInteger(part) && part >= 0 && part < PARTS && isText(data, PART * 1.4) && isHash(eraser), 'That does not fit.');
+    const there = this.rows('SELECT part, eraser FROM files WHERE file = ?', file);
+    need(there.every((p) => p.eraser === eraser), 'That address is taken.');
+    if (there.some((p) => p.part === part)) return;      // a retry: it had arrived
+    const bytes = fromB64(data);
+    const stored = this.row(`SELECT value FROM state WHERE name = 'files'`)?.value ?? 0;
+    need(bytes.length <= PART, 'That does not fit.');
+    need(stored + bytes.length <= (this.env.room ?? ROOM), 'There is no room for more photos.', 'room');
+    this.sql.exec('INSERT INTO files VALUES (?, ?, ?, ?)', file, part, bytes.buffer, eraser);
+    this.sql.exec(`INSERT OR REPLACE INTO state VALUES ('files', ?)`, stored + bytes.length);
+  }],
+  take: ['holder', function (session, { file, part }) {
+    const found = isCode(file) && this.row('SELECT data FROM files WHERE file = ? AND part = ?', file, Number(part));
+    need(found, 'That photo is not here any more.', 'gone');
+    return { data: toB64(found.data) };
+  }],
+  discard: ['writer', async function (session, { file, code }) {
+    const mark = isText(code, 60) && await sha256(code);
+    const gone = this.rows('SELECT part, LENGTH(data) AS size FROM files WHERE file = ? AND eraser = ?', String(file), String(mark));
+    if (!gone.length) return;
+    this.sql.exec('DELETE FROM files WHERE file = ? AND eraser = ?', String(file), mark);
+    this.sql.exec(`UPDATE state SET value = value - ? WHERE name = 'files'`, gone.reduce((sum, p) => sum + p.size, 0));
   }],
 
   // Locked notes from a person to their own devices. Two of them may write at once: whoever has not seen the last version gets it,

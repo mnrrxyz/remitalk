@@ -542,7 +542,7 @@ try {
   await lost.sees('one before it falls');
   const top = () => fulano.js(`document.querySelector('#talk').getBoundingClientRect().y`);
   const was = await top();
-  await fulano.js(`lines.forEach((l) => l.close())`);
+  await fulano.js(`lines.forEach((l) => { l.onclose(); l.close(); })`);      // a line that falls does not say goodbye
   await fulano.until(`!!document.querySelector('.bar .who .offline')?.offsetParent && !document.querySelector('.bar .who .online').offsetParent`, 'said in the bar');
   assert.equal(await top(), was);
   await fulano.until(`!document.querySelector('.bar .who .offline').offsetParent && !!document.querySelector('.bar .who .online').offsetParent`, 'the line again');
@@ -695,6 +695,69 @@ try {
     await lost.size(390, 780);
     await fulano.tap('Back');
     step('a few reactions, on top of the menu with a finger or a mouse, and one more tap takes them back');
+  }
+
+  // A photo, with the place where it was taken hidden in it, as phones do.
+  {
+    const make = (w, h, sky) => `(async () => { const c = Object.assign(document.createElement('canvas'), { width: ${w}, height: ${h} }); const p = c.getContext('2d'); const g = p.createLinearGradient(0, 0, 0, ${h}); g.addColorStop(0, '${sky}'); g.addColorStop(.6, '#ffe9c9'); g.addColorStop(.61, '#5d8a4c'); g.addColorStop(1, '#2f5230'); p.fillStyle = g; p.fillRect(0, 0, ${w}, ${h}); p.fillStyle = '#1c7a3c'; p.beginPath(); p.ellipse(${w} * .5, ${h} * .72, ${w} * .13, ${w} * .17, 0, 0, 7); p.fill(); p.fillStyle = '#0d3b1d'; p.fillRect(${w} * .497, ${h} * .72 - ${w} * .17, ${w} * .006, ${w} * .34); const b = new Uint8Array(await (await new Promise((ok) => c.toBlob(ok, 'image/jpeg', .95))).arrayBuffer()); const exif = new TextEncoder().encode('Exif\\0\\0GPS -34.6037 -58.3816'); return new File([b.slice(0, 2), new Uint8Array([255, 225, 0, exif.length + 2]), exif, b.slice(2), 'MotionPhoto_Data'], 'IMG_1234.jpg', { type: 'image/jpeg' }); })()`;
+    const pick = (p, w, h, sky) => p.js(`(async () => { window.taken = await ${make(w, h, sky)}; const d = new DataTransfer(); d.items.add(taken); const f = document.querySelector('input[type=file]'); f.files = d.files; f.dispatchEvent(new Event('change')); })()`);
+    for (const p of [fulano, lost]) await p.js(`(() => { window.blobs = []; const make = URL.createObjectURL; URL.createObjectURL = (b) => { blobs.push(b); return make(b); }; })()`);
+    await fulano.tapRow('Mengana');
+    await fulano.sees('one before it falls');
+    assert.equal(await fulano.js(`document.querySelector('.send').disabled`), true);
+    await pick(fulano, 4000, 3000, '#7fb2e8');
+    await fulano.until(`!document.querySelector('.send').disabled && document.querySelector('.answering img')?.naturalWidth > 0`, 'ready to go');
+    await fulano.shot('32-attached');
+    await fulano.say('look at this one');
+    await lost.until(`!!document.querySelector('.photo')`, 'its place');
+    assert.equal(await lost.js(`!!document.querySelector('.photo img[src]')`), false);      // this window is behind, and nobody is looking: it is not brought until it is asked for
+    await lost.js(`document.querySelector('.photo .shot').click()`);
+    await lost.until(`document.querySelector('.photo .shot img')?.naturalWidth === 1600`, 'the photo, there');
+    const seen = (p) => p.js(`(() => { const f = document.querySelector('.photo .shot'); const { width, height } = f.getBoundingClientRect(); const i = f.querySelector('img'); return [Math.round(width), Math.round(height), i.naturalWidth, i.naturalHeight, f.parentElement.textContent]; })()`);
+    assert.deepEqual(await seen(lost), [250, 188, 1600, 1200, 'look at this one']);
+    assert.deepEqual(await seen(fulano), [250, 188, 1600, 1200, 'look at this one']);
+    // What arrived has nothing but the picture. What was chosen did.
+    const inside = (p, which) => p.js(`(async () => { const t = new TextDecoder('latin1').decode(await (${which}).arrayBuffer()); return [/Exif/.test(t), /GPS/.test(t), /MotionPhoto/.test(t), t.slice(0, 3) === '\\u00ff\\u00d8\\u00ff']; })()`);
+    assert.deepEqual([await inside(fulano, 'taken'), await inside(lost, 'blobs.at(-1)')], [[true, true, true, true], [false, false, false, true]]);
+    assert.ok(await lost.js('blobs.at(-1).size') < await fulano.js('taken.size'));
+    await fulano.until(`!document.querySelector('.sending') && document.querySelector('.answering:not([hidden])') === null`, 'sent');
+    await fulano.shot('33-photo');
+    // By itself, closer, and closed.
+    await lost.js(`document.querySelector('.photo .shot').click()`);
+    await lost.until(`document.querySelector('.viewer img')?.naturalWidth === 1600`, 'the photo by itself');
+    await lost.shot('34-viewer');
+    const close = await lost.js(`(() => { const v = document.querySelector('.viewer'); const i = v.querySelector('img'); const before = i.getBoundingClientRect().width; const go = (type, id, x, y) => i.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: id, pointerType: 'touch', clientX: x, clientY: y })); go('pointerdown', 1, 150, 390); go('pointerdown', 2, 240, 390); go('pointermove', 1, 105, 390); go('pointermove', 2, 285, 390); const after = i.getBoundingClientRect().width; go('pointerup', 1, 105, 390); go('pointerup', 2, 285, 390); return after / before; })()`);
+    assert.ok(Math.abs(close - 2) < .01, `twice as close: ${close}`);
+    await lost.tap('Close');
+    await lost.until(`!document.querySelector('.viewer')`, 'closed');
+    // One that is upright, and the menu of a photo.
+    await pick(lost, 900, 1600, '#e8a77f');
+    await lost.until(`!document.querySelector('.send').disabled`, 'ready');
+    await lost.tap('Send');
+    await fulano.js(`document.querySelector('#talk').scrollTop = 1e6`);
+    await fulano.until(`document.querySelectorAll('.photo .shot img[src]').length === 2`, 'both');
+    await fulano.until(`document.querySelector('.said:not(.mine) .shot img').naturalHeight === 1600`, 'upright');
+    await wait(250);
+    const at = await fulano.js(`(() => { const r = document.querySelector('.said:not(.mine) .shot').getBoundingClientRect(); return { x: r.x + 60, y: r.y + 60 }; })()`);
+    await fulano.touch('touchStart', at);
+    await fulano.until(`!!document.querySelector('.lift')`, 'lifted');
+    await fulano.touch('touchEnd');
+    await wait(350);
+    assert.deepEqual(await fulano.js(`[[...document.querySelectorAll('.lift .menu button')].map((b) => b.textContent), !!document.querySelector('.viewer'), document.querySelector('.lifted img').naturalHeight]`), [['Reply', 'Save'], false, 1600]);
+    await fulano.shot('35-photo-menu');
+    await fulano.tap('Reply');
+    await fulano.sees('Mengana: 📷 Photo');
+    await fulano.tap('Cancel reply');
+    await lost.tap('Back');
+    await lost.sees('You: 📷 Photo');
+    await lost.tapRow('Fulano');
+    // What is not a photo does not go.
+    await fulano.js(`(() => { const d = new DataTransfer(); d.items.add(new File(['<svg onload=alert(1)>'], 'x.jpg', { type: 'image/jpeg' })); const f = document.querySelector('input[type=file]'); f.files = d.files; f.dispatchEvent(new Event('change')); })()`);
+    await fulano.sees('This photo can’t be opened.');
+    await fulano.tap('OK');
+    assert.equal(await fulano.js(`document.querySelector('.send').disabled && !document.querySelector('.answering:not([hidden])')`), true);
+    await fulano.tap('Back');
+    step('a photo goes with nothing on it but the picture, opens by itself, and has its menu');
   }
 
   // Friends and pokes: the login is enough. If that session is over, through RemiliaNET and back.

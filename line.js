@@ -1,5 +1,5 @@
 // One line to the server: questions, their answers, and what the server says by itself.
-const LONG = new Set(['login', 'people', 'listen', 'read']);
+const LONG = new Set(['login', 'people', 'listen', 'read', 'put', 'take']);
 
 export class Line {
   // A phone that changes networks can leave a line half open: it never opens, or never answers, and nothing says so. After this long

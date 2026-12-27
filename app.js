@@ -3,6 +3,7 @@ import * as config from './config.js';
 import { fromB64, random, toB64 } from './bytes.js';
 import { Client } from './client.js';
 import { REACTIONS } from './order.js';
+import { pack, shrink } from './photos.js';
 import { store } from './store.js';
 
 const agent = navigator.userAgent;
@@ -127,8 +128,8 @@ function choose(title, options, now, pick) {
   const close = open(h('h2', {}, title), h('div', { className: 'choices' }, options.map((o) => h('button', { type: 'button', className: 'opt', role: 'radio', 'aria-checked': String(o === now), onclick: act(async () => { close(); if (o !== now) await pick(o); }) }, h('span', {}, o)))));
 }
 async function copy(text, b) { await navigator.clipboard.writeText(text); const was = b.textContent; b.style.minWidth = `${b.getBoundingClientRect().width}px`; b.textContent = 'Copied'; setTimeout(() => { b.textContent = was; b.style.minWidth = ''; }, 1500); }
-function save(name, text) {
-  const link = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name });
+function save(name, what) {
+  const link = h('a', { href: URL.createObjectURL(what instanceof Blob ? what : new Blob([what], { type: 'text/plain' })), download: name });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 }
@@ -145,7 +146,7 @@ function when(at) {
   const days = daysAgo(at);
   return days < 1 ? clock(at) : days === 1 ? 'Yesterday' : days < 7 ? written(at, { weekday: 'short' }) : written(at, { month: 'numeric', day: 'numeric' });
 }
-const gist = (m) => (m.deleted ? 'Message deleted' : m.content.type === 'text' ? m.content.text : 'Update RemiTalk to see this message');
+const gist = (m) => (m.deleted ? 'Message deleted' : m.content.type === 'text' ? m.content.text : m.content.type === 'photo' ? `📷 ${m.content.text || 'Photo'}` : 'Update RemiTalk to see this message');
 
 // The addresses in a text can be tapped. Only what is one beyond doubt, and never as HTML.
 function linked(text) {
@@ -233,7 +234,7 @@ async function show() {
   let where;
   try { where = await client.where(); } catch { where = 'login'; }
   if (where === 'login' && isApplePhone && !installed && !state.inBrowser) return doors.install();
-  if (where !== 'ready') { state.waiting.clear(); return doors[where](); }
+  if (where !== 'ready') { state.waiting.clear(); photos.clear(); return doors[where](); }
   [state.chats, state.ways] = await Promise.all([client.chats(), client.ways()]);
   bringPictures();
   notices.refresh().catch(() => {});
@@ -678,6 +679,88 @@ function holdable(bubble, items, strip = () => null) {
   return bubble;
 }
 
+// --- photos. Each one is brought once, when it is about to be seen, and is always the same element: a conversation is painted again and
+// again. Before it comes its place is already there, of its size, so that nothing moves.
+const photos = new Map();
+const nearby = new IntersectionObserver((all) => { for (const { isIntersecting, target } of all) if (isIntersecting) { nearby.unobserve(target); target.bring(); } });
+function photoOf(m) {
+  const name = `${m.from}|${m.once ?? m.id}`;      // the same while it is on its way and afterwards
+  if (photos.has(name)) return photos.get(name);
+  const { w, h: high } = m.content;
+  const scale = Math.min(250 / w, 320 / high);
+  const [image, note] = [h('img', { alt: '', draggable: false }), h('span')];
+  const one = { bytes: null, url: null, frame: h('button', { type: 'button', className: 'shot', 'aria-label': 'Open photo', onclick: () => (one.url ? openPhoto(one, m) : one.frame.bring()) }, image, note) };
+  one.frame.style.width = `${within(w * scale, 120, 250)}px`;
+  one.frame.style.height = `${within(high * scale, 90, 320)}px`;
+  one.have = (bytes) => { one.bytes = bytes; image.src = one.url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' })); note.replaceChildren(); };
+  let coming;
+  one.frame.bring = () => (one.url ? null : coming ??= (note.replaceChildren(), client.photo(m.content)).then(one.have, ({ code, message }) => {
+    note.replaceChildren(code === 'gone' ? 'This photo is not available any more' : /can’t be opened|not a photo/.test(message) ? 'This photo can’t be opened' : 'Tap to try again');
+  }).finally(() => { coming = null; }));
+  // From someone who was not let in yet, only if it is asked for.
+  one.show = (ask) => { if (!one.url) { if (ask) note.replaceChildren('Tap to see the photo'); else nearby.observe(one.frame); } return one.frame; };
+  photos.set(name, one);
+  return one;
+}
+const photoFile = (one, m) => new File([one.bytes], `remitalk-${new Date(m.when).toISOString().slice(0, 19).replace(/\D/g, '')}.jpg`, { type: 'image/jpeg' });
+// On a phone, what the phone does with a photo: keep it, or send it elsewhere.
+async function savePhoto(one, m) {
+  const file = photoFile(one, m);
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(() => {});
+  save(file.name, file);
+}
+function openPhoto(one, m) {
+  const image = h('img', { src: one.url, alt: m.content.text ?? 'Photo', draggable: false });
+  const shown = h('dialog', { className: 'viewer', onclose: () => shown.remove() }, image, h('div', { className: 'over-photo' },
+    h('button', { type: 'button', 'aria-label': 'Close', onclick: () => shown.remove() }, icon('M6 6l12 12', 'M18 6 6 18')),
+    h('button', { type: 'button', 'aria-label': 'Save', onclick: () => savePhoto(one, m) }, icon('M12 4v11', 'M7 10.5l5 5 5-5', 'M5 20h14'))));
+  document.body.append(shown);
+  shown.tabIndex = -1;
+  shown.showModal();
+  shown.focus();      // and not the first of its buttons
+  zoomable(shown, image);
+}
+// Two fingers, two taps or the wheel bring it closer; one finger moves it, or drags it down to close it.
+function zoomable(stage, image) {
+  const fingers = new Map();
+  let [near, x, y, last, tap] = [1, 0, 0, null, 0];
+  const put = (soft) => {
+    image.style.transition = soft ? 'transform .2s' : 'none';
+    image.style.transform = `translate(${x}px, ${y}px) scale(${near})`;
+    stage.style.setProperty('--dark', near > 1 ? 1 : Math.max(.3, 1 - Math.abs(y) / 500));
+  };
+  const hold = () => { const room = (size, whole) => Math.max(0, (size * near - whole) / 2); const [a, b] = [room(image.offsetWidth, stage.clientWidth), room(image.offsetHeight, stage.clientHeight)]; [x, y] = [within(x, -a, a), within(y, -b, b)]; };
+  const zoom = (by, at) => { const next = within(near * by, 1, 5); const [cx, cy] = [at.x - stage.clientWidth / 2, at.y - stage.clientHeight / 2]; x = cx - (cx - x) * next / near; y = cy - (cy - y) * next / near; near = next; };
+  const middle = () => { const all = [...fingers.values()]; return { n: all.length, x: all.reduce((s, f) => s + f.x, 0) / all.length, y: all.reduce((s, f) => s + f.y, 0) / all.length, far: all.length > 1 ? Math.hypot(all[0].x - all[1].x, all[0].y - all[1].y) : 0 }; };
+  stage.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, from: e.clientY }); last = middle(); });
+  stage.addEventListener('pointermove', (e) => {
+    const finger = fingers.get(e.pointerId);
+    if (!finger) return;
+    Object.assign(finger, { x: e.clientX, y: e.clientY, moved: finger.moved || Math.abs(e.clientY - finger.from) > 6 });
+    const now = middle();
+    if (now.far && last.far) zoom(now.far / last.far, now);
+    if (near > 1) x += now.x - last.x;
+    y += now.y - last.y;
+    if (near > 1) hold();
+    last = now;
+    put();
+  });
+  for (const type of ['pointerup', 'pointercancel']) stage.addEventListener(type, (e) => {
+    const finger = fingers.get(e.pointerId);
+    if (!fingers.delete(e.pointerId)) return;
+    if (fingers.size) { last = middle(); return; }
+    if (near === 1 && Math.abs(y) > 110) return stage.remove();
+    if (type === 'pointerup' && !finger.moved) {
+      if (e.pointerType === 'mouse' && e.target !== image) return stage.remove();
+      if (Date.now() - tap < 300) { zoom(near > 1 ? 1 / near : 2.5, finger); tap = 0; } else tap = Date.now();
+    }
+    if (near === 1) [x, y] = [0, 0]; else hold();
+    put(true);
+  });
+  stage.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY / 300), { x: e.clientX, y: e.clientY }); if (near === 1) [x, y] = [0, 0]; else hold(); put(); }, { passive: false });
+}
+const dispatch = (sub, m) => (m.packed ? client.sendPhoto(sub, m.packed, m.content.text, m.id, m.content.to) : client.send(sub, m.content.text, m.id, m.content.to));
+
 // --- a conversation
 function chatView(sub) {
   const talk = h('div', { className: 'scroll dots talk', id: 'talk' });
@@ -685,12 +768,15 @@ function chatView(sub) {
   const input = h('textarea', { className: 'field', rows: 1, placeholder: 'Message', maxLength: 4000, 'aria-label': 'Message' });
   const sendIt = h('button', { type: 'button', className: 'send', disabled: true, 'aria-label': 'Send', onclick: () => write() }, icon('M12 19V5', 'M5.5 11.5 12 5l6.5 6.5'));
   const answering = h('div', { className: 'answering dots', hidden: true });      // a tab on top of the field, as in the global chat
-  const foot = h('div', { className: 'foot' }, answering, h('div', { className: 'write' }, input, sendIt));
+  const attached = h('div', { className: 'answering dots', hidden: true });      // the photo that is about to go
+  const chosen = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => { attach(chosen.files[0]); chosen.value = ''; } });
+  const clip = h('button', { type: 'button', className: 'btn icon clip', 'aria-label': 'Add a photo', onclick: () => chosen.click() }, icon('M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6'));
+  const foot = h('div', { className: 'foot' }, answering, attached, h('div', { className: 'write' }, clip, chosen, input, sendIt));
   const shut = h('p', { className: 'shut', hidden: true });
   const below = h('i', { className: 'num', hidden: true });
   const down = h('button', { type: 'button', className: 'down', hidden: true, 'aria-label': 'Go to the last message', onclick: () => talk.scrollTo({ top: talk.scrollHeight, behavior: 'smooth' }) }, icon('M12 5v14', 'M5.5 12.5 12 19l6.5-6.5'), below);
   // `quotes`: messages that others answer and are further back than what was brought. `fresh`: how many came while looking up.
-  const here = { sub, who: null, messages: [], more: false, newFrom: null, to: null, quotes: new Map(), fresh: 0, picked: new Map() };
+  const here = { sub, who: null, messages: [], more: false, newFrom: null, to: null, quotes: new Map(), fresh: 0, picked: new Map(), photo: null, shy: false };
   state.chat = here;
   // What was not sent yet outlives this screen.
   const waiting = () => state.waiting.get(sub) ?? [];
@@ -762,14 +848,17 @@ function chatView(sub) {
       if (m.id === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
       if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing'));
       const [own, next] = [m.from === mine, all[i + 1]];
-      const bubble = () => h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? linked(m.content.text) : gist(m));
+      const photo = m.content?.type === 'photo' && photoOf(m);
+      const bubble = () => (photo ? h('div', { className: 'bubble photo', tabIndex: 0 }, photo.show(here.shy && !own), m.content.text && h('div', {}, linked(m.content.text)))
+        : h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? linked(m.content.text) : gist(m)));
       const { to } = m.content ?? {};
       if (to) parts.push(quote(quoted(to), () => show(to), own ? 'mine' : ''));
       parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, 'data-id': m.id, hue: own ? here.hue : undefined },
         m.deleted ? h('div', { className: 'bubble gone' }, gist(m))
           : holdable(bubble(), () => real([
             m.seq && !foot.hidden && item('Reply', () => answer(m)),
-            item('Copy', () => navigator.clipboard.writeText(m.content.text)),
+            photo?.bytes && item('Save', () => savePhoto(photo, m)),
+            m.content.text && item('Copy', () => navigator.clipboard.writeText(m.content.text)),
             own && m.seq && item('Delete', () => ask('Delete this message?', `It will be deleted for you and ${nameOf(here.who)}.`, 'Delete', async () => { await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger' }),
           ]), () => canReact(m) && strip(m))), !m.deleted && chips(m, own));
       if (m.failed) {
@@ -804,14 +893,16 @@ function chatView(sub) {
     const now = () => inChat(sub) ?? here;
     m.failed = false;
     now().paint();
-    try { await client.send(sub, m.content.text, m.id, m.content.to); localStorage.setItem('sent', Number(localStorage.getItem('sent') ?? 0) + 1); } catch (error) { m.failed = true; m.reason = /connection/i.test(error.message) ? null : plain(error); }
+    try { await dispatch(sub, m); localStorage.setItem('sent', Number(localStorage.getItem('sent') ?? 0) + 1); } catch (error) { m.failed = true; m.reason = /connection/i.test(error.message) ? null : plain(error); }
     await now().update(now() !== here).catch(() => now().paint());
     refreshList();
   }
   function write() {
     const text = input.value.trim();
-    if (!text) return;
-    const m = { id: toB64(random(16)), from: client.me.sub, when: Date.now(), content: { type: 'text', text, ...(here.to && { to: here.to.id }) } };
+    const { photo } = here;
+    if (!text && !photo?.packed) return;
+    const m = { id: toB64(random(16)), from: client.me.sub, when: Date.now(), content: { ...(photo ? { type: 'photo', ...photo.packed.said } : { type: 'text' }), text, ...(here.to && { to: here.to.id }) }, packed: photo?.packed };
+    if (photo) { photoOf(m).have(photo.bytes); attach(null); }
     input.value = '';
     grow();
     answer(null);
@@ -820,9 +911,28 @@ function chatView(sub) {
     state.waiting.set(sub, [...waiting(), m]);
     deliver(m);
   }
+  // A photo, made smaller and with nothing on it but the picture, waits on top of the field for its words, or to be taken back.
+  async function attach(file) {
+    const photo = here.photo = file ? {} : null;
+    attached.hidden = !photo;
+    const thumb = h('img', { alt: '' });
+    fill(attached, photo && h('div', {}, thumb, h('button', { type: 'button', className: 'close', 'aria-label': 'Remove photo', onclick: () => attach(null) }, icon('M6 6l12 12', 'M18 6 6 18'))));
+    grow();
+    if (!photo) return;
+    try {
+      photo.bytes = await shrink(file);
+      thumb.src = URL.createObjectURL(new Blob([photo.bytes], { type: 'image/jpeg' }));
+      photo.packed = await pack(photo.bytes);
+    } catch (error) { if (here.photo === photo) { attach(null); tell('That didn’t work', /can’t be opened|too large/.test(error.message) ? error.message : 'This photo can’t be opened.'); } return; }
+    if (here.photo !== photo) return;
+    grow();
+    if (matchMedia('(pointer: fine)').matches) input.focus();
+  }
+  const pictureIn = (data) => [...(data?.files ?? [])].find((f) => f.type.startsWith('image/'));
+  input.addEventListener('paste', (e) => { const file = pictureIn(e.clipboardData); if (file) { e.preventDefault(); attach(file); } });
   let keeping;
   const keep = () => { client.keepDraft(sub, { text: input.value.trim() && input.value, to: here.to?.id }); clearTimeout(keeping); keeping = setTimeout(() => client.saveDrafts().catch(() => {}), 200); };
-  const grow = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`; sendIt.disabled = !input.value.trim(); };
+  const grow = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`; sendIt.disabled = here.photo ? !here.photo.packed : !input.value.trim(); };
   input.addEventListener('input', () => { grow(); keep(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && here.to) { e.preventDefault(); answer(null); }
@@ -859,7 +969,7 @@ function chatView(sub) {
       const why = stranger ? `Let ${nameOf(who)} message you?` : client.me.status !== 'in' ? 'You can’t send messages any more' : past.blocked ? `You blocked ${nameOf(who)}` : who.person.gone ? `${nameOf(who)} left RemiTalk` : null;
       fill(shut, why, stranger && h('span', { className: 'two-buttons' }, button('Block', () => ask(`Block ${nameOf(who)}?`, 'You won’t get their messages, and they won’t know.', 'Block', async () => { await client.block(sub, true); await refreshList(); go({ name: 'list' }); }), { className: 'btn danger' }),
         button('Accept', act(async () => { await client.letIn(sub); await load(); refreshList(); }))), past.blocked && client.me.status === 'in' && button('Unblock', act(async () => { await client.block(sub, false); await load(); refreshList(); })));
-      [foot.hidden, shut.hidden] = [!!why, !why];
+      [foot.hidden, shut.hidden, here.shy] = [!!why, !why, !!stranger];
       await update(false, past);
       seen();
     } catch (error) { talk.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))); }
@@ -889,6 +999,7 @@ function chatView(sub) {
   const retry = () => waiting().filter((m) => m.failed).forEach((m) => deliver(m));
   Object.assign(here, { paint, update, load, seen, heard, retry });
   const view = win(h('header', { className: 'bar back chat' }, back(history.state?.under?.startsWith('strangers') ? { name: 'strangers' } : undefined), head), talk, h('div', { className: 'float' }, down), foot, shut);
+  for (const type of ['dragover', 'drop']) view.addEventListener(type, (e) => { e.preventDefault(); if (type === 'drop' && !foot.hidden && pictureIn(e.dataTransfer)) attach(pictureIn(e.dataTransfer)); });
   view.addEventListener('shown', () => { load().then(resume); if (matchMedia('(pointer: fine)').matches) input.focus(); });
   return view;
 }
@@ -916,7 +1027,7 @@ client.addEventListener('line', async ({ detail }) => {
   const chat = state.view.name === 'chat' && state.chat;
   if (chat) { await chat.load(); chat.retry(); }
   // And what was left waiting in other conversations.
-  for (const [sub, all] of state.waiting) if (sub !== chat?.sub) for (const m of all) if (m.failed) client.send(sub, m.content.text, m.id, m.content.to).then(() => { state.waiting.set(sub, state.waiting.get(sub).filter((x) => x !== m)); refreshList(); }, () => {});
+  for (const [sub, all] of state.waiting) if (sub !== chat?.sub) for (const m of all) if (m.failed) dispatch(sub, m).then(() => { state.waiting.set(sub, state.waiting.get(sub).filter((x) => x !== m)); refreshList(); }, () => {});
 });
 // The server sends pushes only to devices that are not being looked at.
 const looking = () => client.watching(!document.hidden).catch(() => {});

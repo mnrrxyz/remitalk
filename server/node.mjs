@@ -5,7 +5,7 @@ import { Hub, LONGEST } from './hub.js';
 
 export function makeSql(file = ':memory:') {
   const db = new DatabaseSync(file);
-  return { db, exec: (query, ...values) => (/^\s*(SELECT|(DELETE|UPDATE|INSERT).*RETURNING)/is.test(query) ? db.prepare(query).all(...values) : (db.prepare(query).run(...values), [])) };
+  return { db, exec: (query, ...given) => { const values = given.map((v) => (v instanceof ArrayBuffer ? new Uint8Array(v) : v)); return (/^\s*(SELECT|(DELETE|UPDATE|INSERT).*RETURNING)/is.test(query) ? db.prepare(query).all(...values) : (db.prepare(query).run(...values), [])); } };
 }
 
 export function attach(server, { sql, env, origins }) {
@@ -21,6 +21,7 @@ export function attach(server, { sql, env, origins }) {
     };
     const socket = { send: (text) => frame(1, Buffer.from(text)), close: () => { frame(8, Buffer.alloc(0)); stream.end(); } };
     let buffer = Buffer.alloc(0);
+    let pieces = [];      // browsers send what is long in several
     let queue = Promise.resolve();
     hub.open(socket);
     stream.on('data', (chunk) => {
@@ -29,13 +30,20 @@ export function attach(server, { sql, env, origins }) {
         if (buffer.length < 6) return;
         let [size, at] = [buffer[1] & 127, 2];
         if (size === 126) { size = buffer.readUInt16BE(2); at = 4; } else if (size === 127) { if (buffer.length < 10) return; size = Number(buffer.readBigUInt64BE(2)); at = 10; }
-        if (size > LONGEST || !(buffer[1] & 128) || !(buffer[0] & 128)) return stream.destroy();   // too big, unmasked or in pieces
+        if (size > LONGEST || !(buffer[1] & 128)) return stream.destroy();   // too big or unmasked
         if (buffer.length < at + 4 + size) return;
         const mask = buffer.subarray(at, at + 4);
         const data = Buffer.from(buffer.subarray(at + 4, at + 4 + size).map((byte, i) => byte ^ mask[i & 3]));
-        const op = buffer[0] & 15;
+        const [op, last] = [buffer[0] & 15, buffer[0] & 128];
         buffer = buffer.subarray(at + 4 + size);
-        if (op === 1) queue = queue.then(() => hub.receive(socket, data.toString()));   // one at a time, in order
+        if (op < 2) {
+          pieces.push(data);
+          if (pieces.reduce((sum, p) => sum + p.length, 0) > LONGEST) return stream.destroy();
+          if (!last) continue;
+          const text = Buffer.concat(pieces).toString();
+          pieces = [];
+          queue = queue.then(() => hub.receive(socket, text));   // one at a time, in order
+        }
         else if (op === 9) frame(10, data);
         else if (op === 8) return socket.close();
       }

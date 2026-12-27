@@ -38,7 +38,8 @@ held to that before anything else. [test/rule.test.mjs](test/rule.test.mjs) chec
   ([vault.js](vault.js)).
 
 **What the server keeps.** Who is here, with their public RemiliaNET profile and their last login; how many devices each has; and boxes, by how
-many messages each holds and their size in steps of 512 bytes. Notices are empty, so Apple and Google learn only that
+many messages each holds and their size in steps of 512 bytes. Photos, in locked parts of 96 KB, with nothing that says who sent them, when, or with
+which message they go. Notices are empty, so Apple and Google learn only that
 something arrived.
 
 **What the rule does not cover.**
@@ -51,6 +52,8 @@ something arrived.
   server and is also a member knows the box they share with each person, can tell that person's line by it, and then the box that
   two lines have in common is the one those two share. The address of a notice says the same to them. Nobody outside can check
   which version the server is running. Reading would still not be possible.
+- While a photo goes or comes, the server can tell that it is one, because of what it weighs, and on which of its nameless lines. With
+  words it cannot tell a message from a reaction.
 - Friends and pokes go straight from the browser to RemiliaNET, with the session from the login, which stays on the device until one
   logs out ([friends.js](friends.js)). RemiTalk's server has no part in that. Everyone here holds the proof that came with that login,
   and whoever knows how can end the session with it. They cannot use it, read anything or act as someone else: friends and pokes ask to
@@ -99,6 +102,10 @@ database. Until that person starts over, they could also pass for any of that pe
   here, and not only about the people they talk to.
 - A reaction is a message that names another one, and it is seen on that one. Only a few emojis count, whatever the other side sends.
   It rings nowhere, and the server cannot tell it from any other message ([order.js](order.js)).
+- A photo is drawn again before it goes, smaller, and then everything in the file that is not the picture is taken off: the place, the date,
+  the phone, small copies, whatever is stuck at the end. It is locked with a key of its own, which goes inside the message with a hash of
+  the photo, so not even whoever sent it can put another one in its place. Deleting the message deletes it from the server
+  ([photos.js](photos.js)).
 - What a person blocked or muted, how far they read, what their devices are and the last day each was used goes in locked notes to their
   own devices. Two devices can write at once without losing anything. It is the day and not the hour, written once a day.
 - A push address is kept locked, with a code that only the two people can work out. Whoever writes sends the code along; the
@@ -144,6 +151,7 @@ people in, and `http://mengana.localhost:3000`.
 | `line.js`, `permits.js` | A connection to the server, and how to use one without a name |
 | `proof.js`, `keys.js`, `vault.js`, `bytes.js` | Whose key it is, messages, the vault |
 | `order.js`, `bells.js` | The order and time of messages, notices |
+| `photos.js` | What is taken off a photo, and how it is locked |
 | `friends.js` | Friends and pokes on RemiliaNET |
 | `callback.html`, `callback.js` | Where RemiliaNET sends people back |
 | `brand/` | RemiliaNET's login button, from its [login kit](https://docs.remilia.net/brand/login-button), unchanged. The typeface is under the SIL Open Font License |
