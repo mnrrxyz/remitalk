@@ -225,20 +225,38 @@ function list() {
       : h('div', { className: 'empty' }, 'No messages yet', button('New message', () => go({ name: 'find' })))));
 }
 // --- notifications. The push arrives empty, so Apple and Google learn only that something arrived.
+// Three things can happen. Never asked: the phone asks. Allowed: it is turned on and off here, and the phone does not ask again.
+// Refused, or turned off in the phone's settings: no page can ask again, and it is only allowed there.
 const notices = {
   possible: 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window,
   async held() { return (await navigator.serviceWorker.ready).pushManager.getSubscription(); },
   async on() { return this.possible && Notification.permission === 'granted' && !!(await this.held()); },
+  // Whether this person wants them here, which is not the same as whether they work.
+  get wanted() { return !!localStorage.getItem('notices'); },
   async start() {
-    if (await Notification.requestPermission() !== 'granted') throw new Error('Allow notifications for RemiTalk in this device’s settings.');
+    const blocked = Notification.permission === 'denied';
+    localStorage.setItem('notices', 'on');
+    const answer = await Notification.requestPermission();
+    if (blocked && answer === 'denied') return tell('Notifications are blocked', whereToAllow);
+    if (answer !== 'granted') return localStorage.removeItem('notices');      // they have just said no
+    await this.subscribe();
+  },
+  async subscribe() {
     const worker = await navigator.serviceWorker.ready;
     const { endpoint } = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64(config.PUSH_PUBLIC_KEY) });
     await client.notify(endpoint);
   },
-  async stop() { await (await this.held())?.unsubscribe(); await client.notify(null); },
-  // The address can change by itself. Every time the app opens, today's is left where it goes.
-  async refresh() { if (await this.on()) await client.notify((await this.held()).endpoint); },
+  async stop() { localStorage.removeItem('notices'); await (await this.held())?.unsubscribe(); await client.notify(null); },
+  // The address can change by itself, iPhone sometimes loses it, and it may have just been allowed in the phone's settings. So
+  // every time one comes to the app, today's is left where it goes.
+  async refresh() {
+    if (!this.possible || Notification.permission !== 'granted') return;
+    const held = await this.held();
+    if (held) localStorage.setItem('notices', 'on');
+    if (held) await client.notify(held.endpoint); else if (this.wanted) await this.subscribe();
+  },
 };
+const whereToAllow = isApplePhone ? 'Open Settings, then Notifications, then RemiTalk, and allow them.' : installed ? 'Allow them for RemiTalk in this device’s settings.' : 'Allow them for this site in your browser’s settings.';
 
 // Not with the first message: after a few of them, or the next day.
 function timeToRemind() {
@@ -318,8 +336,10 @@ const views = {
 
   settings() {
     const end = Object.fromEntries(['requests', 'devices', 'backup', 'blocked'].map((name) => [name, h('span', { className: 'now' })]));
-    const bell = line('Notifications', { end: h('i', { className: 'switch' }), run: act(async () => { await (bell.ariaChecked === 'true' ? notices.stop() : notices.start()); await ring(); }) });
-    const ring = async () => { bell.ariaChecked = String(await notices.on()); };
+    // It moves at once, and goes back if it could not be done.
+    const flip = async () => { const on = bell.ariaChecked !== 'true'; bell.ariaChecked = String(on); try { await (on ? notices.start() : notices.stop()); } finally { await state.ring(); } };
+    const bell = line('Notifications', { end: h('i', { className: 'switch' }, h('i')), run: act(flip) });
+    state.ring = async () => { bell.ariaChecked = String(await notices.on()); };
     bell.role = 'switch';
     bell.ariaChecked = 'false';
     let saved;
@@ -337,7 +357,7 @@ const views = {
         line('Delete account', { look: 'danger', run: () => ask('Delete your account?', 'This can’t be undone. The people you wrote to will still have those chats.', 'Delete', async () => { await client.leave(); state.view = { name: 'list' }; show(); }) })));
     const say = (where, what) => what().then((text) => where.replaceChildren(text), () => {});
     if (client.me.owner) say(end.requests, async () => String((await client.ask('requests')).filter((r) => r.status === 'asked').length || ''));
-    if (notices.possible) ring().catch(() => {});
+    if (notices.possible) state.ring().catch(() => {});
     say(end.devices, async () => String((await client.devices()).length));
     say(end.backup, async () => ((saved = (await client.ways()).includes('backup')) ? 'Saved' : 'None'));
     say(end.blocked, async () => String((await client.blocked()).length || 'None'));
@@ -570,7 +590,9 @@ addEventListener('visibilitychange', () => {
   looking();
   if (document.hidden) return;
   inChat(state.view.with)?.seen();
-  if (client.account) checkName();
+  if (!client.account) return;
+  checkName();
+  notices.refresh().catch(() => {}).then(() => state.ring?.()).catch(() => {});
 });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

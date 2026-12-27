@@ -44,7 +44,7 @@ async function person(handle, { context, keys = true } = {}) {
     await js(`${found}.click()`);
   };
   // A line of Settings, by how it starts. `now` is what it says at the end.
-  const line = (label, now = '') => { const found = `[...document.querySelectorAll('.opt')].find((o) => o.firstChild.textContent.startsWith(${JSON.stringify(label)}) && o.lastChild.textContent.includes(${JSON.stringify(now)}))`; return until(`!!${found}`, `the line ${label} ${now}`).then(() => js(`${found}.click()`)); };
+  const line = (label, now = '') => { const found = `[...document.querySelectorAll('.opt')].find((o) => !o.disabled && o.firstChild.textContent.startsWith(${JSON.stringify(label)}) && o.lastChild.textContent.includes(${JSON.stringify(now)}))`; return until(`!!${found}`, `the line ${label} ${now}`).then(() => js(`${found}.click()`)); };
   // A question on top of everything: what it asks, and what is answered.
   const answer = async (question, action, picture) => { await until(`document.querySelector('dialog[open] h2')?.textContent === ${JSON.stringify(question)}`, question); if (picture) { await js('document.activeElement.blur()'); await shot(picture); } await tap(action); await until(`!document.querySelector('dialog')`, `${question} goes away`); };
   const type = (words) => js(`(() => { const f = document.querySelector('textarea.field') ?? document.querySelector('input.field'); f.value = ${JSON.stringify(words)}; f.dispatchEvent(new Event('input')); })()`);
@@ -232,7 +232,6 @@ try {
   await fulano.tap('Settings');
   await fulano.until(`[...document.querySelectorAll('.now')].filter((n) => n.textContent).length === 3`, 'how things are');      // nobody is asking to get in
   await fulano.shot('12-settings');
-  if (process.env.SHOTS) { await fulano.js(`document.querySelector('[role=switch]').ariaChecked = 'true'`); await fulano.shot('12z-switch-on'); await fulano.js(`document.querySelector('[role=switch]').ariaChecked = 'false'`); }
   await fulano.line('Devices', '2');
   await fulano.sees('Last active today');
   await fulano.sees('This device');
@@ -274,6 +273,46 @@ try {
     }
   }
   assert.ok(await fulano.js('history.length') <= deep + 1);
+  // Notifications, with a stand-in for the phone: what it answers when asked, and what it holds.
+  const phone = `(() => { let held = sessionStorage.held ? { endpoint: sessionStorage.held } : null; let asked = 0; const says = () => sessionStorage.permission ?? 'default';
+    window.phone = { asked: () => asked, lose: () => { held = null; delete sessionStorage.held; }, says: (p) => { sessionStorage.permission = p; } };
+    Object.defineProperty(Notification, 'permission', { get: says }); Notification.requestPermission = async () => { asked++; if (says() === 'default') sessionStorage.permission = sessionStorage.answer; return says(); };
+    PushManager.prototype.getSubscription = async () => held && { ...held, unsubscribe: async () => window.phone.lose() };
+    PushManager.prototype.subscribe = async () => { if (says() !== 'granted') throw new Error('no'); sessionStorage.held = 'https://web.push.apple.com/' + Math.random(); held = { endpoint: sessionStorage.held }; return held; }; })()`;
+  await fulano.call('Page.addScriptToEvaluateOnNewDocument', { source: phone });
+  const settings = async () => { await fulano.visit(); await fulano.tap('Settings'); await fulano.sees('Delete account'); };
+  const is = (on) => fulano.until(`document.querySelector('[role=switch]')?.ariaChecked === '${on}'`, `notifications ${on ? 'on' : 'off'}`);
+  const comeBack = () => fulano.js(`document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))`);
+  // The knob is as far from the edge on every side.
+  const gaps = async () => { await wait(250); return fulano.js(`(() => { const [s, k] = ['.switch', '.switch i'].map((q) => document.querySelector(q).getBoundingClientRect()); return [k.left - s.left, k.top - s.top, s.bottom - k.bottom, s.right - k.right].map((n) => Math.round(n * 100) / 100); })()`); };
+  await settings();
+  await is(false);
+  assert.deepEqual(await gaps(), [3, 3, 3, 21]);
+  await fulano.js(`sessionStorage.answer = 'denied'`);
+  await fulano.line('Notifications');
+  await is(false);
+  assert.equal(await fulano.js(`!!document.querySelector('dialog')`), false);      // they have just said no: nothing to add
+  await fulano.line('Notifications');
+  await fulano.answer('Notifications are blocked', 'OK', '12k-blocked');
+  await is(false);
+  await fulano.js(`phone.says('granted')`);      // in the phone's settings
+  await comeBack();
+  await is(true);
+  assert.deepEqual(await gaps(), [21, 3, 3, 3]);
+  await fulano.shot('12z-switch-on');
+  const asked = await fulano.js('phone.asked()');
+  for (const on of [false, true]) { await fulano.line('Notifications'); await is(on); }      // from here on, without asking anyone
+  assert.equal(await fulano.js('phone.asked()'), asked + 1);
+  await fulano.js('phone.lose()');      // iPhone loses it
+  await settings();
+  await is(true);
+  await fulano.line('Notifications');
+  await is(false);
+  await settings();
+  await is(false);      // it does not come back by itself
+  await fulano.js(`phone.says('default')`);
+  step('notifications turn on and off here, say where to allow them when they are blocked, and come back by themselves');
+
   // Everything that cannot be undone asks first, and leaving the screen takes the question away.
   for (const [name, question] of [['Backup key', 'Replace your backup key?'], ['Export chats', 'Export all your chats?'], ['Log out', 'Log out?'], ['Delete account', 'Delete your account?']]) {
     await fulano.line(name);
