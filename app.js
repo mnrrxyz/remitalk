@@ -13,7 +13,7 @@ const browser = [['Edg', 'Edge'], ['Firefox', 'Firefox'], ['FxiOS', 'Firefox'], 
 
 const client = new Client({ config, store, origin: location.origin, deviceName: installed ? `${system}, RemiTalk app` : `${browser} on ${system}` });
 const root = document.querySelector('#app');
-const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', 'backup'] };
+const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', 'backup'], waiting: new Map() };
 
 // The part of the page that can be seen. With the keyboard up, iPhone keeps the page as tall as before and pushes it out of
 // sight; so the app is made as tall as what is left, and put where it can be seen.
@@ -46,6 +46,12 @@ const button = (text, onclick, more = {}) => h('button', { type: 'button', class
 // RemiliaNET's own button, as its guide asks: docs.remilia.net/brand/login-button. The label and the mark stay as shipped.
 const loginButton = (onclick, size = 'remilia-login--block remilia-login--logo-center') => h('button', { type: 'button', className: `remilia-login remilia-login--spin ${size}`, onclick },
   h('img', { className: 'remilia-login__mark', src: '/brand/mark/remilianet-mark.svg', alt: '' }), h('span', { className: 'remilia-login__label' }, 'Log in with RemiliaNET'));
+function icon(...paths) {
+  const [svg, ...lines] = ['svg', ...paths].map((d, i) => { const e = document.createElementNS('http://www.w3.org/2000/svg', i ? 'path' : 'svg'); e.setAttribute(i ? 'd' : 'viewBox', i ? d : '0 0 24 24'); return e; });
+  svg.append(...lines);
+  svg.setAttribute('aria-hidden', 'true');
+  return svg;
+}
 const title = (chinese, english) => h('h1', {}, h('i', { lang: 'zh' }, chinese), ` ${english}`);
 const back = (to) => button('‹', (event) => { event.currentTarget.disabled = true; up(to ?? { name: 'list' }); }, { className: 'btn icon', 'aria-label': 'Back' });
 const top = (chinese, english, ...end) => h('header', { className: 'bar' }, title(chinese, english), end.length > 0 && h('span', { className: 'end' }, end));
@@ -101,12 +107,34 @@ function save(name, text) {
 }
 
 const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-const day = (at) => new Date(at).toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' });
+const daysAgo = (at) => Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+const written = (at, how) => new Date(at).toLocaleDateString('en', how);
+function day(at) {
+  const days = daysAgo(at);
+  if (days < 7) return days < 1 ? 'Today' : days === 1 ? 'Yesterday' : written(at, { weekday: 'long' });
+  return written(at, { month: 'long', day: 'numeric', ...(new Date(at).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+}
 function when(at) {
-  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
-  return days === 0 ? clock(at) : days < 7 ? new Date(at).toLocaleDateString('en', { weekday: 'short' }) : new Date(at).toLocaleDateString('en', { month: 'numeric', day: 'numeric' });
+  const days = daysAgo(at);
+  return days < 1 ? clock(at) : days === 1 ? 'Yesterday' : days < 7 ? written(at, { weekday: 'short' }) : written(at, { month: 'numeric', day: 'numeric' });
 }
 const gist = (m) => (m.deleted ? 'Message deleted' : m.content.type === 'text' ? m.content.text : 'Update RemiTalk to see this message');
+
+// The addresses in a text can be tapped. Only what is one beyond doubt, and never as HTML.
+function linked(text) {
+  const parts = [];
+  let from = 0;
+  for (const { 0: found, index } of text.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"]+/gi)) {
+    let address = found;
+    // What closes the sentence is not part of it: a full stop, or a bracket that was opened before.
+    while (/[.,;:!?'’”)\]}…]$/.test(address) && !(address.endsWith(')') && address.split('(').length >= address.split(')').length)) address = address.slice(0, -1);
+    let url;
+    try { url = new URL(/^www\./i.test(address) ? `https://${address}` : address); } catch { continue; }
+    parts.push(text.slice(from, index), h('a', { href: url.href, target: '_blank', rel: 'noopener noreferrer' }, address));
+    from = index + address.length;
+  }
+  return [...parts, text.slice(from)].filter(Boolean);
+}
 
 // --- getting in
 function alone(...children) { screenIs('alone'); root.replaceChildren(win(...children)); }
@@ -178,7 +206,7 @@ async function show() {
   let where;
   try { where = await client.where(); } catch { where = 'login'; }
   if (where === 'login' && isApplePhone && !installed && !state.inBrowser) return doors.install();
-  if (where !== 'ready') return doors[where]();
+  if (where !== 'ready') { state.waiting.clear(); return doors[where](); }
   [state.chats, state.ways] = await Promise.all([client.chats(), client.ways()]);
   bringPictures();
   notices.refresh().catch(() => {});
@@ -201,6 +229,11 @@ function draw() {
 }
 const offline = () => h('p', { className: 'offline', hidden: state.up, role: 'status' }, 'Connecting…');
 
+// What is left half written comes first, unless it is on the screen.
+function preview(c) {
+  const draft = state.view.with !== c.with && client.drafts?.get(c.with);
+  return draft ? [h('b', {}, 'Draft: '), draft.text] : `${c.last.from === client.me.sub ? 'You: ' : ''}${gist(c.last)}`;
+}
 function list() {
   const { chats, view } = state;
   const remind = chats.length > 0 && !state.ways.includes('backup') && timeToRemind();
@@ -221,7 +254,7 @@ function list() {
     h('div', { className: 'scroll dots', id: 'chats' }, chats.length ? chats.map((c) => h('button', {
       type: 'button', className: `row ${c.unread ? 'unread' : ''} ${view.with === c.with ? 'open' : ''}`, onclick: () => go({ name: 'chat', with: c.with }),
     }, face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, c.last.when ? when(c.last.when) : ''),
-    h('span', { className: 'last' }, h('span', {}, `${c.last.from === client.me.sub ? 'You: ' : ''}${gist(c.last)}`), c.unread > 0 && h('i', { className: 'num' }, String(c.unread)))))
+    h('span', { className: 'last' }, h('span', {}, preview(c)), c.unread > 0 && h('i', { className: 'num' }, String(c.unread)))))
       : h('div', { className: 'empty' }, 'No messages yet', button('New message', () => go({ name: 'find' })))));
 }
 // --- notifications. The push arrives empty, so Apple and Google learn only that something arrived.
@@ -440,7 +473,7 @@ function holdable(bubble, items) {
   let from;
   const stop = () => clearTimeout(timer);
   bubble.addEventListener('contextmenu', (e) => {
-    if (getSelection().toString() && e.pointerType === 'mouse') return;      // with text selected, the browser's own menu
+    if (e.pointerType === 'mouse' && (getSelection().toString() || e.target.closest('a'))) return;      // on a text that is selected, or an address, the browser's own menu
     e.preventDefault();
     stop();
     if (!bubble.classList.contains('held')) openMenu(bubble, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : bubble.getBoundingClientRect(), items(), e.pointerType === 'touch');
@@ -462,17 +495,51 @@ function chatView(sub) {
   const talk = h('div', { className: 'scroll dots talk', id: 'talk' });
   const head = h('button', { type: 'button', className: 'who', onclick: () => go({ name: 'profile', with: sub }) });
   const input = h('textarea', { className: 'field', rows: 1, placeholder: 'Message', maxLength: 4000, 'aria-label': 'Message' });
-  const sendIt = button('Send', () => write());
-  const foot = h('div', { className: 'write' }, input, sendIt);
+  const sendIt = h('button', { type: 'button', className: 'send', disabled: true, 'aria-label': 'Send', onclick: () => write() }, icon('M12 19V5', 'M5.5 11.5 12 5l6.5 6.5'));
+  const answering = h('div', { className: 'answering', hidden: true });
+  const foot = h('div', { className: 'foot' }, answering, h('div', { className: 'write' }, input, sendIt));
   const shut = h('p', { className: 'shut', hidden: true });
-  const here = { sub, who: null, messages: [], waiting: [], more: false, newFrom: null };
+  const below = h('i', { className: 'num', hidden: true });
+  const down = h('button', { type: 'button', className: 'down', hidden: true, 'aria-label': 'Go to the last message', onclick: () => talk.scrollTo({ top: talk.scrollHeight, behavior: 'smooth' }) }, icon('M12 5v14', 'M5.5 12.5 12 19l6.5-6.5'), below);
+  // `quotes`: messages that others answer and are further back than what was brought. `fresh`: how many came while looking up.
+  const here = { sub, who: null, messages: [], more: false, newFrom: null, to: null, quotes: new Map(), fresh: 0 };
   state.chat = here;
+  // What was not sent yet outlives this screen.
+  const waiting = () => state.waiting.get(sub) ?? [];
+  const whose = (m) => (m.from === client.me.sub ? 'You' : nameOf(here.who));
+
+  // The message another one answers. It always says what that message says, and not what whoever answers says it said.
+  function quoted(id) {
+    let m = here.messages.find((x) => x.id === id) ?? here.quotes.get(id);
+    if (m === undefined) {
+      here.quotes.set(id, m = null);
+      client.message(sub, id).then((found) => { here.quotes.set(id, found ?? false); paint(true); }).catch(() => here.quotes.delete(id));
+    }
+    return m;
+  }
+  const quote = (m, more = {}) => h('button', { type: 'button', className: 'quote', hue: m?.from === client.me.sub ? here.hue : here.who?.profile?.hue ?? 0, ...more }, m && h('b', {}, whose(m)), h('span', {}, m ? gist(m) : m === false ? 'Message not available' : '…'));
+  async function show(id) {
+    if (!talk.querySelector(`[data-id="${id}"]`)) await update(true);      // it was brought to be quoted
+    const found = talk.querySelector(`[data-id="${id}"]`);
+    if (!found) return;
+    found.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    found.classList.remove('shown');
+    void found.offsetWidth;      // so that it starts again if it was already lit
+    found.classList.add('shown');
+  }
+  function answer(m) {
+    here.to = m;
+    answering.hidden = !m;
+    fill(answering, m && quote(m, { tabIndex: -1, onclick: () => show(m.id) }), m && h('button', { type: 'button', className: 'close', 'aria-label': 'Cancel reply', onclick: () => { answer(null); input.focus(); } }, icon('M6 6l12 12', 'M18 6 6 18')));
+    keep();
+    if (m) input.focus();
+  }
 
   function paint(stay) {
     closeMenu();
     const [height, at] = [talk.scrollHeight, talk.scrollTop];
     const [parts, mine] = [[], client.me.sub];
-    const all = [...here.messages, ...here.waiting];
+    const all = [...here.messages, ...waiting()];
     let previous;
     all.forEach((m, i) => {
       if (m.when && (!previous?.when || day(previous.when) !== day(m.when))) parts.push(h('div', { className: 'cut' }, day(m.when)));
@@ -480,21 +547,27 @@ function chatView(sub) {
       if (m.id === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
       if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing'));
       const [own, next] = [m.from === mine, all[i + 1]];
-      parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, hue: own ? here.hue : undefined },
+      const item = (text, onclick, more) => h('button', { type: 'button', role: 'menuitem', onclick: () => { closeMenu(); onclick(); }, ...more }, text);
+      const bubble = () => h('div', { className: 'bubble', tabIndex: 0 }, m.content.to && quote(quoted(m.content.to), { onclick: () => show(m.content.to) }), m.content.type === 'text' ? linked(m.content.text) : gist(m));
+      parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, 'data-id': m.id, hue: own ? here.hue : undefined },
         m.deleted ? h('div', { className: 'bubble gone' }, gist(m))
-          : holdable(h('div', { className: 'bubble', tabIndex: 0 }, gist(m)), () => real([
-            h('button', { type: 'button', role: 'menuitem', onclick: () => { navigator.clipboard.writeText(m.content.text); closeMenu(); } }, 'Copy'),
-            own && m.seq && h('button', { type: 'button', role: 'menuitem', className: 'danger', onclick: () => { closeMenu(); ask('Delete this message?', `It will be deleted for you and ${nameOf(here.who)}.`, 'Delete', async () => { await client.erase(sub, m.id); await update(true); refreshList(); }); } }, 'Delete'),
+          : holdable(bubble(), () => real([
+            m.seq && !foot.hidden && item('Reply', () => answer(m)),
+            item('Copy', () => navigator.clipboard.writeText(m.content.text)),
+            own && m.seq && item('Delete', () => ask('Delete this message?', `It will be deleted for you and ${nameOf(here.who)}.`, 'Delete', async () => { await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger' }),
           ]))));
       if (m.failed) {
         parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'Not sent · Retry')));
         if (m.reason) parts.push(h('div', { className: 'told wrong' }, m.reason));
-      } else if (m.when && (!next || next.from !== m.from || clock(next.when) !== clock(m.when))) parts.push(h('div', { className: `under ${own ? 'mine' : ''}` }, h('time', {}, clock(m.when))));
+      } else if (m.when && (!next || next.from !== m.from || !next.seq !== !m.seq || clock(next.when) !== clock(m.when))) {
+        // A little clock until it is sent, and then the time. If it is quick, as it almost always is, the clock is never seen.
+        parts.push(h('div', { className: `under ${own ? 'mine' : ''}` }, m.seq ? h('time', {}, clock(m.when)) : h('span', { className: 'sending', role: 'img', 'aria-label': 'Sending' }, icon('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18', 'M12 7v5l3 2'))));
+      }
       previous = m;
     });
     const last = previous?.theirKey;
     if (last && here.who?.person.keys.has(here.who.person.keyId) && last !== here.who.person.keyId && !here.who.person.gone) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)}’s safety code changed`));
-    if (here.who && !here.who.person.settled && !here.waiting.some((m) => m.failed) && !here.who.person.keys.has(here.who.person.keyId)) parts.push(h('div', { className: 'told' }, 'Waiting for RemiliaNET. Some messages may not show yet.'));
+    if (here.who && !here.who.person.settled && !waiting().some((m) => m.failed) && !here.who.person.keys.has(here.who.person.keyId)) parts.push(h('div', { className: 'told' }, 'Waiting for RemiliaNET. Some messages may not show yet.'));
     talk.replaceChildren(...parts);
     if (stay === 'top') talk.scrollTop = at + talk.scrollHeight - height;
     else if (stay && height - at - talk.clientHeight > 80) talk.scrollTop = at;
@@ -503,39 +576,59 @@ function chatView(sub) {
   // What the app has of this conversation now, in order. Whatever was waiting and arrived stops waiting.
   async function update(stay, past) {
     const { messages, more } = past ?? await client.history(sub);
-    Object.assign(here, { messages, more, waiting: here.waiting.filter((w) => !messages.some((m) => m.once === w.id)) });
+    Object.assign(here, { messages, more });
+    state.waiting.set(sub, waiting().filter((w) => !messages.some((m) => m.once === w.id)));
     paint(stay);
   }
+  // They may have left meanwhile and come back, and then this conversation is on another screen like this one.
   async function deliver(m) {
+    const now = () => inChat(sub) ?? here;
     m.failed = false;
-    paint();
-    try { await client.send(sub, m.content.text, m.id); localStorage.setItem('sent', Number(localStorage.getItem('sent') ?? 0) + 1); } catch (error) { m.failed = true; m.reason = /connection/i.test(error.message) ? null : plain(error); }
-    await update().catch(() => paint());
+    now().paint();
+    try { await client.send(sub, m.content.text, m.id, m.content.to); localStorage.setItem('sent', Number(localStorage.getItem('sent') ?? 0) + 1); } catch (error) { m.failed = true; m.reason = /connection/i.test(error.message) ? null : plain(error); }
+    await now().update(now() !== here).catch(() => now().paint());
     refreshList();
   }
   function write() {
     const text = input.value.trim();
     if (!text) return;
+    const m = { id: toB64(random(16)), from: client.me.sub, when: Date.now(), content: { type: 'text', text, ...(here.to && { to: here.to.id }) } };
     input.value = '';
     grow();
+    answer(null);
     input.focus();
     here.newFrom = null;
-    const m = { id: toB64(random(16)), from: client.me.sub, when: Date.now(), content: { type: 'text', text } };
-    here.waiting.push(m);
+    state.waiting.set(sub, [...waiting(), m]);
     deliver(m);
   }
-  const grow = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 3}px`; };
-  input.addEventListener('input', grow);
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); write(); } });
+  let keeping;
+  const keep = () => { client.keepDraft(sub, { text: input.value.trim() && input.value, to: here.to?.id }); clearTimeout(keeping); keeping = setTimeout(() => client.saveDrafts().catch(() => {}), 200); };
+  const grow = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 3}px`; sendIt.disabled = !input.value.trim(); };
+  input.addEventListener('input', () => { grow(); keep(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && here.to) { e.preventDefault(); answer(null); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); write(); }
+  });
 
   // When the keyboard comes and goes, whoever was reading the end keeps reading the end.
   let atEnd = true;
   let tall;
-  // If the keyboard has just taken its part, this is not someone scrolling: what is below handles it.
-  talk.addEventListener('scroll', () => { if (talk.clientHeight === tall) atEnd = talk.scrollHeight - talk.scrollTop - tall < 40; }, { passive: true });
+  function look() {
+    // If the keyboard has just taken its part, this is not someone scrolling: what is below handles it.
+    if (talk.clientHeight !== tall) return;
+    const left = talk.scrollHeight - talk.scrollTop - tall;
+    const arrived = !atEnd && left < 40;
+    atEnd = left < 40;
+    if (atEnd) here.fresh = 0;
+    if (arrived) seen();
+    down.hidden = left < 240 && !here.fresh;
+    below.hidden = !here.fresh;
+    below.textContent = here.fresh;
+  }
+  talk.addEventListener('scroll', look, { passive: true });
   new ResizeObserver(() => { tall = talk.clientHeight; if (atEnd) talk.scrollTop = talk.scrollHeight; }).observe(talk);
 
-  const seen = () => { if (here.messages.length && !document.hidden) client.seen(sub).then(refreshList, () => {}); };
+  const seen = () => { if (here.messages.length && !document.hidden && atEnd) client.seen(sub).then(refreshList, () => {}); };
   async function load() {
     try {
       const [who, past] = [await client.person(sub), await client.history(sub)];
@@ -550,14 +643,32 @@ function chatView(sub) {
       seen();
     } catch (error) { talk.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))); }
   }
+  // What was left half written the last time.
+  async function resume() {
+    const draft = client.drafts?.get(sub);
+    if (!draft || input.value) return;
+    input.value = draft.text;
+    grow();
+    const to = draft.to && await client.message(sub, draft.to).catch(() => null);
+    if (to && !to.deleted && !here.to) answer(to);
+  }
   talk.addEventListener('scroll', async () => {
     if (talk.scrollTop > 60 || !here.more) return;
     here.more = false;
     await update('top', await client.older(sub));
   });
-  Object.assign(here, { paint, update, load, seen });
-  const view = win(h('header', { className: 'bar back chat' }, back(), head), offline(), talk, foot, shut);
-  view.addEventListener('shown', () => { load(); if (matchMedia('(pointer: fine)').matches) input.focus(); });
+  // Something came by itself.
+  async function heard(message) {
+    const [own, up] = [message.from === client.me.sub, !atEnd];
+    await update(message.deleted || !own);
+    if (up && !own && !message.deleted) here.fresh++;
+    look();
+    seen();
+  }
+  const retry = () => waiting().filter((m) => m.failed).forEach((m) => deliver(m));
+  Object.assign(here, { paint, update, load, seen, heard, retry });
+  const view = win(h('header', { className: 'bar back chat' }, back(), head), offline(), talk, h('div', { className: 'float' }, down), foot, shut);
+  view.addEventListener('shown', () => { load().then(resume); if (matchMedia('(pointer: fine)').matches) input.focus(); });
   return view;
 }
 
@@ -566,8 +677,7 @@ const inChat = (sub) => (state.view.name === 'chat' && state.chat?.sub === sub ?
 client.addEventListener('message', async ({ detail }) => {
   const chat = inChat(detail.with);
   if (!chat) return refreshList();
-  await chat.update(detail.message.deleted || detail.message.from !== client.me.sub);
-  chat.seen();
+  await chat.heard(detail.message);
 });
 client.addEventListener('seen', refreshList);
 client.addEventListener('key', ({ detail }) => { inChat(detail.with)?.load(); refreshList(); });
@@ -582,13 +692,15 @@ client.addEventListener('line', async ({ detail }) => {
   looking();
   await refreshList();
   const chat = state.view.name === 'chat' && state.chat;
-  if (chat) { await chat.load(); chat.waiting.filter((m) => m.failed).forEach((m) => client.send(chat.sub, m.content.text, m.id).then(() => chat.update(), () => {})); }
+  if (chat) { await chat.load(); chat.retry(); }
+  // And what was left waiting in other conversations.
+  for (const [sub, all] of state.waiting) if (sub !== chat?.sub) for (const m of all) if (m.failed) client.send(sub, m.content.text, m.id, m.content.to).then(() => { state.waiting.set(sub, state.waiting.get(sub).filter((x) => x !== m)); refreshList(); }, () => {});
 });
 // The server sends pushes only to devices that are not being looked at.
 const looking = () => client.watching(!document.hidden).catch(() => {});
 addEventListener('visibilitychange', () => {
   looking();
-  if (document.hidden) return;
+  if (document.hidden) return client.saveDrafts().catch(() => {});
   inChat(state.view.with)?.seen();
   if (!client.account) return;
   checkName();

@@ -182,6 +182,15 @@ given('nobody changes what they already said: all they do is delete it', async (
   assert.equal((await shown(a, b.me.sub)).at(-1), 'them: (deleted)');
 });
 
+given('an answer to something that is not a message is only a message', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const bad = ['"]*', '', 7, null, { a: 1 }, 'x'.repeat(5000)];
+  for (const [i, to] of bad.entries()) await put(b, a.me.sub, { text: `n${i}`, to, n: i + 1, k: i + 1 });
+  const { messages } = await a.history(b.me.sub);
+  assert.deepEqual(messages.map((m) => [m.content.text, 'to' in m.content]), bad.map((_, i) => [`n${i}`, false]));
+});
+
 // The most anyone can do is say that they had not seen what came after their own last message.
 given('nobody slips a message in before one of their own', async (w) => {
   const a = await w.join('fulano');

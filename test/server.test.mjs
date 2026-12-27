@@ -312,6 +312,42 @@ given('a retry does not send twice', async (w) => {
   assert.deepEqual(texts(await b.history(a.me.sub)), ['once']);
 });
 
+given('an answer says which message it answers, and that one is found however far back it is', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const { id } = await a.send(b.me.sub, 'the first one');
+  for (let i = 0; i < 130; i++) await a.send(b.me.sub, `number ${i}`);
+  await calm();
+  await b.send(a.me.sub, 'about that', undefined, id);
+  const phone = await elsewhere(w, b, 'mengana');
+  const last = (await phone.history(a.me.sub)).messages.at(-1);
+  assert.deepEqual([last.content.text, last.content.to], ['about that', id]);
+  assert.ok(!(await phone.history(a.me.sub)).messages.some((m) => m.id === id));      // it was not brought yet
+  assert.equal((await phone.message(a.me.sub, id)).content.text, 'the first one');
+  assert.equal(await phone.message(a.me.sub, 'nothing'), null);
+  await a.erase(b.me.sub, id);
+  await calm();
+  assert.equal((await phone.message(a.me.sub, id)).deleted, true);      // it says what that message says now
+});
+
+given('what was being written stays on this device, and goes with the account', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  a.keepDraft(b.me.sub, { text: 'half writ' });
+  await a.saveDrafts();
+  const again = await reopened(w, a);
+  await again.chats();
+  assert.equal(again.drafts.get(b.me.sub).text, 'half writ');
+  assert.equal((await elsewhere(w, a, 'fulano')).drafts.size, 0);
+  again.keepDraft(b.me.sub, { text: '' });
+  assert.equal(again.drafts.size, 0);
+  again.keepDraft(b.me.sub, { text: 'more' });
+  await again.saveDrafts();
+  await again.logOut();
+  assert.equal(await again.store.get('drafts'), undefined);
+  assert.equal(again.drafts, null);
+});
+
 given('a long conversation comes in parts, in order, with nothing missing', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);

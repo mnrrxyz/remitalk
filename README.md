@@ -72,6 +72,8 @@ database. Until that person starts over, they could also pass for any of that pe
 - Messages are not signed. The reader knows who wrote, and cannot prove it to anyone else, since the reader could have
   locked the same message. Inside each one goes a mark that only its writer can make and check, so nobody can leave a message
   in your name on your own devices.
+- An answer carries the name of the message it answers, and not what that one said. Each app shows what it has, so nobody can be
+  quoted saying something they did not say.
 - The name of a message is a hash of what it says. Whatever its writer puts in its place later only deletes it.
 - What is not valid is not shown: what does not open, what someone else wrote in your name, and what comes with a key after its
   owner replaced it and your app found out. In this last case, the conversation shows that a message is missing.

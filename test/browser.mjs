@@ -131,7 +131,7 @@ try {
   await fulano.tapRow('Mengana');
   await fulano.sees('i have caught four already');
   assert.deepEqual(await edges(), [0, 0, 390, 780, 0, true]);
-  assert.ok(await fulano.js(`document.querySelector('.write .btn').getBoundingClientRect().bottom <= 780 - 34`), 'Send is above the home bar');
+  assert.ok(await fulano.js(`document.querySelector('.write .send').getBoundingClientRect().bottom <= 780 - 34`), 'Send is above the home bar');
   step('on a phone everything goes from edge to edge, clear of the clock and the home bar');
   await fulano.say('four??');
   await fulano.say('i have been hunting since this morning and i got one ladybug <b>not bold</b>');
@@ -148,14 +148,14 @@ try {
   assert.deepEqual(await menu(mengana), []);
   await mengana.mouse('mousePressed', at, 'right');
   await mengana.mouse('mouseReleased', at, 'right');
-  assert.deepEqual(await menu(mengana), ['Copy', 'Delete']);
+  assert.deepEqual(await menu(mengana), ['Reply', 'Copy', 'Delete']);
   await mengana.shot('7b-menu');
   await mengana.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
   assert.deepEqual(await menu(mengana), []);
   at = await mengana.where('four??');
   await mengana.mouse('mousePressed', at, 'right');
   await mengana.mouse('mouseReleased', at, 'right');
-  assert.deepEqual(await menu(mengana), ['Copy']);
+  assert.deepEqual(await menu(mengana), ['Reply', 'Copy']);
   await mengana.mouse('mousePressed', { x: 5, y: 300 }, 'left');
   await mengana.mouse('mouseReleased', { x: 5, y: 300 }, 'left');
   assert.deepEqual(await menu(mengana), []);
@@ -178,7 +178,7 @@ try {
   await mengana.touch('touchStart', at);
   await wait(600);
   await mengana.touch('touchEnd');
-  assert.deepEqual(await menu(mengana), ['Copy', 'Delete']);
+  assert.deepEqual(await menu(mengana), ['Reply', 'Copy', 'Delete']);
   await mengana.tap('Delete');
   await mengana.answer('Delete this message?', 'Delete', '7c-delete');
   await fulano.sees('Message deleted');
@@ -455,6 +455,83 @@ try {
   assert.doesNotMatch(await fulano.text(), /\b(false|undefined|null|NaN)\b/);
   await fulano.shot('14-settings');
   step('no stray words on the screens, and no name cut short');
+
+  // Addresses can be tapped, and nothing else becomes one.
+  await fulano.tap('Back');
+  await fulano.tapRow('Mengana');
+  await lost.tapRow('Fulano');
+  await lost.say('look (https://remilia.net/a_(b)), www.miladymaker.net. not javascript:alert(1) nor remilia.net <a href="x">x</a>');
+  await fulano.until(`document.querySelectorAll('.bubble a').length === 2`, 'two addresses');
+  assert.deepEqual(await fulano.js(`[...document.querySelectorAll('.bubble a')].map((a) => [a.textContent, a.href, a.target, a.rel])`), [['https://remilia.net/a_(b)', 'https://remilia.net/a_(b)', '_blank', 'noopener noreferrer'], ['www.miladymaker.net', 'https://www.miladymaker.net/', '_blank', 'noopener noreferrer']]);
+  assert.equal((await fulano.said()).at(-1), '< look (https://remilia.net/a_(b)), www.miladymaker.net. not javascript:alert(1) nor remilia.net <a href="x">x</a>');
+  await fulano.sees('Today');
+  step('addresses in a message can be tapped, and nothing else');
+
+  // Answering one, from the menu.
+  const press = async (p, words) => { const spot = await p.where(words); await p.mouse('mousePressed', spot, 'right'); await p.mouse('mouseReleased', spot, 'right'); await p.until(`!!document.querySelector('.menu')`, 'the menu'); };
+  await lost.say('which one?');
+  await fulano.sees('which one?');
+  await press(fulano, 'which one?');
+  assert.deepEqual(await fulano.js(`[...document.querySelectorAll('.menu button')].map((b) => b.textContent)`), ['Reply', 'Copy']);
+  await fulano.tap('Reply');
+  await fulano.sees('Message');
+  await fulano.type('this one');
+  await fulano.shot('20-answering');
+  // Leaving does not lose it, nor what it answers.
+  await fulano.tap('Back');
+  await fulano.sees('Draft: this one');
+  await fulano.shot('21-draft');
+  await fulano.visit();
+  await fulano.sees('Draft: this one');
+  await fulano.tapRow('Mengana');
+  await fulano.until(`document.querySelector('textarea').value === 'this one' && document.querySelector('.answering .quote span')?.textContent === 'which one?'`, 'the draft, and what it answers');
+  await fulano.tap('Send');
+  await lost.until(`[...document.querySelectorAll('.bubble .quote')].some((q) => q.textContent === 'Youwhich one?')`, 'an answer to one of theirs');
+  assert.equal(await fulano.js(`document.querySelector('textarea').value + document.querySelector('.answering').hidden`), 'true');
+  await lost.shot('22-answer');
+  await lost.js(`[...document.querySelectorAll('.bubble .quote')].at(-1).click()`);
+  await lost.until(`document.querySelector('.said.shown')?.textContent === 'which one?'`, 'the one it answers, shown');
+  // One that the other person deleted for themselves.
+  await press(fulano, 'now?');
+  await fulano.tap('Reply');
+  await fulano.say('and that one');
+  await lost.sees('Message not available');
+  await fulano.tap('Back');
+  await fulano.sees('You: and that one');
+  assert.doesNotMatch(await fulano.text(), /Draft/);
+  await fulano.tapRow('Mengana');
+  step('a message can answer another, and what is half written stays');
+
+  // Reading further up while more arrive.
+  for (let i = 0; i < 14; i++) await lost.say(`one more ${i}`);
+  await fulano.sees('one more 13');
+  assert.equal(await fulano.js(`document.querySelector('.down').hidden`), true);
+  await fulano.js(`document.querySelector('#talk').scrollTop = 0`);
+  await fulano.until(`!document.querySelector('.down').hidden && document.querySelector('.down .num').hidden`, 'a way down');
+  await lost.say('down here');
+  await lost.say('and here');
+  await fulano.until(`document.querySelector('.down .num').textContent === '2'`, 'two new ones');
+  assert.ok(await fulano.js(`document.querySelector('#talk').scrollTop < 200`), 'it does not move by itself');
+  await fulano.shot('23-down');
+  await fulano.tap('Go to the last message');
+  await fulano.until(`document.querySelector('.down').hidden && document.querySelector('#talk').scrollHeight - document.querySelector('#talk').scrollTop - document.querySelector('#talk').clientHeight < 40`, 'the end');
+  step('while reading further up, new ones are counted and the end is one tap away');
+
+  // A message on its way, one that could not go, and leaving meanwhile.
+  assert.equal(await fulano.js(`document.querySelector('.send').disabled`), true);
+  await fulano.js(`window.held = []; WebSocket.prototype.real = WebSocket.prototype.send; WebSocket.prototype.send = function (text) { if (/"ask":"(post|list)"/.test(text)) window.held.push([this, text]); else this.real(text); }`);
+  await fulano.say('slow one');
+  await fulano.until(`!!document.querySelector('.sending')`, 'on its way');
+  await wait(700);
+  assert.equal(await fulano.js(`getComputedStyle(document.querySelector('.sending')).opacity`), '1');
+  await fulano.shot('24-sending');
+  await fulano.tap('Back');
+  await fulano.tapRow('Mengana');
+  await fulano.sees('slow one');
+  await fulano.js(`WebSocket.prototype.send = WebSocket.prototype.real; window.held.forEach(([s, t]) => s.real(t))`);
+  await lost.sees('slow one');
+  await fulano.until(`!document.querySelector('.sending') && [...document.querySelectorAll('.bubble')].filter((b) => b.textContent === 'slow one').length === 1`, 'sent, once');
+  step('a message on its way says so, and is not lost by leaving');
 
   // iPhone's keyboard: the page stays as tall, and only this says how much of it can be seen.
   await fulano.call('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window, 'visualViewport', { value: Object.assign(new EventTarget(), { height: 780, width: 390, offsetTop: 0, offsetLeft: 0, scale: 1 }) })` });

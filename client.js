@@ -100,7 +100,7 @@ export class Client extends EventTarget {
     return (await this.store.get('fresh'))?.keyId === this.me.keyId ? 'lock' : 'login';
   }
   async forgetEverything() {
-    this.me = this.account = this.talking = this.ear = null;
+    this.me = this.account = this.talking = this.ear = this.drafts = null;
     const { back } = this;
     this.back = null;
     back?.close();
@@ -223,6 +223,7 @@ export class Client extends EventTarget {
     await this.store.set('ear', this.ear);
     this.known ??= (await this.store.get('known')) ?? new Map();
     this.kept ??= (await this.store.get('slips')) ?? new Map();
+    this.drafts ??= (await this.store.get('drafts')) ?? new Map();
     if (this.back) this.back.close();
     this.back = this.line();
     await this.back.up;
@@ -545,6 +546,7 @@ export class Client extends EventTarget {
       const { from, at, n, k, once, ...content } = await openMessage(pair, this.own, this.account.keyId, message);
       if (from !== this.account.keyId && from !== theirKey) return null;
       if (from === theirKey && seq > (this.known.get(sub)?.until?.[theirKey] ?? Infinity)) { where.cut = Math.max(where.cut ?? 0, seq); return null; }
+      if (content.to !== undefined && !/^[\w-]{43}$/.test(content.to)) delete content.to;      // it does not name a message
       return { ...message, from: from === theirKey ? sub : this.me.sub, at, n, k, once, ...(content.type === 'deleted' ? { deleted: true } : { content }) };
     } catch { return null; }
   }
@@ -613,13 +615,24 @@ export class Client extends EventTarget {
     while (all.length < count && more) { await this.goBack(more); ({ all, more } = await this.view(sub)); }
     return { messages: all, more: !!more, newFrom: (await this.unread(sub, all))[0]?.id ?? null, blocked: !!(await this.about(sub)).data.blocked };
   }
+  // One message, however far back it is. Null if it is not there.
+  async message(sub, id) {
+    await this.talk();
+    for (;;) {
+      const { all, more } = await this.view(sub);
+      const found = all.find((m) => m.id === id);
+      if (found || !more) return found ?? null;
+      await this.goBack(more);
+    }
+  }
   async older(sub) { return this.history(sub, (await this.view(sub)).all.length + PAGE); }
   async everything(sub) { return (await this.history(sub, Infinity)).messages; }
 
   // One at a time in each conversation: the place of each one depends on the one before. `once` tells this message from any
-  // other: if there is no way to know whether it arrived, it can be sent again with the same one.
-  send(sub, text, once = toB64(random(16))) {
-    const sent = (this.sending.get(sub) ?? Promise.resolve()).catch(() => {}).then(() => this.deliver(sub, { type: 'text', text, once }));
+  // other: if there is no way to know whether it arrived, it can be sent again with the same one. `to`: the message it answers, by
+  // its name. What that one said does not go along, so nobody can quote someone saying what they did not say.
+  send(sub, text, once = toB64(random(16)), to) {
+    const sent = (this.sending.get(sub) ?? Promise.resolve()).catch(() => {}).then(() => this.deliver(sub, { type: 'text', text, once, ...(to && { to }) }));
     this.sending.set(sub, sent);
     return sent;
   }
@@ -667,7 +680,10 @@ export class Client extends EventTarget {
   // Notes about each box of a person. `last` is how far it goes now.
   async mark(sub, work) { return this.change(await this.about(sub), (about) => { about.boxes ??= {}; work(about, (run) => { for (const { box, last } of this.boxesOf(sub)) if (last || about.boxes[box]) run(about.boxes[box] ??= {}, last); }); }); }
   async seen(sub) { await this.mark(sub, (about, each) => each((mark, last) => { mark.seen = Math.max(mark.seen ?? 0, last); })); }
-  async hide(sub) { await this.mark(sub, (about, each) => each((mark, last) => { mark.hidden = mark.seen = last; })); }
+  // What someone was writing and did not send. It stays on this device, and goes when logging out.
+  keepDraft(sub, draft) { if (draft?.text) this.drafts?.set(sub, draft); else this.drafts?.delete(sub); }
+  async saveDrafts() { if (this.drafts) await this.store.set('drafts', this.drafts); }
+  async hide(sub) { this.keepDraft(sub, null); await this.saveDrafts(); await this.mark(sub, (about, each) => each((mark, last) => { mark.hidden = mark.seen = last; })); }
   async block(sub, on) {
     await this.mark(sub, (about, each) => {
       if (!!about.blocked === on) return;
