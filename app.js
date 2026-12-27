@@ -34,9 +34,8 @@ function fitScreen() {
 for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, fitScreen);
 // When the keyboard goes, iPhone says at once that the page is back in its place, but takes it there little by little. What is at the bottom
 // goes down with it, next to the keyboard; what is at the top has to make up for it, or it would fall from outside the screen. The curve is
-// that of the keyboard, a spring that does not bounce, taken from a video. It has been going for a frame when the page gets to know.
-const spring = Array.from({ length: 25 }, (_, i) => { const x = 23.5 * (.017 + i * .015); return (1 + x) * Math.exp(-x); });
-let settling;
+// that of the keyboard, a spring that does not bounce, taken from a video. When the page gets to know, it has been going for 10 ms.
+const spring = Array.from({ length: 25 }, (_, i) => { const x = 23.5 * (.0105 + i * .015); return (1 + x) * Math.exp(-x); });
 function keepTop(pushed) {
   const [bar, talk] = ['.bar.chat', '#talk'].map((part) => root.querySelector(part));
   if (!pushed || still || !bar || !isApplePhone || matchMedia('(min-width: 760px)').matches) return;
@@ -49,11 +48,12 @@ function keepTop(pushed) {
     requestAnimationFrame((now) => { back.startTime = Math.min(now, back.startTime); });
     return back.finished;
   });
-  settling = Promise.all(all).catch(() => {}).then(() => root.classList.remove('settling'));
+  Promise.all(all).catch(() => {}).then(() => root.classList.remove('settling'));
 }
 const screenIs = (kind) => { root.className = kind; still = false; fitScreen(); };
 // iPhone puts its menu for choosing files where the finger was, or next to `picker`, and takes the keyboard away as soon as the menu is there:
-// it would be left floating, or over an empty space. So the keyboard goes first, the bar goes down with it, and then the menu opens.
+// it would be left floating, or over an empty space. So the keyboard goes first, and the bar with it. The menu takes iPhone some
+// 100 ms to begin to show, and it goes by where things are going to be: it is asked for on the way, to be there when the bar gets down.
 let opening = false;
 async function openMenuOf(picker) {
   if (opening) return;
@@ -65,7 +65,7 @@ async function openMenuOf(picker) {
   document.activeElement?.blur();
   const from = performance.now();
   do await new Promise((ok) => setTimeout(ok, 16)); while (root.classList.contains('typing') && performance.now() - from < 1200);
-  await settling;
+  await new Promise((ok) => setTimeout(ok, 50));
   opening = false;
   // Safari takes a late `click()` for one that nobody asked for; `showPicker()` is good for some seconds after the finger.
   try { if (picker.isConnected) picker.showPicker(); } catch { }

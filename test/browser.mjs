@@ -1059,8 +1059,8 @@ try {
   await fulano.call('Page.setInterceptFileChooserDialog', { enabled: true });
   const menus = () => events.filter((e) => e.method === 'Page.fileChooserOpened').length;
   const keyboard = () => fulano.js(`Object.assign(visualViewport, { height: 420, offsetTop: 360 }); visualViewport.dispatchEvent(new Event('resize')); document.querySelector('.write textarea').focus()`).then(() => wait(250));
-  // How an iPhone does it, as seen in a video: the page goes back to its place with the keyboard, and this is how much of the way was done every
-  // frame. But the page is told a frame later, and that it is already there. The film has where things are on the screen.
+  // How an iPhone does it, as seen in two videos: the page goes back to its place with the keyboard, and this is how much of the way was done every
+  // frame. But the page is told some 10 ms later, and that it is already there. The film has where things are on the screen.
   const slide = (act) => fulano.js(`(async () => {
     const done = [0, .053, .167, .311, .449, .568, .667, .753, .816, .864, .896, .927, .944, .962, .972, .979, .987, .99, .992, .995, .997, .998, .999, 1];
     const pushed = (ms) => { const i = Math.max(0, ms / 16.67), [a, b] = [Math.floor(i), Math.floor(i) + 1].map((k) => done[Math.min(k, done.length - 1)]); return 360 * (1 - a - (b - a) * (i % 1)); };
@@ -1073,7 +1073,7 @@ try {
     const [from, film] = [await frame(), []];
     document.querySelector('.write textarea').addEventListener('blur', () => requestAnimationFrame(() => { Object.assign(visualViewport, { height: 780, offsetTop: 0 }); visualViewport.dispatchEvent(new Event('resize')); }), { once: true });
     ${act}
-    for (let now = from; now - from < 700;) { now = await frame(); const s = pushed(now - from); film.push([at(bar).top - s, at(write).bottom - 780, at(read).top - s].map(Math.round)); }
+    for (let now = from; now - from < 700;) { now = await frame(); const s = pushed(now - from - 6); film.push([at(bar).top - s, at(write).bottom - 780, at(read).top - s].map(Math.round)); }
     return film;
   })()`);
   const range = (all) => [Math.min(...all), Math.max(...all)];
@@ -1084,10 +1084,10 @@ try {
   const [where, took] = await fulano.js('opened');
   assert.equal(menus(), 1);
   assert.equal(where, 780, 'the bar was down when the menu opened');
-  assert.ok(took > 300 && took < 700, `once the keyboard is gone, and soon: ${took}`);
+  assert.ok(took > 50 && took < 170, `on the way, for the menu to be there when the bar gets down: ${took}`);
   assert.equal(finger - await clipAt(), 25, 'the clip is where the finger was, but for the place of the home bar');
   const [low, high] = range(film.map(([top]) => top));
-  assert.ok(low > -25 && high < 25, `who it is stays at the top: ${film.map(([top]) => top)}`);
+  assert.ok(low > -15 && high < 15, `who it is stays at the top: ${film.map(([top]) => top)}`);
   assert.deepEqual(range(film.map(([, gap]) => gap)), [0, 0], 'and the bar goes down next to the keyboard');
   // Further up in the conversation, closing the keyboard moves nothing of what is being read.
   await keyboard();
