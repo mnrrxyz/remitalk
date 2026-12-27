@@ -12,7 +12,7 @@ const PORT = process.env.PORT ?? '3100';
 const server = spawn(process.execPath, ['--no-warnings', new URL('../tools/serve.mjs', import.meta.url).pathname], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, PORT } });
 await new Promise((ok) => { server.stdout.once('data', ok); });
 const profile = await mkdtemp(join(tmpdir(), 'remitalk-'));
-const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const chrome = spawn(CHROME, ['--headless=new', '--disable-audio-output', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 
 let next = 0;
 let socket;
