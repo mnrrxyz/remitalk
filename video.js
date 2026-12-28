@@ -1,5 +1,6 @@
 // Videos. They are made smaller before they go: a phone records some 15 MB for each 10 seconds. The picture is decoded, drawn smaller and
-// encoded again; the sound goes as it was. The new file is written here, so it says nothing else: no place, no date, no phone.
+// encoded again; the sound goes as it was. One that is small already goes with the picture it had. Either way the file is written here, so it
+// says nothing else: no place, no date, no phone.
 
 import { must } from './bytes.js';
 
@@ -104,7 +105,7 @@ export async function readVideo(file) {
     if (track.is === 'vide' && !tracks.some((t) => t.is === 'vide')) {
       const inside = boxes(entry.data, 78);
       const [avc, hevc] = ['avcC', 'hvcC'].map((name) => inside.find((b) => b.kind === name)?.data);
-      Object.assign(track, { w: see(entry.data).getUint16(24), h: see(entry.data).getUint16(26), about: avc ?? hevc, name: avc ? `avc1.${hex(avc[1])}${hex(avc[2])}${hex(avc[3])}` : hevc && nameOfHevc(hevc) });
+      Object.assign(track, { avc: !!avc, looks: inside.filter((b) => ['colr', 'pasp'].includes(b.kind)), w: see(entry.data).getUint16(24), h: see(entry.data).getUint16(26), about: avc ?? hevc, name: avc ? `avc1.${hex(avc[1])}${hex(avc[2])}${hex(avc[3])}` : hevc && nameOfHevc(hevc) });
       const m = head.length - 44;      // the matrix: only quarter turns
       const [a, b] = [see(head).getInt32(m), see(head).getInt32(m + 4)];
       track.turn = b > 0 ? 90 : b < 0 ? 270 : a < 0 ? 180 : 0;
@@ -137,6 +138,8 @@ const box = (kind, ...parts) => { const all = cat(parts); return cat([u(4, all.l
 const full = (kind, flags, ...parts) => box(kind, u(4, flags), ...parts);
 const runsOf = (list) => { const runs = []; for (const n of list) if (runs.at(-1)?.[1] === n) runs.at(-1)[0]++; else runs.push([1, n]); return runs; };
 const PLAIN = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000];
+const ONE = 0x10000, LESS = 0xffff0000;
+const TURNED = { 0: () => PLAIN, 90: (w, h) => [0, ONE, 0, LESS, 0, 0, h * ONE, 0, 0x40000000], 180: (w, h) => [LESS, 0, 0, 0, LESS, 0, w * ONE, h * ONE, 0x40000000], 270: (w) => [0, LESS, 0, ONE, 0, 0, 0, w * ONE, 0x40000000] };
 const CLOCK = 90_000;
 // tracks: { scale, entry, head, w, h, samples: [{ data, long, later, key }], skip }. `skip`: how much of the beginning is not shown.
 function write(tracks) {
@@ -153,7 +156,7 @@ function write(tracks) {
     return box('moov', full('mvhd', 0, u(4, 0, 0, CLOCK, total, 0x10000), u(2, 0x100, 0), u(4, 0, 0, ...PLAIN, 0, 0, 0, 0, 0, 0, tracks.length + 1)), ...tracks.map((t, i) => {
       const shown = Math.round((long(t) - t.skip) / t.scale * CLOCK);
       const later = t.samples.some((s) => s.later);
-      return box('trak', full('tkhd', 3, u(4, 0, 0, i + 1, 0, shown, 0, 0), u(2, 0, 0, t.w ? 0 : 0x100, 0), u(4, ...PLAIN, (t.w ?? 0) * 65536, (t.h ?? 0) * 65536)),
+      return box('trak', full('tkhd', 3, u(4, 0, 0, i + 1, 0, shown, 0, 0), u(2, 0, 0, t.w ? 0 : 0x100, 0), u(4, ...TURNED[t.turn ?? 0](t.w, t.h), (t.w ?? 0) * 65536, (t.h ?? 0) * 65536)),
         box('edts', full('elst', 0, u(4, 1, shown, t.skip, 0x10000))),
         box('mdia', full('mdhd', 0, u(4, 0, 0, t.scale, long(t)), u(2, 0x55c4, 0)), full('hdlr', 0, u(4, 0), letters(t.w ? 'vide' : 'soun'), u(4, 0, 0, 0), new Uint8Array(1)),
           box('minf', t.w ? full('vmhd', 1, u(2, 0, 0, 0, 0)) : full('smhd', 0, u(2, 0, 0)), box('dinf', full('dref', 0, u(4, 1), full('url ', 1))),
@@ -174,9 +177,14 @@ const SIZES = [[1_500_000, 1280], [800_000, 960], [0, 640]];
 export function planFor({ video, sound, seconds }, room = LARGEST * .94) {
   must(seconds > 0 && seconds <= LONGEST, 'Videos can be up to 3 minutes.');
   const heard = sound ? sound.samples.reduce((sum, s) => sum + s.size, 0) * 8 / (sound.samples.reduce((sum, s) => sum + s.long, 0) / sound.scale) : 0;
-  const rate = Math.min(2_500_000, Math.floor(room * 8 / seconds - heard));
+  const had = video.samples.reduce((sum, s) => sum + s.size, 0) * 8 / (video.samples.reduce((sum, s) => sum + s.long, 0) / video.scale);
+  const fits = Math.floor(room * 8 / seconds - heard);
+  // Small already, and nothing was cut out of it: whatever was cut would still be there, for whoever looks.
+  const whole = video.samples[0].key && video.samples.every((s) => s.pts / video.scale > video.start - .0005 && s.pts / video.scale < video.start + seconds);
+  const [w, h] = video.turn % 180 ? [video.h, video.w] : [video.w, video.h];      // as it is seen
+  if (video.avc && whole && had <= Math.min(fits, 3_000_000) && Math.max(w, h) <= 1280) return { rate: Math.round(had), w, h, asIs: true };
+  const rate = Math.min(2_500_000, fits, Math.max(300_000, had));
   const side = SIZES.find(([least]) => rate >= least)[1];
-  const [w, h] = video.turn % 180 ? [video.h, video.w] : [video.w, video.h];
   const scale = Math.min(1, side / Math.max(w, h));
   const even = (n) => Math.max(2, Math.round(n * scale / 2) * 2);
   return { rate, w: even(w), h: even(h) };
@@ -187,26 +195,27 @@ const TRIED = 16;
 let works = null;
 const within = (ms, work) => { let timer; return Promise.race([work, new Promise((ok, fail) => { timer = setTimeout(() => fail(new Error('Nothing came out.')), ms); })]).finally(() => clearTimeout(timer)); };
 async function encoderFor({ w, h, rate }) {
-  for (const codec of works ? [works] : ['avc1.640028', 'avc1.4d0028', 'avc1.42e028', 'avc1.42e01f']) {
-    const config = { codec, width: w, height: h, bitrate: rate, framerate: 30, latencyMode: 'quality', avc: { format: 'avc' } };
-    if (!(await VideoEncoder.isConfigSupported(config).catch(() => null))?.supported) continue;
-    if (works) return config;
-    let out = 0;
-    const encoder = new VideoEncoder({ output: () => { out++; }, error: () => {} });
-    try {
-      encoder.configure(config);
-      const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
-      const pen = canvas.getContext('2d', { alpha: false });
-      for (let i = 0; i < TRIED; i++) {
-        for (let k = 0; k < 40; k++) { pen.fillStyle = `hsl(${(i * 23 + k * 47) % 360} 80% 50%)`; pen.fillRect((k * 97 + i * 31) % w, (k * 61 + i * 17) % h, w / 5, h / 5); }
-        const frame = new VideoFrame(canvas, { timestamp: i * 33_333 });
-        encoder.encode(frame, { keyFrame: !i });
-        frame.close();
-      }
-      await within(2000, encoder.flush());
-    } catch { out = 0; } finally { if (encoder.state !== 'closed') encoder.close(); }
-    if (out === TRIED) { works = codec; return config; }
-  }
+  // A slow phone may take long the first time: if none came out, once more with more patience.
+  for (const patience of [2000, 8000]) for (const codec of works ? [works] : ['avc1.640028', 'avc1.4d0028', 'avc1.42e028', 'avc1.42e01f']) {
+      const config = { codec, width: w, height: h, bitrate: rate, framerate: 30, latencyMode: 'quality', avc: { format: 'avc' } };
+      if (!(await VideoEncoder.isConfigSupported(config).catch(() => null))?.supported) continue;
+      if (works) return config;
+      let out = 0;
+      const encoder = new VideoEncoder({ output: () => { out++; }, error: () => {} });
+      try {
+        encoder.configure(config);
+        const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+        const pen = canvas.getContext('2d', { alpha: false });
+        for (let i = 0; i < TRIED; i++) {
+          for (let k = 0; k < 40; k++) { pen.fillStyle = `hsl(${(i * 23 + k * 47) % 360} 80% 50%)`; pen.fillRect((k * 97 + i * 31) % w, (k * 61 + i * 17) % h, w / 5, h / 5); }
+          const frame = new VideoFrame(canvas, { timestamp: i * 33_333 });
+          encoder.encode(frame, { keyFrame: !i });
+          frame.close();
+        }
+        await within(patience, encoder.flush());
+      } catch { out = 0; } finally { if (encoder.state !== 'closed') encoder.close(); }
+      if (out === TRIED) { works = codec; return config; }
+    }
   return no();
 }
 // `far(share)`: how much is done. Gives { bytes, w, h, seconds, poster }: the poster is a small photo of the beginning.
@@ -215,8 +224,8 @@ export async function squeeze(file, far = () => {}, { signal, seen = () => {} } 
   seen(all);
   for (let plan = planFor(all); ; plan = { ...plan, rate: Math.floor(plan.rate * .8) }) {
     const made = await once(file, all, plan, far, signal);
-    if (made.bytes.length <= LARGEST) return { ...made, plan, codec: works };
-    must(plan.rate > 200_000, 'This video is too large.');
+    if (made.bytes.length <= LARGEST) return { ...made, plan, codec: plan.asIs ? all.video.name : works };
+    must(!plan.asIs && plan.rate > 200_000, 'This video is too large.');
   }
 }
 async function once(file, { video, sound, seconds }, plan, far, signal) {
@@ -224,19 +233,19 @@ async function once(file, { video, sound, seconds }, plan, far, signal) {
   if (!(await VideoDecoder.isConfigSupported(how).catch(() => null))?.supported) no();
   const canvas = Object.assign(document.createElement('canvas'), { width: plan.w, height: plan.h });
   const pen = canvas.getContext('2d', { alpha: false });
-  const [out, chosen] = [[], await encoderFor(plan)];
+  const [out, chosen] = [[], plan.asIs ? null : await encoderFor(plan)];
   let [wrong, said, poster, last, lastKey, shown, moved] = [null, null, null, -Infinity, -Infinity, 0, performance.now()];
   // If nothing moves for a while it is over: some phones stop without saying so.
   const watch = setInterval(() => { if (performance.now() - moved > STILL) wrong ??= new Error('Nothing came out.'); }, 500);
   const sofar = async (work) => { let over = false; work.then(() => { over = true; }, (e) => { wrong ??= e; }); while (!over && !wrong && !signal?.aborted) await wait(5); };
-  const encoder = new VideoEncoder({ error: (e) => { wrong ??= e; }, output: (chunk, more) => {
+  const encoder = chosen && new VideoEncoder({ error: (e) => { wrong ??= e; }, output: (chunk, more) => {
     moved = performance.now();
     said ??= more?.decoderConfig;
     const data = new Uint8Array(chunk.byteLength);
     chunk.copyTo(data);
     out.push({ data, pts: chunk.timestamp, key: chunk.type === 'key' });
   } });
-  encoder.configure(chosen);
+  encoder?.configure(chosen);
   const decoder = new VideoDecoder({ error: (e) => { wrong ??= e; }, output: (frame) => {
     moved = performance.now();
     try {
@@ -248,6 +257,7 @@ async function once(file, { video, sound, seconds }, plan, far, signal) {
       pen.rotate(video.turn * Math.PI / 180);
       pen.drawImage(frame, -w / 2, -h / 2, w, h);
       poster ??= posterOf(canvas);
+      if (!encoder) return;
       const next = new VideoFrame(canvas, { timestamp: Math.round((at + video.delay) * 1e6), duration: Math.round(1e6 / 30) });
       const keyFrame = at - lastKey >= 2;
       if (keyFrame) lastKey = at;
@@ -263,18 +273,24 @@ async function once(file, { video, sound, seconds }, plan, far, signal) {
     // From the last whole picture before the beginning.
     const first = video.samples.findLastIndex((s) => s.key && s.pts / video.scale <= video.start + .0005);
     for (const s of video.samples.slice(Math.max(0, first))) {
-      if (s.dts / video.scale - video.start > seconds + 1) break;
+      if (s.dts / video.scale - video.start > seconds + 1 || !encoder && poster) break;      // as it is: only the first picture is looked at
       decoder.decode(new EncodedVideoChunk({ type: s.key ? 'key' : 'delta', timestamp: Math.round(s.pts / video.scale * 1e6), duration: Math.round(s.long / video.scale * 1e6), data: await read(s) }));
       // Not too many at a time, or a phone runs out of memory. But some want more before they let the first one go: if nothing moves, they get it.
-      for (const from = performance.now(); !wrong && !signal?.aborted && (encoder.encodeQueueSize > 6 || decoder.decodeQueueSize > 6 && performance.now() - Math.max(from, moved) < 60);) await wait(2);
+      for (const from = performance.now(); !wrong && !signal?.aborted && (encoder?.encodeQueueSize > 6 || decoder.decodeQueueSize > 6 && performance.now() - Math.max(from, moved) < 60);) await wait(2);
       if (wrong || signal?.aborted) break;
     }
     signal?.throwIfAborted();
     if (!wrong) await sofar(decoder.flush());
-    if (!wrong) await sofar(encoder.flush());
-  } catch (e) { wrong ??= e; } finally { clearInterval(watch); for (const one of [decoder, encoder]) if (one.state !== 'closed') one.close(); }
+    if (!wrong && encoder) await sofar(encoder.flush());
+  } catch (e) { wrong ??= e; } finally { clearInterval(watch); for (const one of [decoder, encoder]) if (one && one.state !== 'closed') one.close(); }
   signal?.throwIfAborted();
-  if (wrong || !out.length || !said?.description) throw Object.assign(new Error('This video can’t be opened.'), { cause: wrong });
+  if (!encoder && !wrong) {
+    const read = reader(file);
+    for (const s of video.samples) out.push({ data: await read(s), pts: (s.pts / video.scale - video.start + video.delay) * 1e6, key: s.key });
+    said = { description: video.about };
+    shown = out.length;
+  }
+  if (wrong || !poster || !out.length || !said?.description) throw Object.assign(new Error('This video can’t be opened.'), { cause: wrong });
 
   // In the order they are decoded, and when each is seen.
   const times = out.map((s) => Math.round(s.pts * CLOCK / 1e6));
@@ -284,9 +300,10 @@ async function once(file, { video, sound, seconds }, plan, far, signal) {
   const lead = sorted[0];      // something before the first one: it waits on it
   const about = new Uint8Array(said.description.buffer ?? said.description, said.description.byteOffset ?? 0, said.description.byteLength);
   const colour = said.colorSpace?.matrix && { bt709: 1, smpte170m: 6, bt470bg: 5 }[said.colorSpace.matrix];
-  const entry = box('avc1', new Uint8Array(6), u(2, 1), new Uint8Array(16), u(2, plan.w, plan.h), u(4, 0x480000, 0x480000, 0), u(2, 1), new Uint8Array(32), u(2, 24, 65535), box('avcC', about),
-    ...(colour ? [box('colr', letters('nclx'), u(2, 1, 13, colour), new Uint8Array([said.colorSpace.fullRange ? 128 : 0]))] : []));
-  const tracks = [{ scale: CLOCK, entry, w: plan.w, h: plan.h, skip, samples: out.map((s, i) => ({ data: s.data, key: s.key, long: (sorted[i + 1] ?? sorted[i] + usual) - (i ? sorted[i] : sorted[i] - lead), later: times[i] - sorted[i] + skip })) }];
+  const { w, h, turn } = encoder ? { ...plan, turn: 0 } : video;
+  const entry = box('avc1', new Uint8Array(6), u(2, 1), new Uint8Array(16), u(2, w, h), u(4, 0x480000, 0x480000, 0), u(2, 1), new Uint8Array(32), u(2, 24, 65535), box('avcC', about),
+    ...(encoder ? [] : video.looks.map((b) => box(b.kind, b.data))), ...(colour ? [box('colr', letters('nclx'), u(2, 1, 13, colour), new Uint8Array([said.colorSpace.fullRange ? 128 : 0]))] : []));
+  const tracks = [{ scale: CLOCK, entry, w, h, turn, skip, samples: out.map((s, i) => ({ data: s.data, key: s.key, long: (sorted[i + 1] ?? sorted[i] + usual) - (i ? sorted[i] : sorted[i] - lead), later: times[i] - sorted[i] + skip })) }];
   if (sound) tracks.push(await soundOf(file, sound, seconds));
   far(1);
   return { bytes: write(tracks), w: plan.w, h: plan.h, seconds: Math.round(seconds * 10) / 10, poster: await poster, frames: shown };
