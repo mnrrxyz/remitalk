@@ -1222,10 +1222,11 @@ await tell(async () => {
   await fulano.js(`document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))`);
   await wait(400);
   assert.equal(await fulano.js('window.old'), true, 'not on someone who is writing');
+  // The page that starts has the real clock, not the one moved by `away`: when it restarted has to be told in that one.
+  await fulano.call('Page.addScriptToEvaluateOnNewDocument', { source: `{ const last = JSON.parse(sessionStorage.getItem('restarted')); if (last) sessionStorage.setItem('restarted', JSON.stringify({ ...last, at: Date.now() })); }` });
   await away(20);
   await fulano.until(`!window.old && document.querySelector('textarea')?.value === 'half a thought'`, 'the new one, where one was, with what was half written');
   await fulano.type('');
-  await fulano.js(`sessionStorage.setItem('restarted', JSON.stringify({ at: Date.now() }))`);
   await fulano.js(publish);
   await away(4);
   await wait(400);

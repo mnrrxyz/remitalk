@@ -178,6 +178,8 @@ const orConnecting = (usual) => [h('span', { className: 'online', hidden: !state
 const back = (to) => button(icon('M15.25 5.5 8.75 12l6.5 6.5'), (event) => { event.currentTarget.disabled = true; up(to ?? { name: 'list' }); }, { className: 'btn icon', 'aria-label': 'Back' });
 const top = (chinese, english, ...end) => h('header', { className: 'bar' }, title(chinese, english), end.length > 0 && h('span', { className: 'end' }, end));
 const topBack = (chinese, english, to) => h('header', { className: 'bar back' }, back(to), title(chinese, english));
+// A field as tall as what is written in it.
+const fit = (field) => { field.style.height = 'auto'; field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`; };
 const win = (...children) => h('section', { className: 'win' }, ...children);
 const nameOf = ({ profile, person }) => profile?.name ?? `~${person?.handle ?? '…'}`;
 function face({ profile, person }, size = '') {
@@ -685,7 +687,10 @@ const views = {
     }
     typed.addEventListener('input', paint);
     Promise.all([client.everyone(), id ? client.groupOf(id) : null]).then(([people, group]) => { all = people.sort((a, b) => nameOf(a).localeCompare(nameOf(b))); there = group?.members.map((m) => m.sub) ?? []; paint(); });
-    return win(barEnd(topBack(id ? '添加' : '新群', id ? 'Add people' : 'New group', id ? { name: 'group', with: id } : { name: 'list' }), count, next), h('div', { className: 'finder' }, icon('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13', 'M15.5 15.5 20 20'), typed), chosen, body);
+    const bar = barEnd(topBack(id ? '添加' : '新群', id ? 'Add people' : 'New group', id ? { name: 'group', with: id } : { name: 'list' }), count, next);
+    bar.classList.add('joined');
+    // Those chosen go at the bottom: over the list, the first one would move everybody else under the finger.
+    return win(bar, h('div', { className: 'finder' }, icon('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13', 'M15.5 15.5 20 20'), typed), body, chosen);
   },
 
   newgroup() {
@@ -726,7 +731,7 @@ const views = {
       const people = [...group.members].sort((a, b) => order(a) - order(b) || called(a.sub).localeCompare(called(b.sub)));
       const one = (m) => {
         const who = isMe(m.sub) ? { person: client.me, profile: client.me.profile } : someoneCalled(m.sub);
-        const row = h(isMe(m.sub) ? 'div' : 'button', { ...(!isMe(m.sub) && { type: 'button', onclick: () => aboutMember(group, m) }), className: 'row' }, face(who), h('span', {}, chip(who)), h('span', {}, m.invited ? badge('Invited') : m.sub === group.admin && badge('Admin')), h('span', { className: 'last' }, h('span', {}, `~${who.person.handle}`)));
+        const row = h(isMe(m.sub) ? 'div' : 'button', { ...(!isMe(m.sub) && { type: 'button', onclick: () => aboutMember(group, m) }), className: 'row' }, face(who), h('span', {}, chip(who)), h('span', {}, m.invited ? badge('Invited') : m.sub === group.admin && badge('Admin')), h('span', { className: 'last' }, h('span', { className: 'handle' }, `~${who.person.handle}`)));
         return row;
       };
       const add = () => (group.members.length >= SEATS ? tell('This group is full', `Up to ${SEATS} people.`) : (state.making = null, go({ name: 'pick', with: id })));
@@ -855,7 +860,7 @@ function groupForm(now, members, withBio) {
   const name = h('input', { className: 'field', placeholder: 'Group name', value: now.name ?? '', maxLength: 50, autocomplete: 'off', enterKeyHint: 'done' });
   const bio = h('textarea', { className: 'field', placeholder: 'About', rows: 3, maxLength: 200, value: now.bio ?? '' });
   const wrong = problem();
-  const form = { element: h('div', { className: 'portrait form' }, photo, chosen, name, wrong, withBio && bio), name: () => name.value.trim(), bio: () => bio.value.trim(), ready() {}, start(focus = true) { check(); if (focus && matchMedia('(pointer: fine)').matches) name.focus(); } };
+  const form = { element: h('div', { className: 'portrait form' }, photo, chosen, name, wrong, withBio && bio), name: () => name.value.trim(), bio: () => bio.value.trim(), ready() {}, start(focus = true) { check(); if (withBio) fit(bio); if (focus && matchMedia('(pointer: fine)').matches) name.focus(); } };
   // A name that begins with a sign could pass for a person's handle.
   const check = () => {
     const text = form.name();
@@ -865,6 +870,7 @@ function groupForm(now, members, withBio) {
     form.ready(!!text && fine);
   };
   for (const field of [name, bio]) field.addEventListener('input', check);
+  bio.addEventListener('input', () => fit(bio));
   shown();
   return form;
 }
@@ -1548,7 +1554,7 @@ function chatView(sub) {
   input.addEventListener('paste', (e) => { const file = thingIn(e.clipboardData); if (file) { e.preventDefault(); attach(file); } });
   let keeping;
   const keep = () => { client.keepDraft(sub, { text: input.value.trim() && input.value, to: here.to?.id }); clearTimeout(keeping); keeping = setTimeout(() => client.saveDrafts().catch(() => {}), 200); };
-  const grow = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`; bar(); };
+  const grow = () => { fit(input); bar(); };
   input.addEventListener('input', () => { grow(); keep(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && here.to) { e.preventDefault(); answer(null); }

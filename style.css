@@ -25,7 +25,7 @@ body { background: var(--back); color: var(--ink); font: 15px/20px var(--type); 
 .bar h1 { margin: 0; font: inherit; } .bar i { font-style: normal; color: #4f5898; }      /* --title is too light on the bar */
 .bar .end { margin-left: auto; display: flex; gap: 6px; }
 .bar .who { all: unset; cursor: pointer; display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; }
-.bar .who > span:nth-child(2) { display: grid; line-height: 16px; min-width: 0; justify-items: start; }
+.bar .who > span:nth-child(2) { display: grid; line-height: 16px; min-width: 0; justify-items: start; } .bar .who .chip { line-height: 20px; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .dots { background: var(--panel) radial-gradient(rgb(0 0 0 / .05) .6px, transparent .8px) 0 0 / 4px 4px; }
 
@@ -216,7 +216,7 @@ body:has(#app.from-two) { background: url(/paper.png) 50% 0 / 44px 44px, linear-
 .face > svg { width: 62%; height: 62%; stroke-width: 1.7; } .row > span:nth-child(2) .crowd { display: inline-flex; align-items: center; gap: 4px; align-self: center; } .crowd svg { width: 15px; height: 15px; stroke-width: 1.8; } .chip.plain { color: #33363f; background: #ececf1; }
 .btn.main { color: #fff; background: var(--title); border-color: #474f8b; } .btn.main:disabled { color: inherit; background: #e8e8e8; border-color: var(--line); }
 .bar .end { align-items: center; } .bar .end .now { font-size: 13px; }
-.chosen { flex: none; display: flex; gap: 4px; padding: 10px 10px 8px; overflow-x: auto; background: #fff; border-bottom: 1px solid #ddd; scrollbar-width: none; } .chosen.none { display: none; }
+.chosen { flex: none; display: flex; gap: 4px; padding: 10px 10px max(8px, env(safe-area-inset-bottom)); overflow-x: auto; background: #fff; border-top: 1px solid #d5d5d5; scrollbar-width: none; } .typing .chosen { padding-bottom: 8px; } .chosen.none { display: none; }
 .faces { display: flex; flex-wrap: wrap; gap: 10px 4px; padding: 4px 12px 16px; }
 :is(.chosen button, .faces button) { all: unset; cursor: pointer; } :is(.chosen button, .faces > *) { position: relative; flex: none; width: 62px; display: grid; justify-items: center; gap: 3px; } :is(.chosen, .faces) small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px; color: var(--soft); }
 .chosen i { position: absolute; top: -4px; right: 6px; width: 17px; height: 17px; display: grid; place-items: center; color: #fff; background: #70737c; border: 1.5px solid #fff; border-radius: 5px; } .chosen i svg { width: 11px; height: 11px; stroke-width: 3; }

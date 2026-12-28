@@ -19,6 +19,7 @@ await tell(async () => {
     await fulano.sees(`~${name}`);
     await fulano.tap('Approve');
     await p.call('Page.bringToFront');
+    await p.until(`document.hasFocus() && document.visibilityState === 'visible'`, 'the window in front');
     await p.tap('Create passkey');
     await p.sees('No messages yet');
     return p;
@@ -48,7 +49,13 @@ await tell(async () => {
 
   await search(fulano);
   await fulano.tap('New group');
-  for (const n of ['mengana', 'zutano']) await pick(fulano, n);
+  await fulano.until(`document.querySelectorAll('#who .row').length > 1`, 'people to pick');
+  const second = () => fulano.js(`Math.round([...document.querySelectorAll('#who .row')][1].getBoundingClientRect().top)`);
+  const before = await second();
+  await pick(fulano, 'mengana');
+  await fulano.until(`!!document.querySelector('.chosen button')`, 'the one chosen');
+  assert.equal(await second(), before, 'choosing someone does not move the others');
+  await pick(fulano, 'zutano');
   await fulano.shot('70-pick');
   await fulano.tap('Next');
   const name = (p, words) => p.until(`!!document.querySelector('.form .field')`, 'the name').then(() => p.js(`(() => { const f = document.querySelector('.form .field'); f.value = ${JSON.stringify(words)}; f.dispatchEvent(new Event('input')); })()`));
@@ -60,6 +67,7 @@ await tell(async () => {
   await fulano.tap('Create');
   await shows(fulano, 'You created the group');
   await shows(fulano, 'You added Mengana and Zutano');
+  assert.ok(await fulano.js(`(() => { const n = document.querySelector('.bar .who .chip'); return n.scrollHeight <= n.clientHeight && n.clientHeight >= 20; })()`), 'the letters that go down are not cut in the bar');
   step('a group is made from the search box, with people and a name that cannot look like a handle');
 
   await row(mengana, 'thursday films');
@@ -99,6 +107,8 @@ await tell(async () => {
   await fulano.until(`document.querySelectorAll('.people .row:not(.add)').length === 4`, 'four people');
   assert.deepEqual(await members(fulano), ['~fulano Admin', '~mengana', '~zutano', '~perengano Invited']);
   await fulano.tap('Edit');
+  await fulano.until(`!!document.querySelector('.form textarea')`, 'what it is about');
+  assert.ok(await fulano.js(`(() => { const f = document.querySelector('.form textarea'); const had = [f.value, f.offsetHeight]; f.value = 'one line\\n'.repeat(7); f.dispatchEvent(new Event('input')); const fits = f.offsetHeight > had[1] && f.scrollHeight <= f.clientHeight; f.value = had[0]; f.dispatchEvent(new Event('input')); return fits && f.offsetHeight === had[1]; })()`), 'the field grows with what is written');
   await fulano.until(`document.querySelector('.form textarea')`, 'the form');
   await fulano.js(`(() => { const [n, b] = document.querySelectorAll('.form .field'); n.value = 'friday films'; b.value = 'One each week.'; for (const f of [n, b]) f.dispatchEvent(new Event('input')); })()`);
   await fulano.tap('Save');
