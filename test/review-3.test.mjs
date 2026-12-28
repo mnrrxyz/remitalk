@@ -107,9 +107,11 @@ given('T4: what another device wrote while nobody was listening is not lost', as
   phone.quiet = async (what, data) => { if (what === 'listen' && !id) { id = 'on its way'; id = await a.makeGroup({ name: 'x', subs: [b.me.sub] }); await quiet(a, b); } return quietly(what, data); };
   for (const [socket, session] of w.hub.sockets) if (session.ear === phone.ear && session.permit) { session.hears = []; void socket; }
   w.hub.renew();
-  await calm(200);
+  // How long it takes to get another permit depends on the computer; that it gets there does not.
+  const there = async () => id?.startsWith('g:') && (await phone.chats()).some((x) => x.with === id);
+  for (let i = 0; i < 100 && !(await there()); i++) await calm(50);
+  assert.ok(await there(), 'it never came');
   await quiet(a, phone);
-  assert.ok((await phone.chats()).some((x) => x.with === id));
   await b.send(id, 'hello');
   await calm();
   assert.deepEqual(await said(phone, id), ['hello']);
