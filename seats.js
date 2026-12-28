@@ -190,8 +190,9 @@ const notes = ({ id, seq }, { made, told }) => told.all.map(({ what, whom, more,
 
 // --- reading. `state`: { room, list, expect, cuts, old, at, seats, signs, there, joined, k, n, where, out }. All but `old` follows from what is in the box, so
 // all of one's devices, and everyone's, get to the same. `at`: how far it was read. `where`: the place of the
-// change that made the list, and `print` its name. `shadow` and `stale`: see readOn.
-export const begin = (room, expect, at) => ({ room, list: null, print: null, expect, cuts: {}, old: {}, at, seats: [], signs: {}, there: [], joined: false, k: 0, n: 0, where: 0, shadow: null, stale: false, out: null });
+// change that made the list, and `print` its name. `shadow` and `stale`: see readOn. `again`: the
+// places where it began again from another list.
+export const begin = (room, expect, at) => ({ room, list: null, print: null, expect, cuts: {}, old: {}, at, seats: [], signs: {}, there: [], joined: false, k: 0, n: 0, where: 0, shadow: null, stale: false, again: [], out: null });
 // Whether someone in the list has come in. Of those who were there before oneself, there is no way to know.
 export const isIn = (state, keyId) => !!state.signs[keyId] || state.there.includes(keyId);
 
@@ -200,7 +201,8 @@ export const isIn = (state, keyId) => !!state.signs[keyId] || state.there.includ
 // An admin who gets another key may have done so because someone took the one they had. Whoever was there knows which changes came before that, and
 // whoever was away does not. So a change signed with a key that was replaced only takes people out: it never brings anyone in, nor gives the
 // place to someone. To be wrong that way shows nothing to anybody. They are followed apart (`shadow`), and if the place was given to someone, one cannot
-// tell any more who is in the group: it is `stale`, and nothing is written there until someone invites this person again.
+// tell any more who is in the group: it is `stale`, and nothing is written there until whoever got it invites this person again. Unless it was given to
+// oneself, and nobody had been brought in before that.
 export async function readOn(ctx, state, rows) {
   const shown = [];
   for (const row of rows) {
@@ -219,6 +221,8 @@ export async function readOn(ctx, state, rows) {
       for (const [, keyId] of before) if (!after.some((m) => m[1] === keyId)) { cut(state, keyId, row.seq); delete state.signs[keyId]; }
       // What someone wrote before coming in does not count either.
       if (state.list) for (const [, keyId] of after) if (!before.some((m) => m[1] === keyId)) { if (state.cuts[keyId]) mend(state, keyId, row.seq); else state.cuts[keyId] = [[0, row.seq, null]]; }
+      // Beginning again from a list, whoever is in it is in, whatever was known of them.
+      if (!state.list) for (const [, keyId] of after) mend(state, keyId, row.seq);
       // Whoever gets the place has to know what each one signs with, and learns it from them: everyone says it again.
       if (state.list && next.admin !== state.list.admin) state.joined = false;
       if (!state.list) state.there = next.v === 1 ? [next.admin] : after.map((m) => m[1]).filter((keyId) => keyId !== ctx.me);
@@ -250,15 +254,21 @@ export async function readOn(ctx, state, rows) {
   }
   return shown;
 }
+const NAMES = 60;
 async function doubt(ctx, state, row, said, print) {
-  const { list, print: before } = state.shadow ?? state;
-  if (state.stale || isCut(state, list.admin, row.seq)) return;
+  const { list, print: before, names = [], grew = false } = state.shadow ?? state;
+  if (isCut({ cuts: {}, old: state.old }, list.admin, row.seq)) return;
   const next = await follow(list, before, said);
   if (!next) return;
-  state.shadow = { list: next, print };
+  // `names`: those of the changes that came after, for an invitation to be good only if it is to one of them.
+  state.shadow = { list: next, print, names: [...names, print].slice(-NAMES), grew: grew || next.members.some((m) => !list.members.some((o) => o[1] === m[1])) };
   for (const [, keyId] of state.list.members) if (seatOf(next, keyId) === undefined) { cut(state, keyId, row.seq); if (keyId === ctx.me) state.out ??= { how: 'removed', seq: row.seq }; }
-  state.stale = next.admin !== list.admin;
+  if (next.admin === list.admin) return;
+  if (next.admin === ctx.me && !state.stale && !state.shadow.grew && !state.out && sameSign(next.sign, state.signs[ctx.me])) Object.assign(state, { list: next, print, where: row.seq, joined: false, shadow: null });
+  else state.stale = true;
 }
+// Whether someone was brought in whom this person cannot be sure of.
+export const isApart = ({ list, shadow }) => !!shadow?.list.members.some((m) => !list.members.some((o) => o[1] === m[1]));
 // Rows from before, of which `state` already knows how they ended. Of the changes, those that counted lead from one to the one before.
 // `expect`: the name of the list there was after these. Returns { shown, expect }.
 export async function readBack(ctx, state, rows, expect) {
