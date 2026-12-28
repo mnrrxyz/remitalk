@@ -34,7 +34,7 @@ const TABLES = `
 const FORMAT = 3;      // of messages
 const EVERY = 60_000;      // between one push and the next, from the same bell to the same device
 const TICKET_LIFE = 10 * 60_000;
-const BATCH = 40;      // pushes in one turn
+const [BATCH, DEVICES] = [40, 150];      // pushes in one turn, and devices one bell can ring: whoever hangs false ones does not delay the rest
 const [PAGE, CROWD, EARS] = [100, 20, 500];      // messages at a time, people at a time, addresses a line can listen to
 export const LONGEST = 262_144;       // of what one line says at once
 const [PARTS, PART, ROOM] = [107, 98_400, 3 * 2 ** 30];      // of a file: how many, how long, and for all of them. Messages need room too
@@ -160,7 +160,7 @@ export class Hub {
     const bell = await bellOf(code);
     const looking = await this.lookingAt(bell);
     for (const [slot, last] of this.rung) if (!last.more && this.now() - last.at >= EVERY) this.rung.delete(slot);
-    await Promise.all(this.rows('SELECT slot FROM bells WHERE bell = ?', bell).map(({ slot }) => {
+    await Promise.all(this.rows('SELECT slot FROM bells WHERE bell = ? ORDER BY random() LIMIT ?', bell, DEVICES).map(({ slot }) => {
       if (skip.includes(slot)) return;
       if (looking.has(slot)) return this.hush(slot);
       const last = this.rung.get(slot);

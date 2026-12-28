@@ -51,6 +51,17 @@ const KINDS = {
 };
 export const brings = (c) => Object.hasOwn(KINDS, c?.type);
 export const isWhole = (c) => isPlace(c) && ['string', 'undefined'].includes(typeof c.text) && KINDS[c.type](c);
+// What someone may say in a message, in a chat or in a group. What the app says by itself (`note`, `quiet`) is not among them: otherwise anyone could
+// make it say that something happened. What makes no sense is shown like what a newer app would send. A reaction that makes none is not seen: see
+// gather in order.js.
+const isId = (s) => typeof s === 'string' && /^[\w-]{43}$/.test(s);
+export function sane(content, more = []) {
+  const { type } = content;
+  const good = type === 'text' ? typeof content.text === 'string' : type === 'react' ? true : brings(content) ? isWhole(content) : more.includes(type);
+  if (!good) return { type: 'nothing' };
+  if (content.to !== undefined && !isId(content.to)) delete content.to;      // it does not name a message
+  return content;
+}
 // Everything a message has at the server.
 export const filesOf = (c) => [c.file, ...(c.poster ? [c.poster.file] : [])];
 // A name that is what it looks like: no folders, and nothing that cannot be seen or that turns the letters around, as in "cod.exe" passing

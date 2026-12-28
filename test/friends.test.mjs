@@ -156,7 +156,7 @@ given('whoever holds the proof can end that session, but only once, and gets not
   await a.friends.poke(person(a, b));
   await a.setOnly(true);
   const heard = w.lines.flatMap((l) => l.said).map((m) => m.text).join('\n');
-  for (const secret of [a.friends.session.access, a.friends.session.refresh, 'friendship', 'poke', 'areFriends', '"only"']) assert.ok(!heard.includes(secret), secret);
+  for (const secret of [a.friends.session.access, a.friends.session.refresh, 'friendship', 'poke', 'areFriends', '"only"']) assert.doesNotMatch(heard, new RegExp(`(?<![\\w-])${secret.replace(/[.]/g, '\\.')}(?![\\w-])`), secret);      // as a word: what is locked can have any four letters together
   assert.equal([...w.remilia.sessions.values()].filter((s) => s.person.username === 'fulano').length, 1);
   await a.logOut();
   assert.equal([...w.remilia.sessions.values()].filter((s) => s.person.username === 'fulano').length, 0);

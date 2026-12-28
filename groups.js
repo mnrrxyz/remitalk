@@ -6,43 +6,47 @@
 
 import { bellOf, slotOf } from './bells.js';
 import { fromB64, random, sha256, toB64 } from './bytes.js';
-import { brings, filesOf, isWhole, pack, unpack } from './files.js';
+import { brings, filesOf, pack, unpack } from './files.js';
 import { arrange, gather, next as place } from './order.js';
 import { sizeOf } from './photos.js';
-import { begin, change, changeIn, freeSeats, isBio, isIn, isList, isName, isOut, lockChange, lockErased, lockFor, makeSigner, newRoom, printOf, readAgain, readBack, readOn, roomOf, SEATS, sameSign, seatOf, signOf } from './seats.js';
+import { begin, change, changeIn, freeSeats, isBio, isIn, isName, isOut, lockChange, lockErased, lockFor, makeSigner, nameOfChange, newRoom, printOf, readAgain, readBack, readOn, roomOf, SEATS, sameSign, seatOf, signOf } from './seats.js';
 
-const [PAGE, MOST, ASKING, GONE] = [40, 40, 20, 200];      // messages at a time, groups, invitations that wait, and those that were answered
+const [PAGE, MOST, BACK] = [40, 40, 200];      // messages at a time, groups, and how far back what was not read is looked for
+const [ASKING, EACH, GONE] = [30, 5, 200];      // invitations that wait, those of one person, and those that were answered
 const [INDEX, NOTE] = [8192, 12_288];
-const KEPT = ['list', 'expect', 'cuts', 'at', 'seats', 'signs', 'there', 'joined', 'k', 'n', 'where', 'out'];      // what follows from the box: see seats.js
+const KEPT = ['list', 'print', 'expect', 'cuts', 'at', 'seats', 'signs', 'there', 'joined', 'k', 'n', 'where', 'doubt', 'out'];      // what follows from the box: see seats.js
 const NOT_IN = 'You’re not in this group any more.';
 export const isGroup = (id) => String(id ?? '').startsWith('g:');
 const gidOf = (id) => String(id).slice(2);
+const isHash = (s) => typeof s === 'string' && /^[\w-]{43}$/.test(s);
+const connection = (error) => /connection/i.test(error.message);
 
 export class Groups {
   constructor(client) { this.client = client; this.reset(); }
-  reset() { this.all = new Map(); this.boxes = new Map(); this.index = null; this.came = []; this.asks = new Map(); this.sending = new Map(); this.work = Promise.resolve(); this.wrong = null; }
+  reset() { this.all = new Map(); this.boxes = new Map(); this.index = null; this.came = []; this.asks = new Map(); this.bad = new Map(); this.sending = new Map(); this.work = this.ready = Promise.resolve(); this.wrong = null; }
 
   // --- keys: whose each one is, checked by the client.
   ctx() {
     const { client } = this;
-    const keys = new Map([[client.account.keyId, { sub: client.me.sub, publicKey: client.me.publicKey, now: true }]]);
-    for (const [sub, { person }] of client.people) for (const [keyId, { publicKey }] of person.keys) if (sub !== client.me.sub) keys.set(keyId, { sub, publicKey, now: !person.gone && !person.stale && keyId === person.keyId });
-    return { me: client.account.keyId, whose: (id) => keys.get(id)?.sub, now: (id) => !!keys.get(id)?.now, pair: (id) => client.pair(keys.get(id).sub, id, keys.get(id).publicKey) };
+    const keys = new Map();
+    for (const [sub, { person }] of client.people) for (const [keyId, { publicKey }] of person.keys) if (sub !== client.me.sub) keys.set(keyId, { sub, publicKey, now: !person.gone && !person.stale && keyId === person.keyId, replaced: keyId !== person.keyId && person.keys.has(person.keyId) });
+    keys.set(client.account.keyId, { sub: client.me.sub, publicKey: client.me.publicKey, now: true, replaced: false });
+    return { me: client.account.keyId, whose: (id) => keys.get(id)?.sub, now: (id) => !!keys.get(id)?.now, replaced: (id) => !!keys.get(id)?.replaced, pair: (id) => client.pair(keys.get(id).sub, id, keys.get(id).publicKey) };
   }
 
-  // --- beginning. Whatever goes wrong here leaves one's chats as they are.
+  // --- beginning. One's chats do not wait for it: a group can have a lot to read, and anything that goes wrong here leaves them as they are.
+  begin() {
+    const mine = this.ready = this.start().then(() => this.retire()).catch((error) => { if (this.ready === mine) this.wrong = error; });
+    return mine;
+  }
   async start() {
-    this.boxes = new Map();
-    this.all = new Map();
-    this.asks = new Map();
     this.index = await this.client.slip('groups', INDEX);
-    await this.client.quiet('listen', { to: [this.index.address] }).then(({ slips }) => this.client.absorb(this.index, slips[this.index.address]));
+    await this.client.quiet('listen', { to: [this.index.address] }).then(({ slips }) => this.absorb(this.index, slips));
     await this.gather();
     await this.answer();
   }
   // Brings the groups the index says, and lets go of those it does not.
   async gather() {
-    const { client } = this;
     const { in: mine = {} } = this.index.data;
     for (const [id, g] of this.all) if (!mine[gidOf(id)]) this.forget(g);
     const fresh = [];
@@ -50,14 +54,15 @@ export class Groups {
     if (!fresh.length) return;
     // In an order that is no order. The boxes of groups one is not in any more are not listened to.
     const { boxes, slips } = await this.listen(fresh.flatMap((g) => [g.slip.address, ...(g.slip.data.out ? [] : [g.room.box])]));
-    for (const g of fresh) {
-      await client.absorb(g.slip, slips[g.slip.address]);
+    await Promise.all(fresh.map(async (g) => {
+      await this.absorb(g.slip, slips);
       this.take(g);
-      if (!g.state) { this.forget(g); continue; }      // its note has not come yet
+      if (!g.state) return this.forget(g);      // its note has not come yet
       await this.reach(g, g.state.out ? g.state.out.seq : Math.max(boxes[g.room.box] ?? 0, g.state.at)).catch((error) => { g.wrong = error; });
       this.soon(g);
-    }
+    }));
   }
+  async absorb(slip, slips) { if (slips[slip.address]) await this.client.absorb(slip, slips[slip.address]); }
   // If there is no room for all of them, chats go first, and then as many groups as fit.
   async listen(addresses) {
     const to = [...addresses].sort();
@@ -68,6 +73,7 @@ export class Groups {
     }
   }
   async listenAgain() { if (this.index) await this.listen([this.index.address, ...[...this.all.values()].flatMap((g) => [g.slip.address, ...(g.state.out ? [] : [g.room.box])])]).then(({ boxes }) => Promise.all([...this.all.values()].map((g) => boxes[g.room.box] && this.reach(g, boxes[g.room.box])))); }
+  async makeRoom() { const from = [...this.all.values()].flatMap((g) => [g.slip.address, g.room.box]); if (from.length) await this.client.quiet('unhear', { from }); }
   async hold(gid, secret) {
     const room = await roomOf(secret);
     const g = { id: `g:${gid}`, room, slip: await this.client.slip(`group|${gid}`, NOTE), state: null, first: 0, last: 0, trail: null, messages: new Map(), photo: null };
@@ -116,29 +122,50 @@ export class Groups {
     }
     return rows;
   }
+  // Reads what there is up to `top`. The first time, also what was seen before, for there to be something on the screen, and all that was not read yet.
+  // By parts, and leaving written how far it got: what someone who floods a group leaves there is read only once.
   reach(g, top) {
     return this.inTurn(g, async () => {
-      const { since } = g.slip.data;
+      const { since = 1, seen = 0 } = g.slip.data;
       const { state } = g;
-      const from = g.last ? g.last + 1 : Math.max(since ?? 1, Math.min(state.at + 1, top - PAGE + 1));
-      if (top < from) { g.first ||= Math.max(1, from); g.last = Math.max(g.last, top); return; }
-      const rows = await this.rows(g, from, top);
-      const [old, fresh] = [rows.filter((r) => r.seq <= state.at), rows.filter((r) => r.seq > state.at)];
-      const ctx = this.ctx();
       if (!g.last) {
-        const back = state.list ? await readBack(ctx, state, old, await printOf(state.list)) : { shown: [], expect: null };
-        g.trail = back.expect;
+        const to = Math.min(state.at, top);
+        const from = Math.max(since, Math.min(state.at + 1, top - PAGE + 1, Math.max(seen + 1, top - BACK)));
+        const back = state.list && from <= to ? await readBack(this.ctx(), state, await this.rows(g, from, to), state.print) : { shown: [], expect: state.print };
         for (const m of back.shown) this.put(g, m);
-        g.first = from;
+        Object.assign(g, { trail: back.expect, first: from, last: Math.max(to, since - 1, 0) });
       }
-      const had = !!state.list;
-      g.behind = fresh.length > PAGE;
-      for (const m of await readOn(ctx, state, fresh)) this.put(g, m);
-      if (!had && state.list) g.trail = null;      // nothing before the first list is for this person
-      g.last = Math.max(g.last, top);
+      for (let parts = 1; g.last < top; parts++) {
+        const to = Math.min(g.last + PAGE, top);
+        await this.read(g, await this.rows(g, g.last + 1, to));
+        g.last = to;
+        if (parts % 10 === 0) await this.save(g);
+        else if (parts > 1 && g.last >= top) g.behind = true;
+      }
     });
   }
-  put(g, m) { if (brings(m.content) && !isWhole(m.content)) m.content = { type: 'nothing' }; g.messages.set(m.id, m); }
+  // New rows. If a change was in doubt and someone shows that they have a list one does not, it is all read again from there: see readOn.
+  async read(g, rows) {
+    const { state } = g;
+    const had = !!state.list;
+    const claims = new Set();
+    for (const m of await readOn(this.ctx(), state, rows, { claims })) this.put(g, m);
+    if (!had && state.list) g.trail = null;      // nothing before the first list is for this person
+    for (const goal of claims) {
+      g.tried ??= new Set();
+      if (!state.doubt || g.tried.has(goal) || g.tried.size > 20) continue;
+      g.tried.add(goal);
+      const [from, to, print] = [state.doubt, state.at, state.print];
+      const all = await this.rows(g, from, to);
+      const again = Object.assign(structuredClone({ ...state, room: null }), { room: state.room, at: from - 1, doubt: null });
+      const shown = await readOn(this.ctx(), again, all, { goal });
+      if (again.print === print) continue;
+      for (const m of g.messages.values()) if (m.seq >= from) g.messages.delete(m.id);
+      for (const m of shown) this.put(g, m);
+      Object.assign(state, again);
+    }
+  }
+  put(g, m) { g.messages.set(m.id, m); }
   goBack(g) {
     return this.inTurn(g, async () => {
       const since = g.slip.data.since ?? 1;
@@ -154,7 +181,7 @@ export class Groups {
   async arrived(g, row) {
     const now = await this.inTurn(g, async () => {
       if (row.seq !== g.last + 1) return false;
-      for (const m of await readOn(this.ctx(), g.state, [row])) this.put(g, m);
+      await this.read(g, [row]);
       return g.last = row.seq;
     });
     if (!now && row.seq > g.last) await this.reach(g, row.seq);
@@ -166,8 +193,10 @@ export class Groups {
     const g = this.boxes.get(event.box);
     if (!g?.state || g.state.out) return;
     const { list } = g.state;
+    const had = g.messages.has(event.message.id);
     const message = await this.arrived(g, event.message);
     if (list !== g.state.list) { this.client.hook(); this.client.emit('key', { with: g.id }); }
+    if (!message && !had && list === g.state.list) return;      // nothing that is for this person
     this.client.emit('message', { with: g.id, message: message ?? { from: '', content: { type: 'react' } } });
   }
   // Another of one's devices changed a note.
@@ -183,6 +212,7 @@ export class Groups {
   soon(g) { this.work = this.work.then(() => this.settle(g)).catch((error) => { g.wrong = error; }); }
   async settle(g) {
     const { client } = this;
+    if (g.half || this.all.get(g.id) !== g) return;      // it is being made, or it is not here any more
     if (g.state.out) {
       if (g.left) return;
       g.left = true;
@@ -190,13 +220,15 @@ export class Groups {
       await client.quiet('unhear', { from: [g.room.box] });
       return client.hook();
     }
-    if (!g.state.list || client.me.status !== 'in') return;
+    if (!g.state.list || client.me.status !== 'in' || isOut(g.state, client.account.keyId)) return;
     if (g.behind) { g.behind = false; await this.save(g); }      // not to read all of it again next time
     const { pending, asked } = g.slip.data;
     if (pending) await this.inOrder(g, () => this.finish(g));
-    if (!g.state.joined) {
+    // Once for each list that asks for it, whether or not it comes back.
+    if (!g.state.joined && g.told !== g.state.print) {
       const signer = await this.signer(g);
-      if (!g.state.joined && !g.state.out) await this.queue(g.id, { type: 'join', sign: signOf(signer), ...(asked && { asked: true }) });
+      g.told = g.state.print;
+      if (!g.state.joined && !g.state.out) await this.queue(g.id, { type: 'join', sign: signOf(signer), ...(asked && { asked: true }) }).catch((error) => { g.told = null; throw error; });
     }
     if (g.state.list.admin !== client.account.keyId) return;
     await this.invite(g);
@@ -224,20 +256,21 @@ export class Groups {
     }
   }
   // Until there is nothing left to do. For tests, and for leaving.
-  async idle() { for (let now; now !== this.work;) { now = this.work; await now; } }
+  async idle() { await this.ready; for (let now; now !== this.work;) { now = this.work; await now; } }
 
   // --- the list of people. Only the admin changes it.
   // The change is written down before it goes: if the line falls, the same one goes again, and never another in its place.
-  sign(g, alter) { return this.inOrder(g, () => this.signNow(g, alter)); }
-  async signNow(g, alter) {
+  // `more`: what else has to be written down with it.
+  sign(g, alter, more) { return this.inOrder(g, () => this.signNow(g, alter, more)); }
+  async signNow(g, alter, more = () => {}) {
     const mine = this.client.account.keyId;
     for (let tries = 0; ; tries++) {
       await this.client.talk();
       if (g.state.list?.admin !== mine || g.state.out) throw new Error('Only the admin can do that.');
       const signer = await this.signer(g);
       if (!sameSign(signer, g.state.list.sign)) throw new Error('Only the admin can do that.');
-      const said = await change(g.state.list, signer, this.made(g), alter);
-      await this.save(g, (note) => { note.pending = said; });
+      const said = await change(g.state.list, g.state.print, signer, this.made(g), alter);
+      await this.save(g, (note) => { note.pending = said; more(note); });
       if (await this.finish(g)) return;
       if (tries > 4) throw new Error('The group keeps changing. Try again.');
     }
@@ -247,10 +280,10 @@ export class Groups {
   async finish(g) {
     const { pending } = g.slip.data;
     if (!pending) return true;
-    const print = await printOf(pending.next);
-    const is = async () => !!g.state.list && await printOf(g.state.list) === print;
-    if (!(await is()) && (!g.state.list || pending.next.v > g.state.list.v)) await this.post(g, await lockChange(g.room, pending));
-    const done = await is();
+    const print = await printOf(pending);
+    const is = () => g.state.print === print;
+    if (!is() && pending.next.v > g.state.list.v) await this.post(g, await lockChange(g.room, pending));
+    const done = is();
     await this.save(g, (note) => { if (JSON.stringify(note.pending) === JSON.stringify(pending)) delete note.pending; });
     return done;
   }
@@ -267,23 +300,29 @@ export class Groups {
   async make({ name, photo = null, subs }) {
     const { client } = this;
     await client.talk();
+    await this.ready;
     if (!isName(name)) throw new Error('Start the name with a letter, a number or an emoji.');
     if (this.count() >= MOST) throw new Error(`You can be in up to ${MOST} groups.`);
     const people = await this.members(subs.filter((sub) => sub !== client.me.sub));
     if (people.length + 1 > SEATS) throw new Error(`A group can have up to ${SEATS} people.`);
     const [secret, signer, place] = [newRoom(), await makeSigner(), photo && await this.upload(photo)];
     const g = await this.hold((await roomOf(secret)).gid, secret);
-    const said = await change(null, signer, { at: Date.now(), n: 1 }, (list) => Object.assign(list, { gid: g.room.gid, name, photo: place, admin: client.account.keyId, sign: signOf(signer), members: [[client.me.sub, client.account.keyId], ...people].map(([sub, keyId], seat) => [sub, keyId, seat]) }));
-    g.state = begin(g.room, await printOf(said.next), 0);
-    await this.save(g, (note) => Object.assign(note, { since: 1, sign: signer, pending: said, inviting: people.map(([, keyId]) => keyId) }));
-    await client.change(this.index, (index) => { (index.in ??= {})[g.room.gid] = { room: secret, seq: 1 }; });
+    const said = await change(null, null, signer, { at: Date.now(), n: 1 }, (list) => Object.assign(list, { gid: g.room.gid, name, photo: place, admin: client.account.keyId, sign: signOf(signer), members: [[client.me.sub, client.account.keyId], ...people].map(([sub, keyId], seat) => [sub, keyId, seat]) }));
+    Object.assign(g, { state: begin(g.room, await printOf(said), 0), half: true });
+    // First what makes the group, and then the notes: if the line falls half way, nobody knows of it, not even oneself, and there is nothing to mend.
+    try {
+      await this.post(g, await lockChange(g.room, said));
+      await this.save(g, (note) => Object.assign(note, { since: 1, sign: signer, inviting: people.map(([, keyId]) => keyId) }));
+      await client.change(this.index, (index) => { (index.in ??= {})[g.room.gid] = { room: secret, seq: 1 }; });
+    } catch (error) { this.forget(g); throw error; }
+    g.half = false;
     await this.listen([g.slip.address, g.room.box]);
-    await this.finish(g);
     this.soon(g);
     await client.hook();
     return g.id;
   }
   async edit(id, { name, bio, photo }) {
+    await this.ready;
     const g = this.here(id);
     const now = this.group(g);
     const place = photo === undefined || photo === now.photo ? undefined : photo && await this.upload(photo);
@@ -294,6 +333,7 @@ export class Groups {
     if (place !== undefined && before) await this.client.discard(before.file).catch(() => {});
   }
   async add(id, subs) {
+    await this.ready;
     const g = this.here(id);
     const people = await this.members(subs);
     await this.sign(g, (list) => {
@@ -301,12 +341,12 @@ export class Groups {
       if (list.members.length + fresh.length > SEATS) throw new Error(`A group can have up to ${SEATS} people.`);
       const seats = freeSeats(list);
       list.members.push(...fresh.map(([sub, keyId], i) => [sub, keyId, seats[i]]));
-    });
-    await this.save(g, (note) => { note.inviting = [...new Set([...(note.inviting ?? []), ...people.map(([, keyId]) => keyId)])]; });
+    }, (note) => { note.inviting = [...new Set([...(note.inviting ?? []), ...people.map(([, keyId]) => keyId)])]; });
     this.soon(g);
   }
-  async remove(id, sub) { const g = this.here(id); await this.sign(g, (list) => { list.members = list.members.filter((m) => m[0] !== sub); }); this.soon(g); }
+  async remove(id, sub) { await this.ready; const g = this.here(id); await this.sign(g, (list) => { list.members = list.members.filter((m) => m[0] !== sub); }); this.soon(g); }
   async handOver(id, sub) {
+    await this.ready;
     const g = this.here(id);
     const [, keyId] = g.state.list.members.find((m) => m[0] === sub) ?? [];
     const sign = g.state.signs[keyId];
@@ -316,8 +356,8 @@ export class Groups {
   }
   // It counts at once, whether or not the admin is there. The admin's app takes them out of the list later.
   async leave(id) {
+    await this.ready;
     const g = this.here(id);
-    await this.idle();
     await this.queue(id, { type: 'leave' });
     await this.settle(g);
   }
@@ -327,67 +367,82 @@ export class Groups {
   async invite(g) {
     for (const keyId of g.slip.data.inviting ?? []) {
       const [sub] = g.state.list.members.find((m) => m[1] === keyId) ?? [];
-      if (sub) try { await this.client.queue(sub, { type: 'invite', room: g.room.secret, seq: g.state.where, print: await printOf(g.state.list), once: toB64(random(16)) }); } catch (error) { if (/connection/i.test(error.message)) throw error; }
+      if (sub) try { await this.client.queue(sub, { type: 'invite', room: g.room.secret, seq: g.state.where, print: g.state.print, once: toB64(random(16)) }); } catch (error) { if (connection(error)) throw error; }
       await this.save(g, (note) => { note.inviting = note.inviting?.filter((one) => one !== keyId); });
     }
   }
-  // The client leaves here the invitations it finds among the messages of two people. They are answered once chats and groups are in.
-  // `at`: when, by the clock of whoever sent it.
-  invited(sub, keyId, { content, at }) { if (/^[\w-]{43}$/.test(content.room) && /^[\w-]{43}$/.test(content.print) && Number.isSafeInteger(content.seq) && content.seq > 0) this.came.push({ sub, keyId, room: content.room, seq: content.seq, print: content.print, at }); }
+  // The client leaves here the invitations it finds among the messages of two people. They are answered once groups are in. `at`: when, by the clock
+  // of whoever sent it.
+  invited(sub, keyId, { content: { room, seq, print }, at }) { if (isHash(room) && isHash(print) && Number.isSafeInteger(seq) && seq > 0 && this.came.length < 1000) this.came.push({ sub, keyId, room, seq, print, at }); }
+  // `asks`: { gid: [{ room, seq, print, sub, keyId, at }, ...] }, one of each person who says they are the admin. One that leads nowhere is not written
+  // down: otherwise anyone could spoil the good one with it.
   async answer() {
     const { client } = this;
     if (!this.index) return;
-    for (const { sub, keyId, room, seq, print, at } of this.came.splice(0)) {
-      const { gid } = await roomOf(room);
-      if ((await client.about(sub)).data.blocked || (this.index.data.done?.[gid] ?? 0) >= seq || this.index.data.in?.[gid] && !this.all.get(`g:${gid}`)?.state?.out) continue;
-      const direct = client.isFriend(sub) && this.count() < MOST;
+    for (const ask of this.came.splice(0)) {
+      const { sub, seq } = ask;
+      if ((this.bad.get(sub) ?? 0) >= EACH || (await client.about(sub)).data.blocked) continue;
+      const found = await this.peek(ask).catch((error) => { if (connection(error)) throw error; return null; });
+      if (!found) { this.bad.set(sub, (this.bad.get(sub) ?? 0) + 1); continue; }
+      const { gid } = found;
+      if ((this.index.data.done?.[`${gid}|${sub}`] ?? 0) >= seq || this.index.data.in?.[gid] && !this.all.get(`g:${gid}`)?.state?.out) continue;
+      if (client.isFriend(sub) && this.count() < MOST) { await this.enter(found, false).catch((error) => { this.wrong = error; }); continue; }
       await client.change(this.index, (index) => {
         const asks = index.asks ??= {};
-        if (!asks[gid] && (Object.keys(asks).length >= ASKING || Object.values(asks).filter((one) => one.sub === sub).length >= 5)) return;      // nobody fills this up
-        asks[gid] = { room, seq, print, sub, keyId, at };
+        const all = Object.values(asks).flat();
+        const others = (asks[gid] ?? []).filter((one) => one.sub !== sub);
+        if (others.length > 2 || others.length === (asks[gid] ?? []).length && (all.length >= ASKING || all.filter((one) => one.sub === sub).length >= EACH)) return;      // nobody fills this up
+        asks[gid] = [...others, ask];
       });
-      if (direct && this.index.data.asks?.[gid]) await this.join(`g:${gid}`, false).catch(() => {});
     }
   }
-  // What an invitation leads to, as long as it comes from whoever is the admin and this person is there.
-  async look(gid) {
-    const ask = this.index.data.asks?.[gid];
-    if (!ask) return null;
-    if (this.asks.get(gid)?.print === ask.print) return this.asks.get(gid);
+  // What an invitation leads to, as long as it comes from whoever is the admin and this person is there. Null if it leads nowhere.
+  async peek(ask) {
+    if (this.asks.has(ask.print)) return this.asks.get(ask.print);
     const room = await roomOf(ask.room);
     const { messages: [row] } = await this.client.quiet('read', { box: room.box, before: ask.seq + 1, limit: 1 });
-    const { next } = (row?.seq === ask.seq && await changeIn(room, row)) || {};
-    if (!isList(next) || next.gid !== gid || next.admin !== ask.keyId || seatOf(next, this.client.account.keyId) === undefined || await printOf(next) !== ask.print) { await this.done(gid, ask.seq); return null; }
-    const found = { ...ask, gid, room, list: next };
-    this.asks.set(gid, found);
+    const said = row?.seq === ask.seq ? await changeIn(room, row) : null;
+    if (await nameOfChange(said) !== ask.print) return null;
+    const { next } = said;
+    if (next.gid !== room.gid || next.admin !== ask.keyId || seatOf(next, this.client.account.keyId) === undefined) return null;
+    const found = { ...ask, gid: room.gid, room, list: next };
+    this.asks.set(ask.print, found);
     return found;
   }
+  async look(gid) { const [ask] = this.index?.data.asks?.[gid] ?? []; return ask ? this.peek(ask) : null; }
   // An invitation that was answered does not come back, however many times it is read.
-  async done(gid, seq, more = () => {}) {
+  async done({ gid, sub, seq }, more = () => {}) {
     await this.client.change(this.index, (index) => {
-      delete index.asks?.[gid];
-      index.done = Object.fromEntries([...Object.entries(index.done ?? {}).filter(([one]) => one !== gid), [gid, Math.max(seq, index.done?.[gid] ?? 0)]].slice(-GONE));
+      if (index.asks?.[gid]) { index.asks[gid] = index.asks[gid].filter((one) => one.sub !== sub); if (!index.asks[gid].length) delete index.asks[gid]; }
+      const name = `${gid}|${sub}`;
+      index.done = Object.fromEntries([...Object.entries(index.done ?? {}).filter(([one]) => one !== name), [name, Math.max(seq, index.done?.[name] ?? 0)]].slice(-GONE));
       more(index);
     });
   }
-  async join(id, asked = true) {
-    const { client } = this;
-    const gid = gidOf(id);
-    if (this.count() >= MOST) throw new Error(`You can be in up to ${MOST} groups.`);
-    const ask = await this.look(gid);
+  async join(id) {
+    await this.ready;
+    const ask = await this.look(gidOf(id));
     if (!ask) throw new Error('That invitation is not good any more.');
-    const back = this.all.get(id);      // someone who had been there goes on from where they were
+    await this.enter(ask, true);
+  }
+  async enter(ask, asked) {
+    const { client } = this;
+    if (this.count() >= MOST) throw new Error(`You can be in up to ${MOST} groups.`);
+    const { gid } = ask;
+    const back = this.all.get(`g:${gid}`);      // someone who had been there goes on from where they were
     const g = back ?? await this.hold(gid, ask.room.secret);
-    if (back) Object.assign(g, { left: false }); else g.state = begin(g.room, ask.print, ask.seq - 1);
-    if (back) g.state.out = null;
-    await this.save(g, (note) => { note.since ??= ask.seq; if (!back) note.since = ask.seq; note.out = null; if (asked) note.asked = true; else delete note.asked; });
-    await this.done(gid, ask.seq, (index) => { (index.in ??= {})[gid] = { room: ask.room.secret, seq: ask.seq }; });
+    if (!back) g.state = begin(g.room, ask.print, ask.seq - 1);
+    await this.save(g, (note) => { if (!back) note.since = ask.seq; if (asked) note.asked = true; else delete note.asked; });
+    await this.done(ask, (index) => { (index.in ??= {})[gid] = { room: ask.room.secret, seq: ask.seq, sub: ask.sub }; });
     const { boxes } = await this.listen([g.slip.address, g.room.box]);
     await this.reach(g, Math.max(boxes[g.room.box] ?? 0, ask.seq));
+    if (g.state.out || !g.state.list) { g.left = false; this.soon(g); if (asked) throw new Error('That invitation is not good any more.'); return; }
+    Object.assign(g, { left: false, told: null });
+    await this.save(g);
     this.soon(g);
     await client.hook();
   }
-  async decline(id) { const ask = this.index.data.asks?.[gidOf(id)]; if (ask) await this.done(gidOf(id), ask.seq); }
+  async decline(id) { const ask = await this.look(gidOf(id)); if (ask) await this.done(ask); }
   count() { return [...this.all.values()].filter((g) => !g.state?.out).length; }
 
   // --- messages
@@ -403,7 +458,8 @@ export class Groups {
     const said = { once: toB64(random(16)), ...content };
     const { row } = await this.post(g, async () => {
       const { at, n } = place([], '');      // the time; the place comes from everything that was read
-      return { ...await lockFor(this.ctx(), g.state, { ...said, at, n: Math.max(n, g.state.n + 1), k: g.state.k + 1 }), eraser: await sha256(await client.own.eraser(said.once)) };
+      const locked = await lockFor(this.ctx(), g.state, { ...said, at, n: Math.max(n, g.state.n + 1), k: g.state.k + 1 });
+      return { ...locked, ...(said.type === 'leave' ? { kept: true } : { eraser: await sha256(await client.own.eraser(said.once)) }) };
     }, !['react', 'join', 'leave'].includes(said.type));
     return this.view(g).then(({ all }) => all.find((m) => m.id === row.id) ?? g.messages.get(row.id));
   }
@@ -434,6 +490,7 @@ export class Groups {
     return Promise.all([...new Set([this.client.ear, ...Object.values(this.client.book.data.devices ?? {}).map((d) => d.ear)])].slice(0, 50).map((ear) => slotOf(ear, bell)));
   }
   async erase(id, name) {
+    await this.ready;
     const g = this.here(id);
     const m = g.messages.get(name);
     if (!m || m.from !== this.client.me.sub || m.content?.type === 'note') throw new Error('Only whoever wrote a message can delete it.');
@@ -444,7 +501,13 @@ export class Groups {
   // In order, with what happened in the group among what was said, and without whoever this person blocked.
   async view(g) {
     const blocked = new Set((await this.client.blocked()).map((b) => b.sub));
-    const all = arrange([...g.messages.values()]).map((m) => {
+    // What was said while this person was out is not missing: each stretch is put in order by itself.
+    const away = (g.state.cuts[this.client.account.keyId] ?? []).filter(([, to]) => to).map(([, to]) => to);
+    const parts = [];
+    for (const m of g.messages.values()) (parts[away.filter((to) => m.seq >= to).length] ??= []).push(m);
+    const placed = [];
+    for (const part of parts) if (part) placed.push(...arrange(part, { after: placed.at(-1)?.when ?? 0 }));
+    const all = placed.map((m) => {
       if (m.content?.type === 'note') return { ...m, from: m.content.by };
       if (m.content?.type === 'leave') return { ...m, content: { type: 'note', what: 'left', by: m.from } };
       if (m.content?.type === 'join') return { ...m, content: m.content.asked === true ? { type: 'note', what: 'joined', by: m.from } : { type: 'quiet' } };
@@ -454,14 +517,16 @@ export class Groups {
   }
   unread(g, all) { return all.filter((m) => m.from !== this.client.me.sub && !m.deleted && m.content.type !== 'note' && m.seq > (g.slip.data.seen ?? 0)); }
   async history(id, count = 60) {
-    if (this.index?.data.asks?.[gidOf(id)] && !(this.all.has(id) && !this.all.get(id).state.out)) return { messages: [], more: false, lost: false, newFrom: null, blocked: false, stranger: true };
+    await this.ready;
+    if (this.index?.data.asks?.[gidOf(id)] && !(this.all.has(id) && !this.all.get(id).state?.out)) return { messages: [], more: false, lost: false, newFrom: null, blocked: false, stranger: true };
     const g = this.get(id);
     let { all, more, lost } = await this.view(g);
     while (all.length < count && more) { await this.goBack(g); ({ all, more, lost } = await this.view(g)); }
     return { messages: all, more, lost, newFrom: this.unread(g, all)[0]?.id ?? null, blocked: false, stranger: false };
   }
-  async older(id) { return this.history(id, (await this.view(this.get(id))).all.length + 60); }
+  async older(id) { await this.ready; return this.history(id, (await this.view(this.get(id))).all.length + 60); }
   async message(id, name) {
+    await this.ready;
     const g = this.get(id);
     for (;;) {
       const { all, more } = await this.view(g);
@@ -482,13 +547,18 @@ export class Groups {
   }
   asked({ gid, list, sub }) { return { id: `g:${gid}`, name: list.name, bio: list.bio, photo: null, admin: sub, status: 'invited', by: sub, members: list.members.map(([one]) => ({ sub: one, invited: one === this.client.me.sub })) }; }
   async groupOf(id) {
+    await this.ready;
     const g = this.all.get(id);
-    if (g && !g.state.out) return this.group(g);
+    if (g?.state?.list && !g.state.out) return this.group(g);
     const ask = await this.look(gidOf(id));
     if (ask) return this.asked(ask);
     return this.group(this.get(id));
   }
+  // They are waited for a little, so that they come together with the chats. If they take long, the screens are told when they are here.
   async chats() {
+    let here = false;
+    await Promise.race([this.ready.then(() => { here = true; }), new Promise((ok) => { const timer = setTimeout(ok, 1500); timer.unref?.(); })]);
+    if (!here) this.ready.then(() => this.client.emit('seen'));
     const list = [];
     for (const gid of Object.keys(this.index?.data.asks ?? {})) {
       const ask = await this.look(gid).catch(() => null);
@@ -521,16 +591,17 @@ export class Groups {
     }).catch(() => {});
   }
   async seen(id) { const g = this.all.get(id); if (g?.state?.list) await this.save(g, (note) => { delete note.unread; note.seen = Math.max(note.seen ?? 0, g.last); }); }
-  async markUnread(id) { await this.save(this.get(id), (note) => { note.unread = true; }); }
+  async markUnread(id) { await this.ready; await this.save(this.get(id), (note) => { note.unread = true; }); }
   isMuted(id) { return !!this.all.get(id)?.slip.data.mute; }
-  async mute(id, on) { await this.save(this.get(id), (note) => { if (!!note.mute === on) return; if (on) Object.assign(note, { mute: true, downs: (note.downs ?? 0) + 1 }); else delete note.mute; }); }
+  async mute(id, on) { await this.ready; await this.save(this.get(id), (note) => { if (!!note.mute === on) return; if (on) Object.assign(note, { mute: true, downs: (note.downs ?? 0) + 1 }); else delete note.mute; }); }
   // Only once one is out of it. Nothing of it stays here.
   async hide(id) {
+    await this.ready;
     const g = this.get(id);
     if (!g.state.out) throw new Error('Leave the group first.');
-    const { seq } = this.index.data.in?.[g.room.gid] ?? { seq: 0 };
+    const { seq = 0, sub = this.client.me.sub } = this.index.data.in?.[g.room.gid] ?? {};
     this.forget(g);
-    await this.done(g.room.gid, seq, (index) => { delete index.in?.[g.room.gid]; });
+    await this.done({ gid: g.room.gid, sub, seq }, (index) => { delete index.in?.[g.room.gid]; });
     await this.client.quiet('drop', { addresses: [g.slip.address] });
     this.client.slips.delete(g.slip.address);
     this.client.kept.delete(g.slip.address);

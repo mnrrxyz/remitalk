@@ -12,7 +12,7 @@ import { checkProof, commitment, handleOf, hashOfList, keyId } from './proof.js'
 import { holdAccountKey, lockMessage, lockSlip, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry, together } from './keys.js';
 import { Line } from './line.js';
 import { arrange, gather, next } from './order.js';
-import { brings, filesOf, isWhole, unpack } from './files.js';
+import { brings, filesOf, sane, unpack } from './files.js';
 import { Groups, isGroup } from './groups.js';
 import { sizeOf } from './photos.js';
 import { cover, sealId, uncover } from './permits.js';
@@ -245,6 +245,7 @@ export class Client extends EventTarget {
   async begin() {
     if (!this.account || this.account.keyId !== this.me?.keyId) throw new Error('This trial is by invitation.');
     if ((await keyId(this.me.publicKey)) !== this.account.keyId) throw new Error('The server gave a key that is not yours.');
+    this.groups.reset();      // before reading anything: there may be invitations among the messages
     // Who one is goes into the address of every box and into the safety codes. RemiliaNET said it at login: the server cannot change it.
     const device = await this.store.get('device');
     if (!device.sub) await this.store.set('device', { ...device, sub: this.me.sub });      // logged in before this was kept
@@ -268,11 +269,10 @@ export class Client extends EventTarget {
     await this.hearFrom([this.book.address]);
     await this.follow();
     this.turn = this.members?.turn;      // which list the keys in use are from. Only once all of it was checked
-    this.groups.reset();
-    await this.groups.start().catch((error) => { this.groups.wrong = error; });
-    await this.groups.retire().catch(() => {});
     await this.tidy().catch(() => {});
     this.hook();
+    // Groups go by themselves. People who are gone can only be forgotten once it is known whom they need.
+    this.groups.begin().then(() => this.groups.wrong || this.tidy(true)).then(() => this.hook()).catch(() => {});
   }
 
   // --- permits: see permits.js
@@ -384,7 +384,12 @@ export class Client extends EventTarget {
       }
     }
     // All of them again, and not only the new ones, which would say whose they are.
-    if (fresh) await this.hearFrom([...addresses, ...this.boxes.keys()]);
+    if (fresh) await this.hearFrom([...addresses, ...this.boxes.keys()]).catch(async (error) => {
+      if (!/does not fit/.test(error.message)) throw error;
+      await this.groups.makeRoom();      // chats of two go first
+      await this.hearFrom([...addresses, ...this.boxes.keys()]);
+      this.groups.listenAgain().catch(() => {});
+    });
     await this.retire();
     if (before !== print()) await this.store.set('known', this.known);
   }
@@ -574,11 +579,11 @@ export class Client extends EventTarget {
   }
   // The book is put up to date when the app opens, and not when someone writes: what the server sees change at the same time
   // would go together.
-  async tidy() {
+  async tidy(all = false) {
     if (this.me.status !== 'in') return;
     const { id } = await this.store.get('device');
     const talked = new Set([...[...this.boxes.values()].filter((b) => b.last).map((b) => b.sub), ...this.groups.needs()]);
-    for (const sub of this.known.keys()) if (!talked.has(sub) && this.people.get(sub)?.person.gone) { this.known.delete(sub); this.people.delete(sub); }
+    if (all) for (const sub of this.known.keys()) if (!talked.has(sub) && this.people.get(sub)?.person.gone) { this.known.delete(sub); this.people.delete(sub); }
     await this.change(this.book, (book) => {
       (book.devices ??= {})[id] = { name: this.deviceName, ear: this.ear, day: today() };
       book.people ??= {};
@@ -601,9 +606,7 @@ export class Client extends EventTarget {
       const { from, at, n, k, once, ...content } = await openMessage(pair, this.own, this.account.keyId, message);
       if (from !== this.account.keyId && from !== theirKey) return null;
       if (from === theirKey && seq > (this.known.get(sub)?.until?.[theirKey] ?? Infinity)) { where.cut = Math.max(where.cut ?? 0, seq); return null; }
-      if (content.to !== undefined && !/^[\w-]{43}$/.test(content.to)) delete content.to;      // it does not name a message
-      if (brings(content) && !isWhole(content)) content.type = 'nothing';
-      return { ...message, from: from === theirKey ? sub : this.me.sub, at, n, k, once, ...(content.type === 'deleted' ? { deleted: true } : { content }) };
+      return { ...message, from: from === theirKey ? sub : this.me.sub, at, n, k, once, ...(content.type === 'deleted' ? { deleted: true } : { content: sane(content, ['invite']) }) };
     } catch { return null; }
   }
   // One thing at a time in each box, so that what is loaded never has holes: it goes from `first` to `last`.
@@ -719,7 +722,7 @@ export class Client extends EventTarget {
   // `emoji`: one of REACTIONS, or null to take it back. For the server it is one more message.
   react(sub, to, emoji) { return this.queue(sub, { type: 'react', to, emoji, once: toB64(random(16)) }); }
   queue(sub, content) {
-    if (isGroup(sub)) return this.talk().then(() => this.groups.queue(sub, content));
+    if (isGroup(sub)) return this.talk().then(() => this.groups.ready).then(() => this.groups.queue(sub, content));
     const sent = (this.sending.get(sub) ?? Promise.resolve()).catch(() => {}).then(() => this.deliver(sub, content));
     this.sending.set(sub, sent);
     return sent;
@@ -740,7 +743,7 @@ export class Client extends EventTarget {
       const message = { ...locked, eraser: await sha256(await this.own.eraser(content.once)) };
       try {
         // A reaction rings on nobody's phone. So that it does not show, it goes with a bell too: one that leads nowhere.
-        const bell = content.type === 'react' ? toB64(random(16)) : await box.pair.bell(person.keyId);
+        const bell = ['react', 'invite'].includes(content.type) ? toB64(random(16)) : await box.pair.bell(person.keyId);
         const sent = await this.quiet('post', { box: box.box, message, bell, turn });
         if (this.only) this.hook();      // whoever one writes to is not a stranger any more, and may ring
         return await this.arrived(box, sent);
