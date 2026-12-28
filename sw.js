@@ -26,14 +26,14 @@ const noticesOf = async (sub) => (await self.registration.getNotifications()).fi
 async function show(said) {
   const who = said && (await change('callers', (all) => all))?.get(said.bell);
   if (!who || !(said.n > 0)) return null;
-  const { sub, handle } = who;
+  const { sub, handle, name } = who;      // `name`: of a group
   // How many are unread. The app writes it every time it is looked at.
   const n = (await change('rang', (all) => new Map(all).set(sub, (all?.get(sub) ?? 0) + said.n))).get(sub);
   await change('shown', (all) => new Map(all).set(sub, true));
   // `tag` makes the new one take the place of the old one, but not on iPhone (WebKit, bug 258922). There the old one has to be closed,
   // and it can only be closed 30 seconds after it was shown: the server lets a minute go by.
   for (const old of await noticesOf(sub).catch(() => [])) old.close();
-  return [`~${handle}`, { body: n > 1 ? `${n} new messages` : 'New message', icon: '/icon-192.png', tag: sub, renotify: true, data: { sub } }];
+  return [name ?? `~${handle}`, { body: name ? (n > 1 ? `${n} new group messages` : 'New group message') : n > 1 ? `${n} new messages` : 'New message', icon: '/icon-192.png', tag: sub, renotify: true, data: { sub } }];
 }
 self.addEventListener('push', (event) => {
   let said = null;

@@ -1,0 +1,237 @@
+// Groups: what locks a message for several people, and who those people are. Nothing here talks to the server: see groups.js.
+//
+// There is no key of the group: it would have to change every time someone leaves, and two changes at once would break it in two. Each
+// message is locked with a key that is used once, and a copy of that key goes with it for each member, locked with the secret whoever
+// writes and that member already share. To take someone out is to stop making their copy. A copy opens only for its message, its writer
+// and its reader, so whoever gets one can neither change what was said nor pass for someone else.
+//
+// A group has one box, always the same. Messages go there, and so do the changes of its list of people. Everyone reads all of it, in the
+// same order, so everyone ends up with the same list. A change is signed by the admin, and can be opened by anyone who has the room: nobody
+// can be left without knowing. The server does not let anyone erase one (`kept`).
+
+import { fromB64, random, sha256, toB64, toText, utf8 } from './bytes.js';
+
+export const SEATS = 30;
+const TALK = 'remitalk/v1/group/';
+const EC = { name: 'ECDSA', namedCurve: 'P-256' };
+const SIGN = { name: 'ECDSA', hash: 'SHA-256' };
+const ENDLESS = 2 ** 50;      // see order.js
+// What is inside a short message, and inside any change of the list: whoever sees how long they are does not learn how many people there are.
+const [LEAST, LIST] = [3584, 5120];
+
+const work = async (what, key, iv, outside, data) => new Uint8Array(await crypto.subtle[what]({ name: 'AES-GCM', iv, additionalData: utf8(TALK + JSON.stringify(outside)) }, key, data));
+const shut = async (key, outside, bytes) => { const iv = random(12); return toB64(new Uint8Array([...iv, ...await work('encrypt', key, iv, outside, bytes)])); };
+const undo = (key, outside, data) => { const bytes = fromB64(data); return work('decrypt', key, bytes.slice(0, 12), outside, bytes.slice(12)); };
+const keyFrom = (bytes) => crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+function pad(text, least = 0) {
+  const body = utf8(text);
+  const padded = new Uint8Array(Math.max(least, Math.ceil((body.length + 1) / 512) * 512)).fill(32);
+  padded.set(body);
+  return padded;
+}
+
+// --- the room: a secret all members have. The address of the box, the bell and what goes around each message come out of it. It does not
+// protect what is said: whoever leaves still knows it.
+export const newRoom = () => toB64(random());
+export async function roomOf(secret) {
+  const base = await crypto.subtle.importKey('raw', fromB64(secret), 'HKDF', false, ['deriveKey', 'deriveBits']);
+  const use = (name) => ({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: utf8(TALK + name) });
+  const code = async (name) => toB64(await crypto.subtle.deriveBits(use(name), base, 128));
+  const [gid, box, bell, key] = await Promise.all([code('gid'), code('box'), code('bell'), crypto.subtle.deriveKey(use('outer'), base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])]);
+  return { secret, gid, box, bell, key };
+}
+
+// --- what an admin signs with. Each member makes one for each group, and tells the others its public half: whoever gets the admin's place
+// signs with their own.
+export async function makeSigner() {
+  const pair = await crypto.subtle.generateKey(EC, true, ['sign', 'verify']);
+  const { x, y, d } = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  return { x, y, d };
+}
+export const signOf = ({ x, y }) => ({ x, y });
+export const sameSign = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y;
+
+// --- the list: { gid, v, prev, name, bio, photo, admin, sign, members: [[sub, keyId, seat], ...] }. Whether it makes sense does not depend
+// on whom each one knows: otherwise it would be good for some and not for others.
+const isHash = (s) => typeof s === 'string' && /^[\w-]{43}$/.test(s);
+const isCode = (s) => typeof s === 'string' && /^[\w-]{22}$/.test(s);
+const only = (o, ...keys) => !!o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).sort().join() === keys.sort().join();
+const differ = (all) => new Set(all).size === all.length;
+const hidden = /[\p{Cc}\p{Zl}\p{Zp}\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u;
+export const isSign = (s) => only(s, 'x', 'y') && isHash(s.x) && isHash(s.y);
+// It begins with a letter, a number or an emoji: no sign that looks like ~ can make it pass for someone's handle.
+export const isName = (s) => typeof s === 'string' && s === s.trim() && [...s].length <= 50 && /^[\p{L}\p{N}\p{Extended_Pictographic}¿¡("«#]/u.test(s) && !hidden.test(s) && !s.includes('~');
+export const isBio = (s) => typeof s === 'string' && s === s.trim() && [...s].length <= 200 && !hidden.test(s.replaceAll('\n', ''));
+const isPhoto = (p) => p === null || only(p, 'file', 'key', 'parts', 'sum') && isCode(p.file) && isHash(p.key) && isHash(p.sum) && p.parts === 1;
+export function isList(l) {
+  return only(l, 'gid', 'v', 'prev', 'name', 'bio', 'photo', 'admin', 'sign', 'members') && isCode(l.gid) && Number.isSafeInteger(l.v) && l.v > 0 && (l.v === 1 ? l.prev === null : isHash(l.prev))
+    && isName(l.name) && isBio(l.bio) && isPhoto(l.photo) && isSign(l.sign) && Array.isArray(l.members) && l.members.length > 0 && l.members.length <= SEATS
+    && l.members.every((m) => Array.isArray(m) && m.length === 3 && typeof m[0] === 'string' && /^[\w-]{1,64}$/.test(m[0]) && isCode(m[1]) && Number.isSafeInteger(m[2]) && m[2] >= 0 && m[2] < SEATS)
+    && [0, 1, 2].every((i) => differ(l.members.map((m) => m[i]))) && l.members.some((m) => m[1] === l.admin);
+}
+const flat = (l) => JSON.stringify([l.gid, l.v, l.prev, l.name, l.bio, l.photo && [l.photo.file, l.photo.key, l.photo.parts, l.photo.sum], l.admin, l.sign.x, l.sign.y, l.members]);
+export const printOf = (l) => sha256(`${TALK}list|${flat(l)}`);
+export const seatOf = (list, keyId) => list?.members.find((m) => m[1] === keyId)?.[2];
+export const freeSeats = (list) => Array.from({ length: SEATS }, (_, i) => i).filter((i) => !list.members.some((m) => m[2] === i));
+
+// What changed from one list to the next, for people to read: { by, all: [{ what, whom, more }] }. It goes with the change, and has to be what
+// really changed: further back there is no list before to compare with.
+export function tell(was, now) {
+  const some = (what, members) => (members.length ? [{ what, whom: members.slice(0, 3).map((m) => m[0]), more: Math.max(0, members.length - 3) }] : []);
+  const missing = (one, other) => one.members.filter((m) => !other?.members.some((o) => o[1] === m[1]));
+  const by = (was ?? now).members.find((m) => m[1] === (was ?? now).admin)[0];
+  if (!was) return { by, all: [{ what: 'created' }, ...some('added', now.members.filter((m) => m[0] !== by))] };
+  return { by, all: [
+    ...some('added', missing(now, was)), ...some('removed', missing(was, now)), ...(now.name !== was.name ? [{ what: 'named', name: now.name }] : []), ...(now.photo?.file !== was.photo?.file ? [{ what: 'photo' }] : []),
+    ...(now.admin !== was.admin ? some('admin', now.members.filter((m) => m[1] === now.admin)) : []),
+  ] };
+}
+const signed = (next, { at, n }) => utf8(`${TALK}sign|${flat(next)}|${at}|${n}`);
+// `alter` changes a copy of the list. `was` is null for the first one. `made`: { at, n }, its time and its place: see order.js.
+export async function change(was, signer, made, alter) {
+  const next = was ? { ...structuredClone(was), v: was.v + 1, prev: await printOf(was) } : { v: 1, prev: null, bio: '', photo: null };
+  alter(next);
+  if (!isList(next)) throw new Error('That can’t be done to this group.');
+  const key = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', ...signer }, EC, false, ['sign']);
+  return { next, made, told: tell(was, next), signature: toB64(await crypto.subtle.sign(SIGN, key, signed(next, made))) };
+}
+const isMade = (m) => only(m, 'at', 'n') && [m.at, m.n].every((x) => Number.isSafeInteger(x) && x > 0);
+const isTold = (told, was, next) => JSON.stringify(told) === JSON.stringify(tell(was, next));
+// The list that comes after `was`, or null.
+export async function follow(was, said) {
+  try {
+    const { next, made, told, signature } = said;
+    if (!isList(next) || !isMade(made) || next.gid !== was.gid || next.v !== was.v + 1 || next.prev !== await printOf(was) || !isTold(told, was, next)) return null;
+    const before = new Map(was.members.map((m) => [m[1], m]));
+    if (next.members.some((m) => before.has(m[1]) && String(before.get(m[1])) !== String(m))) return null;      // nobody changes seats
+    if ((next.admin === was.admin) !== sameSign(next.sign, was.sign)) return null;      // the place and what signs for it go together
+    const key = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', ...was.sign }, EC, false, ['verify']);
+    return await crypto.subtle.verify(SIGN, key, fromB64(signature), signed(next, made)) ? next : null;
+  } catch { return null; }
+}
+export async function lockChange(room, said) {
+  const id = await sha256(`${TALK}change|${room.box}|${JSON.stringify(said)}`);
+  return { id, kept: true, data: await shut(room.key, ['message', room.box, id], pad(JSON.stringify({ change: said }), LIST)) };
+}
+
+// --- cuts: { keyId: [[from, to], ...] }, places in this box. What a key wrote between them does not count: whoever had it left, was taken out,
+// or was in between. `old`: { keyId: from }, of keys that were replaced, which do not come back.
+const isCut = ({ cuts, old }, keyId, seq) => seq > (old[keyId] ?? Infinity) || (cuts[keyId] ?? []).some(([from, to]) => seq > from && seq < (to ?? Infinity));
+export const isOut = ({ cuts, old }, keyId) => old[keyId] !== undefined || (cuts[keyId] ?? []).some(([, to]) => to === undefined || to === null);
+const cut = (state, keyId, seq) => { if (!isOut({ ...state, old: {} }, keyId)) (state.cuts[keyId] ??= []).push([seq]); };
+const mend = (state, keyId, seq) => { for (const range of state.cuts[keyId] ?? []) range[1] ??= seq; };
+
+// --- messages. `ctx`, from groups.js: { me, whose(keyId), pair(keyId), now(keyId) }: my key, who has each one, what I share with them, and
+// whether it is the one they use now. All of them were checked with RemiliaNET's signature.
+const nameFor = (room, said) => sha256(`${TALK}name|${room.gid}|${room.box}|${said}`);
+async function seal(ctx, { room, list, ...state }, said, id, kind) {
+  const once = random();
+  const copies = Array.from({ length: SEATS }, () => toB64(random(60)));      // an empty seat has something in it too
+  await Promise.all(list.members.map(async ([sub, keyId, seat]) => {
+    if (ctx.whose(keyId) !== sub || !ctx.now(keyId) || isOut(state, keyId)) return;
+    copies[seat] = await shut((await ctx.pair(keyId)).key, [kind, room.gid, room.box, id, ctx.me, keyId], once);
+  }));
+  const body = await shut(await keyFrom(once), ['body', id], pad(said));
+  return { id, data: await shut(room.key, ['message', room.box, id], pad(JSON.stringify({ copies, body }), LEAST)) };
+}
+// `content` has `at`, `n`, `k` and `once`, as in keys.js.
+export async function lockFor(ctx, state, content) {
+  const said = JSON.stringify({ ...content, from: ctx.me });
+  return seal(ctx, state, said, await nameFor(state.room, said), 'copy');
+}
+// What takes the place of a message that was erased. That it was erased, and by whom, is what each copy says.
+export const lockErased = (ctx, state, id, { at, n, k, once }) => seal(ctx, state, JSON.stringify({ type: 'deleted', from: ctx.me, at, n, k, once }), id, 'erased');
+
+const whole = (x) => Number.isSafeInteger(x) && x > 0;
+// Who wrote it is not said outside. It is tried with everyone who is, or was, in the group. What does not open is as if it had not come: if it
+// took the place of something real, the next one from the same person shows that one is missing (`k`, in order.js).
+async function openRow(ctx, state, { id, seq, data }, inner) {
+  const { room, list, cuts, old, seats } = state;
+  if (!Array.isArray(inner?.copies)) return null;
+  for (const from of new Set([...list.members.map((m) => m[1]), ...Object.keys(cuts), ...Object.keys(old)])) {
+    const sub = ctx.whose(from);
+    if (!sub || isCut(state, from, seq)) continue;
+    const { key } = await ctx.pair(from);
+    for (const seat of seats) for (const kind of ['copy', 'erased']) {
+      let once;
+      try { once = await undo(key, [kind, room.gid, room.box, id, from, ctx.me], inner.copies[seat]); } catch { continue; }
+      try {
+        const said = toText(await undo(await keyFrom(once), ['body', id], inner.body)).trimEnd();
+        const { from: name, at, n, k, once: mark, ...content } = JSON.parse(said);
+        if (name !== from || ![at, n, k].every(whole) || typeof content.type !== 'string') return null;
+        const message = { id, seq, data, from: sub, key: from, at, n, k, once: mark };
+        if (kind === 'erased') return { ...message, deleted: true };
+        return content.type !== 'deleted' && id === await nameFor(room, said) ? { ...message, content } : null;
+      } catch { return null; }
+    }
+  }
+  return null;
+}
+const inside = async (room, { id, data }) => { try { return JSON.parse(toText(await undo(room.key, ['message', room.box, id], data))); } catch { return null; } };
+// Only what a row says about the list, if that is what it is.
+export async function changeIn(room, row) { return row.kept === true ? (await inside(room, row))?.change ?? null : null; }
+const notes = ({ id, seq }, { made, told }) => told.all.map((one, i) => ({ id: `${id}.${i}`, seq, from: `*${i}`, at: made.at, n: made.n, k: 0, content: { type: 'note', by: told.by, ...one } }));
+
+// --- reading. `state`: { room, list, expect, cuts, old, at, seats, signs, there, joined, k, n, where, out }. All but `old` follows from what is in the box, so
+// all of one's devices, and everyone's, get to the same. `at`: how far it was read. `where`: the place of the
+// change that made the list.
+export const begin = (room, expect, at) => ({ room, list: null, expect, cuts: {}, old: {}, at, seats: [], signs: {}, there: [], joined: false, k: 0, n: 0, where: 0, out: null });
+// Whether someone in the list has come in. Of those who were there before oneself, there is no way to know.
+export const isIn = (state, keyId) => !!state.signs[keyId] || state.there.includes(keyId);
+
+// New rows, in order. Changes `state`, and returns the messages.
+export async function readOn(ctx, state, rows) {
+  const shown = [];
+  for (const row of rows) {
+    if (row.seq <= state.at) continue;
+    state.at = row.seq;
+    const inner = await inside(state.room, row);
+    if (inner?.change !== undefined) {
+      if (row.kept !== true) continue;
+      // The first one is known by its name, which came from whoever is the admin. From there on, by the signature.
+      const next = state.list ? !isCut(state, state.list.admin, row.seq) && await follow(state.list, inner.change)
+        : isList(inner.change.next) && isMade(inner.change.made) && inner.change.next.gid === state.room.gid && await printOf(inner.change.next) === state.expect && inner.change.next;
+      if (!next) continue;
+      const [before, after] = [state.list?.members ?? [], next.members];
+      for (const [, keyId] of before) if (!after.some((m) => m[1] === keyId)) { cut(state, keyId, row.seq); delete state.signs[keyId]; }
+      for (const [, keyId] of after) if (!before.some((m) => m[1] === keyId)) mend(state, keyId, row.seq);
+      // Whoever gets the place has to know what each one signs with, and learns it from them: everyone says it again.
+      if (state.list && next.admin !== state.list.admin) state.joined = false;
+      if (!state.list) state.there = next.v === 1 ? [next.admin] : after.map((m) => m[1]).filter((keyId) => keyId !== ctx.me);
+      const seat = seatOf(next, ctx.me);
+      if (seat === undefined) state.out ??= { how: 'removed', seq: row.seq };
+      else {
+        if (!before.some((m) => m[1] === ctx.me)) Object.assign(state, { out: null, joined: false });
+        if (!state.seats.includes(seat)) state.seats.push(seat);
+      }
+      Object.assign(state, { list: next, where: row.seq, n: Math.max(state.n, inner.change.made.n < ENDLESS ? inner.change.made.n : 0) });
+      if (Array.isArray(inner.change.told?.all)) shown.push(...notes(row, inner.change));
+      continue;
+    }
+    const message = state.list && await openRow(ctx, state, row, inner);
+    if (!message) continue;
+    const { key, content, n, k } = message;
+    if (n < ENDLESS) state.n = Math.max(state.n, n);
+    if (key === ctx.me && k < ENDLESS) state.k = Math.max(state.k, k);
+    if (content?.type === 'join') { if (isSign(content.sign)) state.signs[key] = content.sign; if (key === ctx.me) state.joined = true; }
+    if (content?.type === 'leave') { cut(state, key, row.seq); if (key === ctx.me) state.out = { how: 'left', seq: row.seq }; }
+    shown.push(message);
+  }
+  return shown;
+}
+// Rows from before, of which `state` already knows how they ended. Of the changes, those that counted lead from one to the one before.
+// `expect`: the name of the list there was after these. Returns { shown, expect }.
+export async function readBack(ctx, state, rows, expect) {
+  const shown = [];
+  for (const row of [...rows].reverse()) {
+    const inner = await inside(state.room, row);
+    if (inner?.change === undefined) { const message = await openRow(ctx, state, row, inner); if (message) shown.push(message); continue; }
+    const { next, made, told } = inner.change ?? {};
+    if (row.kept !== true || !isList(next) || !isMade(made) || !Array.isArray(told?.all) || await printOf(next) !== expect) continue;
+    expect = next.prev;
+    shown.push(...notes(row, inner.change));
+  }
+  return { shown, expect };
+}
+// One that took the place of another.
+export async function readAgain(ctx, state, row) { return openRow(ctx, state, row, await inside(state.room, row)); }

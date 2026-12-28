@@ -40,15 +40,26 @@ test('nothing the server had contains a message or a key', async () => {
     for (const word of MARKS) { await a.send(sub, `hey ${word}`); await b.send(a.me.sub, `${word}, really?`); }
     const { id } = await a.send(sub, `${MARKS[0]} deleted`);
     await a.erase(sub, id);
+    // The same in a group, with its name, what it is about, and what its admin signs with.
+    b.isFriend = () => true;
+    const films = await a.makeGroup({ name: `films ${MARKS[0]}`, subs: [sub] });
+    await a.editGroup(films, { bio: MARKS[2] });
+    for (let i = 0; i < 5; i++) { await calm(20); await a.groups.idle(); await b.groups.idle(); }
+    for (const word of MARKS) { await a.send(films, `all: ${word}`); await b.send(films, `${word}!`); }
+    const { id: gone } = await b.send(films, `${MARKS[1]} deleted`);
+    await b.erase(films, gone);
+    await calm();
     const phone = w.device(a.keys);
     await phone.start();
     await w.login(phone, 'fulano');
     await phone.open();
+    assert.equal((await phone.everything(films)).filter((m) => m.content?.text).length, 6);
+    const { room, slip } = phone.groups.all.get(films);
     assert.equal((await phone.everything(sub)).filter((m) => m.content).length, 6);   // they were really written, and really read
     const vault = await a.ask('vault');
     const vaultKey = await a.vaultKey(vault);
     const { openVault } = await import('../vault.js');
-    secrets = [backup, backup.replace('REMITALK-', '').replaceAll('-', ''), (await openVault(vaultKey, vault.sealed)).d, Buffer.from(vaultKey).toString('base64url'), ...[...a.keys.secrets.values(), ...b.keys.secrets.values()].map((s) => Buffer.from(s).toString('base64url'))];
+    secrets = [room.secret, slip.data.sign.d, films.slice(2), backup, backup.replace('REMITALK-', '').replaceAll('-', ''), (await openVault(vaultKey, vault.sealed)).d, Buffer.from(vaultKey).toString('base64url'), ...[...a.keys.secrets.values(), ...b.keys.secrets.values()].map((s) => Buffer.from(s).toString('base64url'))];
     assert.deepEqual(w.errors, []);
   } finally {
     w.end();
@@ -140,6 +151,16 @@ async function accuse({ before, after, lines, from, to, rowids }) {
   for (const table of rowids) when.push(`${table} has its rows numbered`);
   return { who: [...who].map(([two, how]) => ({ who: two.split('|'), how: how[0] })), when: [...new Set(when)], whose: [...new Set(whose)] };
 }
+// What it could say of a group: which of its lines or rows have someone's name next to its box, its bell or its notes.
+async function accuseGroup({ before, after, lines, from, to, rowids }, rooms) {
+  const { when, whose, who } = await accuse({ before, after, lines, from, to, rowids });
+  const heard = lines.map(({ said }) => ({ said, name: said.map((m) => JSON.parse(m.text)).map((m) => m.ok?.me?.sub ?? m.ok?.sub).find((sub) => typeof sub === 'string') }));
+  const names = after.accounts.flatMap((a) => [a.sub, a.handle, a.key_id]);
+  const near = heard.filter(({ said }) => said.some((m) => rooms.some((room) => m.text.includes(room.box))));
+  const told = near.flatMap(({ said, name }) => [...(name ? [name] : []), ...names.filter((n) => said.some((m) => m.text.includes(n)))]);
+  const written = Object.entries(after).filter(([table]) => PERSONAL.includes(table)).filter(([, rows]) => rooms.some((room) => JSON.stringify(rows).includes(room.box))).map(([table]) => table);
+  return { who, when, whose, told: [...new Set(told)], written, lines: near.length };
+}
 
 // Four people here, all with notices. Two of them talk, on three devices. `wrong` puts back something that should not be.
 async function talk(wrong = async () => {}) {
@@ -181,6 +202,54 @@ async function talk(wrong = async () => {}) {
     return { ...(await accuse({ before, after, lines: w.lines, from, to, rowids })), pair: [toA, toB].sort(), lines: w.lines };
   } finally { w.end(); }
 }
+
+// Three of four are in a group, on four devices.
+async function crowd(wrong = async () => {}) {
+  const w = await world({ watch: true });
+  try {
+    const a = await w.join('fulano');
+    const others = [];
+    for (const handle of ['zutano', 'mengana', 'perengano']) others.push(await w.join(handle, a));
+    const [out, b, c] = others;
+    const phone = w.device(a.keys);
+    await phone.start();
+    await w.login(phone, 'fulano');
+    await phone.open();
+    const all = [a, phone, ...others];
+    await wrong(w, all);
+    for (const one of all) { one.isFriend = () => true; one.stop(); await calm(5); await one.start(); await one.chats(); }
+    const settle = async () => { for (let i = 0; i < 6; i++) { await calm(20); for (const one of all) await one.groups.idle(); } };
+    await settle();
+    const [before, from] = [dump(w), Date.now()];
+    await calm(5);
+    const id = await a.makeGroup({ name: 'x', subs: [b.me.sub, c.me.sub] });
+    await settle();
+    await a.send(id, 'one');
+    await b.send(id, 'two');
+    await phone.send(id, 'three');
+    await a.addToGroup(id, [out.me.sub]);
+    await settle();
+    await a.takeOut(id, c.me.sub);
+    await b.leaveGroup(id);
+    await settle();
+    for (const one of [a, phone, out]) { assert.equal((await one.groupOf(id)).members.length, 2); await one.seen(id); }
+    const [to, after] = [Date.now(), dump(w)];
+    const rowids = Object.keys(after).filter((table) => !PERSONAL.includes(table) && !['state', 'seals'].includes(table)).filter((table) => { try { w.hub.rows(`SELECT rowid FROM ${table}`); return true; } catch { return false; } });
+    assert.deepEqual(w.errors, []);
+    return await accuseGroup({ before, after, lines: w.lines, from, to, rowids }, [a.groups.all.get(id).room]);
+  } finally { w.end(); }
+}
+test('nor who is in a group, who made it, who came in or left, or when', async () => {
+  const { lines, ...found } = await crowd();
+  assert.ok(lines >= 5, 'the accuser had something to look at');
+  assert.deepEqual(found, { who: [], when: [], whose: [], told: [], written: [] });
+});
+test('and it would be noticed if a group went on the line with a name, or its writer were said', async () => {
+  const named = await crowd(async (w, all) => { for (const one of all) { const make = one.makeGroup.bind(one); one.makeGroup = async (what) => { const id = await make(what); await one.ask('devices', { box: one.groups.all.get(id).room.box }); return id; }; } });
+  assert.notDeepEqual(named.told, []);
+  const signed = await crowd(async (w, all) => { for (const client of all) saying(client, { sender: client.me.sub }); });
+  assert.notDeepEqual(signed.told, []);
+});
 
 test('nobody can say who talked to whom, or when, with everything the server had', async () => {
   const { who, when, whose, lines } = await talk();

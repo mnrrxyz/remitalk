@@ -43,10 +43,13 @@ export function arrange(messages, { whole = false, after = 0, now = Date.now() }
 // one, with none. `lost`: a message is missing at the end, before something that is not seen. `latest`: the last reaction, if nothing
 // was said after it.
 export const REACTIONS = ['😹', '🤍', '👍', '😮', '🔥', '🪲'];
+// What one app tells another, and is not for reading: see groups.js.
+const QUIET = ['invite', 'quiet'];
 export function gather(all) {
   const [said, about] = [new Map(), new Map()];
   let [lost, latest] = [false, null];
   for (const m of all) {
+    if (QUIET.includes(m.content?.type)) { lost ||= !!m.missing; continue; }
     if (m.content?.type === 'react') {
       lost ||= !!m.missing;
       const { to, emoji } = m.content;

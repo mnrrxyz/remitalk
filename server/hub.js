@@ -34,6 +34,7 @@ const TABLES = `
 const FORMAT = 3;      // of messages
 const EVERY = 60_000;      // between one push and the next, from the same bell to the same device
 const TICKET_LIFE = 10 * 60_000;
+const BATCH = 40;      // pushes in one turn
 const [PAGE, CROWD, EARS] = [100, 20, 500];      // messages at a time, people at a time, addresses a line can listen to
 export const LONGEST = 262_144;       // of what one line says at once
 const [PARTS, PART, ROOM] = [107, 98_400, 3 * 2 ** 30];      // of a file: how many, how long, and for all of them. Messages need room too
@@ -60,6 +61,7 @@ export class Hub {
     this.sockets = new Map();       // socket -> { challenge, sub, device }, or { challenge, permit, hears, ear, away }
     this.making = new Map();        // seals on their way
     this.rung = new Map();          // slot -> { bell, at, more, timer }. Only here, for about a minute, and only to not ring all the time
+    this.leaving = [];      // pushes that wait for their turn
     this.looked = new Map();      // sub -> when how they look changed, lately
     this.makeTables();
     this.leaveBehind();
@@ -154,11 +156,12 @@ export class Hub {
   // Rings a bell: a push for each device it leads to that is not being looked at. It says which bell it was and how many times it rang,
   // locked for that device, which is the only one that knows whose bell it is. The first time it rings at once. If it goes on, once a
   // minute at most, and what is waiting is only counted here, in memory.
-  async ring(code) {
+  async ring(code, skip = []) {
     const bell = await bellOf(code);
     const looking = await this.lookingAt(bell);
     for (const [slot, last] of this.rung) if (!last.more && this.now() - last.at >= EVERY) this.rung.delete(slot);
     await Promise.all(this.rows('SELECT slot FROM bells WHERE bell = ?', bell).map(({ slot }) => {
+      if (skip.includes(slot)) return;
       if (looking.has(slot)) return this.hush(slot);
       const last = this.rung.get(slot);
       const left = last ? last.at + EVERY - this.now() : 0;
@@ -172,9 +175,22 @@ export class Hub {
     if (this.rung.get(slot) !== last) return;      // someone looked meanwhile, or it has already rung
     if (looking.has(slot)) this.hush(slot); else await this.strike(code, bell, slot, last.more);
   }
-  async strike(code, bell, slot, n) {
+  strike(code, bell, slot, n) {
     this.hush(slot);
     this.rung.set(slot, { bell, at: this.now(), more: 0 });
+    return new Promise((done) => { this.leaving.push(() => this.push(code, bell, slot, n).finally(done)); this.send(); });
+  }
+  // Cloudflare only lets a server call others so many times at once, and a group can have more devices than that. The first ones go now, and the
+  // rest in the next turn, which starts the count again. They wait in memory: what opens an address is never written down.
+  send() {
+    return this.sending ??= (async () => {
+      await null;      // so that all those of one bell are there
+      await Promise.all(this.leaving.splice(0, BATCH).map((go) => go()));
+      this.sending = null;
+      if (this.leaving.length) this.env.nextTurn ? await this.env.nextTurn() : this.after(0, () => this.send());
+    })();
+  }
+  async push(code, bell, slot, n) {
     const { data } = this.row('SELECT data FROM bells WHERE bell = ? AND slot = ?', bell, slot) ?? {};
     if (!data) return;      // it was taken down while it waited
     const { endpoint, keys } = whereTo(await openAddress(code, data).catch(() => ''));
@@ -254,7 +270,10 @@ export class Hub {
     for (const table of ['accounts', 'keys', 'names', 'devices']) this.sql.exec(`DELETE FROM ${table} WHERE sub = ?`, sub);
   }
 }
-const asMessage = ({ seq, id, data }) => ({ seq, id, data });
+// `kept`: nobody can erase it, not even whoever wrote it. The app only believes a change in the list of a group if it is one of these.
+// In the place of what erases it there is something that no code can lead to.
+const KEPT = 'kept|';
+const asMessage = ({ seq, id, data, eraser }) => ({ seq, id, data, ...(eraser.startsWith(KEPT) && { kept: true }) });
 
 // Who may ask, and what happens. On the line with a name: anyone; someone (logged in); reader; talker; owner. On the line
 // without one: holder (of any permit); writer (of a permit to talk).
@@ -445,6 +464,8 @@ const ASKS = {
     const slips = Object.fromEntries(to.map((address) => [address, this.row('SELECT version, data FROM slips WHERE address = ?', address)]).filter(([, slip]) => slip));
     return { boxes, slips };
   }],
+  // What it does not need to hear any more: there is room for so many addresses.
+  unhear: ['holder', function (session, { from }) { listOf(from, EARS, isCode); session.hears = (session.hears ?? []).filter((address) => !from.includes(address)); }],
   // Whether this line's device is being looked at. If it is, there is no need to ring.
   look: ['holder', function (session, { away }) { session.away = !!away; if (!away) this.later(this.hushAll(session)); }],
 
@@ -456,24 +477,27 @@ const ASKS = {
   }],
   // `turn`: which list of people the writer has. If it is not today's, the message may be locked with a key that is no longer
   // in use, and the server has no way to tell whose. The writer's app gets the list and tries again.
-  post: ['writer', function (session, { box, message, bell, turn }, socket) {
-    need(isCode(box) && isHash(message?.id) && isText(message.data, 40_000) && isHash(message.eraser), 'That message cannot be sent.');
+  // `skip`: places on that bell that do not ring. They are those of the writer's own devices, when many share a bell.
+  post: ['writer', function (session, { box, message, bell, skip = [], turn }, socket) {
+    need(isCode(box) && isHash(message?.id) && isText(message.data, 50_000) && (message.kept === true || isHash(message.eraser)), 'That message cannot be sent.');
+    listOf(skip, 50, isCode);
+    const eraser = message.kept === true ? KEPT + message.id : message.eraser;
     need(turn === this.turn(), 'The list of people changed.', 'behind');
     // A retry: it had arrived. It may be locked again since, but the eraser of a message is always the same.
-    const twice = this.row('SELECT * FROM boxes WHERE box = ? AND (id = ? OR eraser = ?)', box, message.id, message.eraser);
+    const twice = this.row('SELECT * FROM boxes WHERE box = ? AND (id = ? OR eraser = ?)', box, message.id, eraser);
     if (twice) return asMessage(twice);
     const seq = (this.row('SELECT MAX(seq) AS top FROM boxes WHERE box = ?', box).top ?? 0) + 1;
-    this.sql.exec('INSERT INTO boxes VALUES (?, ?, ?, ?, ?)', box, seq, message.id, message.data, message.eraser);
-    const sent = { seq, id: message.id, data: message.data };
+    this.sql.exec('INSERT INTO boxes VALUES (?, ?, ?, ?, ?)', box, seq, message.id, message.data, eraser);
+    const sent = asMessage({ seq, id: message.id, data: message.data, eraser });
     this.hear(box, { event: 'message', box, message: sent }, socket);
-    if (isCode(bell)) this.later(this.ring(bell));
+    if (isCode(bell)) this.later(this.ring(bell, skip));
     return sent;
   }],
   // Whoever wrote a message keeps a code that erases it; here there is a hash. What takes its place is locked too, and says to the
   // other person that it was erased by whoever wrote it.
   erase: ['writer', async function (session, { box, id, code, data }, socket) {
     const mark = isText(code, 60) && await sha256(code);
-    const erased = isText(data, 1000) && this.row('UPDATE boxes SET data = ? WHERE box = ? AND id = ? AND eraser = ? RETURNING seq, id, data', data, String(box), String(id), mark);
+    const erased = isText(data, 6000) && this.row('UPDATE boxes SET data = ? WHERE box = ? AND id = ? AND eraser = ? RETURNING seq, id, data', data, String(box), String(id), String(mark));
     need(erased, 'Only whoever wrote a message can delete it.');
     this.hear(box, { event: 'message', box, message: erased }, socket);
     return erased;

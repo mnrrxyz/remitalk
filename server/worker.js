@@ -18,7 +18,7 @@ export class Talk extends DurableObject {
     const key = JSON.parse(env.PUSH_KEY ?? 'null');
     this.hub = new Hub({
       sql: ctx.storage.sql,
-      env: { issuer: env.ISSUER, api: env.API, clientId: env.CLIENT_ID, owner: Number(env.OWNER), invited: (env.INVITED ?? '').split(' ').filter(Boolean).map(Number), waitUntil: (work) => ctx.waitUntil(work) },
+      env: { issuer: env.ISSUER, api: env.API, clientId: env.CLIENT_ID, owner: Number(env.OWNER), invited: (env.INVITED ?? '').split(' ').filter(Boolean).map(Number), waitUntil: (work) => ctx.waitUntil(work), nextTurn: () => ctx.storage.setAlarm(Date.now()) },
       fetch: (address, init) => fetch(address, { ...init, headers: { 'User-Agent': `RemiTalk (${env.PAGES.split(' ')[0]})`, Accept: 'application/json', ...init?.headers } }),
       notify: key ? async (address, more) => ![404, 410].includes(await push(address, { key, more, contact: env.PAGES.split(' ')[0] })) : undefined,
     });
@@ -55,5 +55,6 @@ export class Talk extends DurableObject {
     this.hub.closed(this.line(socket));
     this.lines.delete(id);
   }
+  alarm() { return this.hub.send(); }      // see send in hub.js
   webSocketError(socket) { this.webSocketClose(socket); }
 }

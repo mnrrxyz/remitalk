@@ -13,6 +13,7 @@ import { holdAccountKey, lockMessage, lockSlip, loginCode, makeAccountKey, makeD
 import { Line } from './line.js';
 import { arrange, gather, next } from './order.js';
 import { brings, filesOf, isWhole, unpack } from './files.js';
+import { Groups, isGroup } from './groups.js';
 import { sizeOf } from './photos.js';
 import { cover, sealId, uncover } from './permits.js';
 import { backupSecret, createPasskey, makeBackupKey, makeBox, makeVault, openBox, openVault, usePasskey } from './vault.js';
@@ -33,6 +34,7 @@ export class Client extends EventTarget {
     this.api = `${new URL(config.ISSUER).origin}/api/v1`;
     this.me = null;
     this.friends = new Friends({ config, store, origin, fetch });
+    this.groups = new Groups(this);
     this.reset();
   }
   // What is only good for one account key.
@@ -43,6 +45,7 @@ export class Client extends EventTarget {
     this.slips = new Map();       // address -> { address, version, was, data, size }
     this.boxes = new Map();       // address -> { box, sub, keyId, pair, first, last, messages, busy }
     this.sending = new Map();
+    this.groups?.reset();
   }
   emit(type, detail) { this.dispatchEvent(Object.assign(new Event(type), { detail })); }
 
@@ -265,6 +268,9 @@ export class Client extends EventTarget {
     await this.hearFrom([this.book.address]);
     await this.follow();
     this.turn = this.members?.turn;      // which list the keys in use are from. Only once all of it was checked
+    this.groups.reset();
+    await this.groups.start().catch((error) => { this.groups.wrong = error; });
+    await this.groups.retire().catch(() => {});
     await this.tidy().catch(() => {});
     this.hook();
   }
@@ -310,7 +316,9 @@ export class Client extends EventTarget {
     return this.renewing ??= (async () => {
       if (this.let) return;
       await this.present();
-      if (this.boxes.size) await this.hearFrom([...this.slips.keys(), ...this.boxes.keys()]);
+      const apart = this.groups.addresses();
+      if (this.boxes.size) await this.hearFrom([...[...this.slips.keys()].filter((address) => !apart.has(address)), ...this.boxes.keys()]);
+      await this.groups.listenAgain().catch(() => {});
     })().finally(() => { this.renewing = null; });
   }
 
@@ -348,6 +356,7 @@ export class Client extends EventTarget {
         const changed = await this.bring();
         await this.follow(changed);
         this.turn = this.members.turn;
+        await this.groups.retire().catch(() => {});
         this.hook();
         for (const sub of changed) if (sub !== this.me.sub) this.emit('key', { with: sub });
       }
@@ -483,6 +492,17 @@ export class Client extends EventTarget {
     if (found.wrong) throw found.wrong;
     return found;
   }
+  // Whoever can be added to a group.
+  async everyone() { await this.talk(); const no = new Set((await this.blocked()).map((b) => b.sub)); return [...this.people.values()].filter(({ person, wrong }) => !person.gone && !wrong && person.keys.has(person.keyId) && !no.has(person.sub)); }
+  async groupOf(id) { await this.talk(); return this.groups.groupOf(id); }
+  async makeGroup(what) { return this.groups.make(what); }
+  async editGroup(id, what) { return this.groups.edit(id, what); }
+  async addToGroup(id, subs) { return this.groups.add(id, subs); }
+  async takeOut(id, sub) { return this.groups.remove(id, sub); }
+  async handOver(id, sub) { return this.groups.handOver(id, sub); }
+  async leaveGroup(id) { return this.groups.leave(id); }
+  async joinGroup(id) { return this.groups.join(id); }
+  async declineGroup(id) { return this.groups.decline(id); }
   // The search happens here: the server does not learn who anyone looks for.
   async search(text) {
     await this.talk();
@@ -557,7 +577,7 @@ export class Client extends EventTarget {
   async tidy() {
     if (this.me.status !== 'in') return;
     const { id } = await this.store.get('device');
-    const talked = new Set([...this.boxes.values()].filter((b) => b.last).map((b) => b.sub));
+    const talked = new Set([...[...this.boxes.values()].filter((b) => b.last).map((b) => b.sub), ...this.groups.needs()]);
     for (const sub of this.known.keys()) if (!talked.has(sub) && this.people.get(sub)?.person.gone) { this.known.delete(sub); this.people.delete(sub); }
     await this.change(this.book, (book) => {
       (book.devices ??= {})[id] = { name: this.deviceName, ear: this.ear, day: today() };
@@ -598,8 +618,9 @@ export class Client extends EventTarget {
     const opened = (await Promise.all(messages.map((m) => this.unlock(box, m)))).filter(Boolean);
     if (messages[0].seq > box.last + 1) { box.messages.clear(); box.first = messages[0].seq; }
     box.last = top;
-    for (const m of opened) box.messages.set(m.id, m);
+    for (const m of opened) { box.messages.set(m.id, m); this.invitation(box, m); }
   }
+  invitation(box, m) { if (m.content?.type === 'invite' && m.from === box.sub) this.groups.invited(box.sub, box.keyId, m); }
   goBack(box) {
     return this.inTurn(box, async () => {
       const { messages, more } = await this.quiet('read', { box: box.box, before: box.first, limit: PAGE });
@@ -625,6 +646,7 @@ export class Client extends EventTarget {
     }
     return { ...gather(all), more: whole >= 0 && boxes[whole].first > (marks[boxes[whole].box]?.hidden ?? 0) + 1 ? boxes[whole] : null };
   }
+  // From here on, what a screen asks about a chat may be about a group: see groups.js.
   async unread(sub, all) {
     const { boxes: marks = {} } = (await this.about(sub)).data;
     return all.filter((m) => m.from !== this.me.sub && !m.deleted && m.seq > (marks[m.box]?.seen ?? 0));
@@ -643,6 +665,7 @@ export class Client extends EventTarget {
       // `asks`: waiting to be let in. To block someone is an answer too.
       list.push({ with: sub, last: all.at(-1), latest, unread: (await this.unread(sub, all)).length, blocked, muted: await this.isMuted(sub), marked: !!(await this.about(sub)).data.unread, stranger, asks: stranger && !blocked, person, ...(!wrong && { profile }) });
     }
+    list.push(...await this.groups.chats().catch(() => []));
     const when = (c) => c.latest?.when || c.last.when || Infinity;
     return list.sort((a, b) => when(b) - when(a) || 0);
   }
@@ -650,6 +673,7 @@ export class Client extends EventTarget {
   async history(sub, count = PAGE) {
     await this.talk();
     await this.settle();
+    if (isGroup(sub)) return this.groups.history(sub, count);
     let { all, more, lost } = await this.view(sub);
     while (all.length < count && more) { await this.goBack(more); ({ all, more, lost } = await this.view(sub)); }
     return { messages: all, more: !!more, lost, newFrom: (await this.unread(sub, all))[0]?.id ?? null, blocked: !!(await this.about(sub)).data.blocked, stranger: all.length > 0 && await this.isStranger(sub) };
@@ -657,6 +681,7 @@ export class Client extends EventTarget {
   // One message, however far back it is. Null if it is not there.
   async message(sub, id) {
     await this.talk();
+    if (isGroup(sub)) return this.groups.message(sub, id);
     for (;;) {
       const { all, more } = await this.view(sub);
       const found = all.find((m) => m.id === id);
@@ -664,7 +689,7 @@ export class Client extends EventTarget {
       await this.goBack(more);
     }
   }
-  async older(sub) { return this.history(sub, (await this.view(sub)).all.length + PAGE); }
+  async older(sub) { return isGroup(sub) ? this.groups.older(sub) : this.history(sub, (await this.view(sub)).all.length + PAGE); }
   async everything(sub) { return (await this.history(sub, Infinity)).messages; }
 
   // One at a time in each conversation: the place of each one depends on the one before. `once` tells this message from any
@@ -694,6 +719,7 @@ export class Client extends EventTarget {
   // `emoji`: one of REACTIONS, or null to take it back. For the server it is one more message.
   react(sub, to, emoji) { return this.queue(sub, { type: 'react', to, emoji, once: toB64(random(16)) }); }
   queue(sub, content) {
+    if (isGroup(sub)) return this.talk().then(() => this.groups.queue(sub, content));
     const sent = (this.sending.get(sub) ?? Promise.resolve()).catch(() => {}).then(() => this.deliver(sub, content));
     this.sending.set(sub, sent);
     return sent;
@@ -727,31 +753,34 @@ export class Client extends EventTarget {
   async arrived(box, message) {
     const opened = await this.inTurn(box, async () => {
       if (message.seq > box.last + 1) await this.reach(box, message.seq);
+      const had = message.seq <= box.last;
       const m = await this.unlock(box, message);
       box.last = Math.max(box.last, message.seq);
-      if (m) box.messages.set(message.id, m);
+      if (m) { box.messages.set(message.id, m); if (!had) this.invitation(box, m); }
       return m;
     });
     return (await this.view(box.sub)).all.find((m) => m.id === message.id) ?? opened;
   }
   // For both: what takes its place says that whoever wrote it erased it.
   async erase(sub, id) {
+    if (isGroup(sub)) return this.groups.erase(sub, id);
     const box = this.boxesOf(sub).find((b) => b.messages.has(id));
     const { from, at, n, k, once, content } = box?.messages.get(id) ?? {};
     if (from !== this.me.sub) throw new Error('Only whoever wrote a message can delete it.');
     const { data } = await lockMessage(box.pair, this.own, { type: 'deleted', from: this.account.keyId, at, n, k, once }, id);
     await this.arrived(box, await this.quiet('erase', { box: box.box, id, code: await this.own.eraser(once), data }));
-    if (brings(content)) for (const file of filesOf(content)) await this.quiet('discard', { file, code: await this.own.eraser(`file|${file}`) });
+    if (brings(content)) for (const file of filesOf(content)) await this.discard(file);
   }
+  async discard(file) { await this.quiet('discard', { file, code: await this.own.eraser(`file|${file}`) }); }
   // Notes about each box of a person. `last` is how far it goes now.
   async mark(sub, work) { return this.change(await this.about(sub), (about) => { about.boxes ??= {}; work(about, (run) => { for (const { box, last } of this.boxesOf(sub)) if (last || about.boxes[box]) run(about.boxes[box] ??= {}, last); }); }); }
-  async seen(sub) { await this.mark(sub, (about, each) => { delete about.unread; each((mark, last) => { mark.seen = Math.max(mark.seen ?? 0, last); }); }); }
+  async seen(sub) { if (isGroup(sub)) return this.groups.seen(sub); await this.mark(sub, (about, each) => { delete about.unread; each((mark, last) => { mark.seen = Math.max(mark.seen ?? 0, last); }); }); }
   // To come back to it. It goes when the chat is opened.
-  async markUnread(sub) { await this.change(await this.about(sub), (about) => { about.unread = true; }); }
+  async markUnread(sub) { if (isGroup(sub)) return this.groups.markUnread(sub); await this.change(await this.about(sub), (about) => { about.unread = true; }); }
   // What someone was writing and did not send. It stays on this device, and goes when logging out.
   keepDraft(sub, draft) { if (draft?.text) this.drafts?.set(sub, draft); else this.drafts?.delete(sub); }
   async saveDrafts() { if (this.drafts) await this.store.set('drafts', this.drafts); }
-  async hide(sub) { this.keepDraft(sub, null); await this.saveDrafts(); await this.mark(sub, (about, each) => { delete about.unread; each((mark, last) => { mark.hidden = mark.seen = last; }); }); }
+  async hide(sub) { this.keepDraft(sub, null); await this.saveDrafts(); if (isGroup(sub)) return this.groups.hide(sub); await this.mark(sub, (about, each) => { delete about.unread; each((mark, last) => { mark.hidden = mark.seen = last; }); }); }
   async block(sub, on) {
     await this.mark(sub, (about, each) => {
       if (!!about.blocked === on) return;
@@ -769,6 +798,7 @@ export class Client extends EventTarget {
   // Their messages come as always, and ring on none of this person's devices. `downs` counts the times their bells were taken down:
   // a device that was closed all along finds that its own is not there any more, and leaves another.
   async mute(sub, on) {
+    if (isGroup(sub)) { await this.groups.mute(sub, on); return this.hook(); }
     await this.change(await this.about(sub), (about) => {
       if (!!about.mute === on) return;
       if (on) Object.assign(about, { mute: true, downs: (about.downs ?? 0) + 1 }); else delete about.mute;
@@ -776,7 +806,7 @@ export class Client extends EventTarget {
     if (on) await this.unhook(null, [sub]);
     await this.hook();
   }
-  async isMuted(sub) { return !!(await this.about(sub)).data.mute; }
+  async isMuted(sub) { return isGroup(sub) ? this.groups.isMuted(sub) : !!(await this.about(sub)).data.mute; }
   async blocked() {
     await this.talk();
     const list = [];
@@ -845,6 +875,11 @@ export class Client extends EventTarget {
         wanted.set(bell, { code, hung: `${held.address}${downs ? `#${downs}` : ''}` });
         callers.set(bell, { sub, handle: person.handle });
       }
+      for (const { code, id, name, downs } of this.groups.bells()) {
+        const bell = await bellOf(code);
+        wanted.set(bell, { code, hung: `${held.address}${downs ? `#${downs}` : ''}` });
+        callers.set(bell, { sub: id, name });
+      }
     }
     const named = JSON.stringify([...callers]);
     if (named !== this.named) { await this.store.set('callers', callers); this.named = named; }
@@ -861,6 +896,7 @@ export class Client extends EventTarget {
   async unhook(some, subs = [...this.people.keys()]) {
     const [bells, ears] = [[], some ?? [...new Set([this.ear, ...Object.values(this.book.data.devices ?? {}).map((d) => d.ear)])]];
     for (const sub of subs) for (const [id, { publicKey }] of this.people.get(sub).person.keys) bells.push(await bellOf(await (await this.pair(sub, id, publicKey)).bell(this.account.keyId)));
+    if (subs.length === this.people.size) for (const { code } of this.groups.bells()) bells.push(await bellOf(code));
     const slots = (await Promise.all(ears.map((e) => this.slots(bells.sort(), e)))).flat();
     for (let i = 0; i < slots.length; i += 200) await this.quiet('unhook', { bells: slots.slice(i, i + 200) });
   }
@@ -924,11 +960,18 @@ export class Client extends EventTarget {
     if (event.event === 'status') { this.talking = null; await this.start().catch(() => {}); return this.emit('status'); }
     if (event.event === 'people') { if (this.talking) await this.talking.then(() => this.update()).catch(() => {}); return; }
     if (event.event === 'renew') { this.let = false; if (this.talking) await this.talking.then(() => this.renew()).catch(() => {}); return; }
-    if (event.event === 'slip') { await this.absorb(this.slips.get(event.address), event.slip); this.hook(); return this.emit('seen'); }
+    if (event.event === 'slip') {
+      await this.absorb(this.slips.get(event.address), event.slip);
+      if (this.groups.addresses().has(event.address)) return this.groups.noted(event.address);
+      this.hook();
+      return this.emit('seen');
+    }
     if (event.event === 'message') {
+      if (this.groups.boxes.has(event.box)) return this.groups.heard(event);
       const box = this.boxes.get(event.box);
       const message = box && await this.arrived(box, event.message);
-      if (message) this.emit('message', { with: box.sub, message });
+      if (this.groups.came.length) { await this.groups.answer(); this.emit('seen'); }
+      if (message && message.content?.type !== 'invite') this.emit('message', { with: box.sub, message });
       return;
     }
     this.emit(event.event, event);
