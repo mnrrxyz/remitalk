@@ -305,29 +305,34 @@ const doors = {
   },
   invite() {
     const wrong = problem();
-    alone(top('邀请', 'Invitation'), words(says('Invite-only for now'), pass(), blue('Request access', act(async () => { await client.request(); show(); }, wrong)), wrong, leaveLink()));
+    alone(top('邀请', 'Invitation'), words(says('Invite-only for now'), passOut('You can log in again with RemiliaNET.'), blue('Request access', act(async () => { await client.request(); show(); }, wrong)), wrong));
   },
-  asked() { alone(top('邀请', 'Invitation'), words(says('Request sent'), pass(), h('p', {}, 'You’ll get in once it’s approved.'), leaveLink())); },
+  asked() { alone(top('邀请', 'Invitation'), words(says('Request sent'), passOut('You can log in again with RemiliaNET.'), h('p', {}, 'You’ll get in once it’s approved.'))); },
   lock() {
     const wrong = problem();
-    alone(top('密钥', 'Passkey'), words(says('Protect your messages'), pass(), blue('Create passkey', act(async () => { await client.lock('passkey'); show(); }, wrong)), wrong,
+    alone(top('密钥', 'Passkey'), words(says('Protect your messages'), passOut('You can log in again with RemiliaNET.'), blue('Create passkey', act(async () => { await client.lock('passkey'); show(); }, wrong)), wrong,
       or(), silver('Use a backup key', act(async () => { showBackup(await client.lock('backup')); }, wrong))));
   },
   open() {
     const wrong = problem();
-    alone(top('密钥', 'Passkey'), words(says('Welcome back'), pass(), blue('Unlock with passkey', act(async () => { await client.open(); show(); }, wrong)), wrong,
+    alone(top('密钥', 'Passkey'), words(says('Welcome back'), passOut(), blue('Unlock with passkey', act(async () => { await client.open(); show(); }, wrong)), wrong,
       or(), silver('Use backup key', () => doors.openByHand()),
       small('Can’t unlock?', () => ask('Start over?', 'You’ll lose your old messages. This can’t be undone.', 'Start over', async () => { await client.startOver(); show(); }))));
   },
   openByHand() {
     const wrong = problem();
     const typed = keyField();
-    alone(top('密钥', 'Backup key'), words(says('Welcome back'), pass(), h('label', {}, 'Backup key', typed), wrong,
+    alone(top('密钥', 'Backup key'), words(says('Welcome back'), passOut(), h('label', {}, 'Backup key', typed), wrong,
       blue('Unlock', act(async () => { await client.open(typed.value); show(); }, wrong)), small('Use passkey', () => doors.open())));
     typed.focus();
   },
 };
-const leaveLink = () => small('Log out', async () => { await client.logOut(); show(); });
+// One's card, with the way out on it: whoever is here as someone else has to be able to leave from any of these screens.
+function passOut(then = 'You’ll need your passkey or your backup key to read your messages here again.') {
+  const mine = pass();
+  mine.append(h('button', { type: 'button', className: 'out', 'aria-label': 'Log out', onclick: () => ask('Log out?', then, 'Log out', async () => { await client.logOut(); show(); }) }, icon('M10 4H5v16h5', 'M15 8l4 4-4 4', 'M19 12H9')));
+  return mine;
+}
 // Until the key is copied, that is what there is to do. It can also be written down.
 function showBackup(key) {
   const copyIt = blue('Copy', async () => { await copy(key, copyIt); copyIt.classList.remove('blue'); done.classList.add('blue'); });
