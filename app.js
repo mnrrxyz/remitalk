@@ -191,6 +191,8 @@ function bringPictures() {
   for (const address of client.pictures()) if (!pictures.has(address)) pictures.set(address, Object.assign(new Image(), { referrerPolicy: 'no-referrer', src: address }));
 }
 const chip = (who) => (who.profile ? h('span', { className: 'chip', hue: who.profile.hue }, who.profile.name) : h('span', { className: 'handle' }, `~${who.person?.handle ?? '…'}`));
+// How someone is: blocked, and with groups, invited or admin.
+const badge = (word, more = '') => h('span', { className: `state ${more}` }, word);
 const card = (who) => h('div', { className: 'card' }, face(who), h('span', {}, chip(who), who.profile && h('span', { className: 'handle' }, `~${who.profile.handle}`)));
 
 // What went wrong, for whoever is reading. What the app checks about the server is not something they can do anything about.
@@ -393,7 +395,7 @@ function preview(c) {
 }
 // One box for everything: to write to someone new is to look for them. It is always the same one, so that nobody loses what they were
 // typing when the list under it changes.
-const finder = { people: [], asked: '', wrong: h('p', { className: 'small wrong', role: 'alert' }) };
+const finder = { people: [], blocked: new Set(), asked: '', wrong: h('p', { className: 'small wrong', role: 'alert' }) };
 finder.typed = h('input', { className: 'field', placeholder: 'Search', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, enterKeyHint: 'search', 'aria-label': 'Search' });
 finder.clear = h('button', { type: 'button', className: 'close', hidden: true, 'aria-label': 'Clear', onclick: () => leaveSearch() }, icon('M6 6l12 12', 'M18 6 6 18'));
 finder.bar = h('div', { className: 'finder' }, icon('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13', 'M15.5 15.5 20 20'), finder.typed, finder.clear);
@@ -403,9 +405,9 @@ async function lookFor() {
   finder.wrong.replaceChildren();
   fillList();
   if (text.length < 2 || client.me.status !== 'in') return;
-  const people = await client.search(text).catch((error) => { finder.wrong.replaceChildren(plain(error)); return []; });
+  const [people, blocked] = await Promise.all([client.search(text), client.blocked()]).catch((error) => { finder.wrong.replaceChildren(plain(error)); return [[], []]; });
   if (text !== looked()) return;
-  Object.assign(finder, { people, asked: text });
+  Object.assign(finder, { people, blocked: new Set(blocked.map((b) => b.sub)), asked: text });
   fillList();
 }
 function leaveSearch() {
@@ -425,8 +427,9 @@ finder.typed.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.isComposing) root.querySelector('#chats .row')?.click();
 });
 
-const row = (c) => holdable(h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
-  face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, c.last.when ? when(c.latest?.when ?? c.last.when) : ''),
+// `found`: among what was looked for, where it matters more whether someone is blocked than when they last wrote.
+const row = (c, found) => holdable(h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
+  face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), found && c.blocked ? badge('Blocked', 'bad') : h('time', {}, c.last.when ? when(c.latest?.when ?? c.last.when) : ''),
   h('span', { className: 'last' }, h('span', {}, preview(c)), c.muted && h('span', { className: 'hush', role: 'img', 'aria-label': 'Muted' }, icon('M6 17v-6a6 6 0 0 1 12 0v6', 'M4 17h16', 'M10.5 21h3', 'M3.5 3.5l17 17')),
     (c.unread > 0 || c.marked) && h('i', { className: 'num', 'aria-label': c.unread ? undefined : 'Unread' }, c.unread ? String(c.unread) : ''))), () => real([
   !c.stranger && (c.unread || c.marked ? item('Mark as read', act(async () => { await client.seen(c.with); await refreshList(); })) : item('Mark as unread', act(async () => { await client.markUnread(c.with); await refreshList(); }))),
@@ -459,15 +462,17 @@ function fillList(shown = root.querySelector('#chats')?.closest('.win')) {
 function found(text) {
   const mine = state.chats.filter(({ person, profile }) => [person.handle, profile?.name ?? ''].some((s) => s.toLowerCase().includes(text)));
   const others = finder.asked === text ? finder.people.filter(({ person }) => !state.chats.some((c) => c.with === person.sub)) : [];
-  const start = (who) => someone(who, act(async () => { const { person } = await client.find(who.person.handle); leaveSearch(); go({ name: 'chat', with: person.sub }); }, finder.wrong));
+  const start = (who) => someone(who, act(async () => { const { person } = await client.find(who.person.handle); leaveSearch(); go({ name: 'chat', with: person.sub }); }, finder.wrong), finder.blocked.has(who.person.sub) && badge('Blocked', 'bad'));
   const invite = button('Copy invite link', () => copy(location.origin, invite), { className: 'btn' });
   const nobody = !mine.length && !others.length && (text.length < 2 || finder.asked === text || client.me.status !== 'in');
-  return [finder.wrong, mine.length > 0 && [heading('Chats'), mine.map(row)], others.length > 0 && [heading('People'), others.map(start)], nobody && h('div', { className: 'empty' }, h('span', {}, `No results for “${text}”`), invite)];
+  return [finder.wrong, mine.length > 0 && [heading('Chats'), mine.map((c) => row(c, true))], others.length > 0 && [heading('People'), others.map(start)], nobody && h('div', { className: 'empty' }, h('span', {}, `No results for “${text}”`), invite)];
 }
+// Who is waiting to be let in. To block someone is an answer too.
+const asking = () => state.chats.filter((c) => c.stranger && !c.blocked);
 function chatList() {
-  const [chats, strangers] = [state.chats.filter((c) => !c.stranger), state.chats.filter((c) => c.stranger)];
+  const [chats, strangers] = [state.chats.filter((c) => !c.stranger), asking()];
   return [strangers.length > 0 && h('button', { type: 'button', className: `opt goes ${state.view.name === 'strangers' ? 'open' : ''}`, onclick: () => go({ name: 'strangers' }) }, h('span', {}, 'Message requests'), h('span', { className: 'now' }, String(strangers.length))),
-    chats.length ? chats.map(row) : h('div', { className: 'empty' }, 'No messages yet', client.me.status === 'in' && button('New message', () => finder.typed.focus()))];
+    chats.length ? chats.map((c) => row(c)) : h('div', { className: 'empty' }, 'No messages yet', client.me.status === 'in' && button('New message', () => finder.typed.focus()))];
 }
 // What there is to know, above the chats.
 function around() {
@@ -594,7 +599,7 @@ function toggle(text, now, run) {
 const lines = (...all) => h('div', { className: 'opts' }, all);
 const heading = (text) => h('h2', { className: 'heading' }, text);
 // Someone in a list, to do something with.
-const someone = (who, onclick) => h('button', { type: 'button', className: 'row', onclick }, face(who), h('span', {}, chip(who)), h('span'), h('span', { className: 'last' }, h('span', {}, `~${who.person.handle}`)));
+const someone = (who, onclick, end) => h('button', { type: 'button', className: 'row', onclick }, face(who), h('span', {}, chip(who)), h('span', {}, end), h('span', { className: 'last' }, h('span', { className: 'handle' }, `~${who.person.handle}`)));
 function inner(chinese, english, content) {
   const body = h('div', { className: 'scroll dots' });
   content().then((parts) => fill(body, parts), (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));
@@ -621,8 +626,8 @@ const views = {
   chat({ with: sub }) { return chatView(sub); },
 
   strangers() {
-    const all = state.chats.filter((c) => c.stranger);
-    return win(topBack('请求', 'Message requests'), h('div', { className: 'scroll dots' }, all.length ? all.map(row) : h('div', { className: 'empty' }, 'No message requests')));
+    const all = asking();
+    return win(topBack('请求', 'Message requests'), h('div', { className: 'scroll dots' }, all.length ? all.map((c) => row(c)) : h('div', { className: 'empty' }, 'No message requests')));
   },
 
   profile({ with: sub }) {
