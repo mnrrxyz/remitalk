@@ -807,10 +807,14 @@ export class Client extends EventTarget {
     await this.change(await this.about(sub), (about) => { about.ok = true; });
     await this.hook();
   }
+  async here() {
+    await this.talk();
+    return [...this.people.values()].map((p) => p.person).filter((p) => !p.gone && p.keys.size).map(({ sub, userId, handle }) => ({ sub, userId, handle }));
+  }
+  async refreshPokes(now) { return this.friends.pokes(await this.here(), now); }
   // Asks RemiliaNET about everyone here, so that it does not learn who matters.
   async refreshFriends(now) {
-    await this.talk();
-    const people = [...this.people.values()].map((p) => p.person).filter((p) => !p.gone && p.keys.size).map(({ sub, userId, handle }) => ({ sub, userId, handle }));
+    const people = await this.here();
     if (!(await this.friends.refresh(people, now))) return false;
     if (this.only && String(this.theirs().sort()) !== String([...this.book.data.friends ?? []].sort())) { await this.change(this.book, (book) => { book.friends = this.theirs(); }); await this.hook(); }
     return true;

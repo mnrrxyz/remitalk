@@ -16,6 +16,7 @@ export async function makeRemilia(origin) {
   const [codes, access, sessions, renewals] = [new Map(), new Map(), new Map(), new Map()];
   // Who is a friend of whom, who asked, and when each one was poked. `asked`: every profile someone looked at with their session.
   const [friends, requests, pokes, asked] = [new Set(), new Set(), new Map(), []];
+  const unscoped = new Set();      // whose session is from before the app could read notifications
   const two = (a, b) => [a.username, b.username].sort().join(' ');
   const seen = (me, other) => ({ areFriends: friends.has(two(me, other)), pendingRequestFrom: requests.has(`${other.username} ${me.username}`), pendingRequestTo: requests.has(`${me.username} ${other.username}`),
     canPoke: !(pokes.get(`${me.username} ${other.username}`) > Date.now()), pokeCooldownSeconds: Math.max(0, Math.ceil(((pokes.get(`${me.username} ${other.username}`) ?? 0) - Date.now()) / 1000)), mutualFriends: [] });
@@ -50,6 +51,12 @@ export async function makeRemilia(origin) {
       if (end === 'accept') friends.add(two(viewer, other));
       return [200, { success: true }];
     }
+    if (path.endsWith('/me/notifications')) {
+      if (unscoped.has(viewer.username)) return [403, { error: { code: 'insufficient_scope' } }];
+      const notifications = [...pokes].map(([key, until]) => [...key.split(' '), until - 86_400_000]).filter(([, to]) => to === viewer.username)
+        .map(([from, , at]) => ({ type: 'poke', read: false, count: 1, from: { handle: from }, created_at: at }));
+      return [200, { data: { notifications: [{ type: 'page_view', read: false, count: 1, from: { handle: 'zutano' }, created_at: 1 }, ...notifications], page: 1, limit: 50, has_more: false } }];
+    }
     if (path.endsWith('/poke')) {
       const other = people[path.split('/').at(-2)];
       const key = `${viewer.username} ${other.username}`;
@@ -81,7 +88,7 @@ export async function makeRemilia(origin) {
     }
     return [404, {}];
   }
-  return { issuer, api: `${origin}/api/v1`, answer, sessions, access, renewals, friends, requests, pokes, asked, people, jwks, sign, turn };
+  return { issuer, api: `${origin}/api/v1`, answer, sessions, access, renewals, friends, requests, pokes, asked, unscoped, people, jwks, sign, turn };
 }
 
 export async function start(port) {

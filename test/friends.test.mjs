@@ -202,3 +202,23 @@ given('with messages only from friends, the others are put apart, and do not rin
   assert.equal(a.only, false);
   assert.equal(a.book.data.friends, undefined);
 });
+
+given('a poke shows to who got it, once, and without the permission to read notifications there is nothing and nothing breaks', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await calm(80);
+  await b.refreshFriends(true);
+  assert.equal(await a.refreshPokes(true), false);
+  await b.friends.poke(person(b, a));
+  w.remilia.unscoped.add('fulano');
+  assert.equal(await a.refreshPokes(true), false);
+  assert.equal(a.friends.connected, true);
+  assert.deepEqual(a.friends.pokesFrom(b.me.sub), []);
+  w.remilia.unscoped.delete('fulano');
+  assert.equal(await a.refreshPokes(), false);      // asked a moment ago
+  assert.equal(await a.refreshPokes(true), true);
+  assert.equal(a.friends.pokesFrom(b.me.sub).length, 1);
+  assert.equal(await a.refreshPokes(true), false);
+  assert.deepEqual(b.friends.pokesFrom(a.me.sub), []);
+  assert.equal((await reopened(w, a)).friends.pokesFrom(b.me.sub).length, 1);
+});

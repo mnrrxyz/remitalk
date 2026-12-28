@@ -22,7 +22,7 @@ export class Friends {
     this.api = `${new URL(config.ISSUER).origin}/api/v1`;
     this.reset();
   }
-  reset() { this.session = null; this.loaded = false; this.kept = { at: 0, all: new Map() }; }
+  reset() { this.session = null; this.loaded = false; this.kept = { at: 0, all: new Map() }; this.looked = 0; }
   // `all`: sub -> { friend, from, to, poke }. from: they asked to be friends. to: this person did. poke: when they can be poked.
   async load() {
     if (this.loaded) return;
@@ -124,6 +124,28 @@ export class Friends {
     })().finally(() => { this.refreshing = null; });
   }
   keep() { return this.store.set('friends', this.kept); }
+
+  // --- who poked me. RemiliaNET says it among one's notifications, so all of those are asked for, which tells it nothing about whom one
+  // talks to, and only the pokes of people here are kept. It takes remilia:notifications.read: without it the answer is no, and
+  // there is just no line in the chat.
+  pokesFrom(sub) { return this.kept.pokes?.get(sub) ?? []; }
+  async pokes(people, now = false) {
+    if (!this.connected || (!now && Date.now() - this.looked < 30_000)) return false;
+    this.looked = Date.now();
+    const response = await this.ask('/me/notifications?limit=50');
+    if (response.status === 403) this.looked = Infinity;      // no permission: not asked again until the app is opened again
+    if (!response.ok) return false;
+    const subs = new Map(people.map((p) => [p.handle.toLowerCase(), p.sub]));
+    let more = false;
+    for (const { type, from, created_at: at } of (await response.json()).data?.notifications ?? []) {
+      const sub = type === 'poke' && subs.get(from?.handle?.toLowerCase());
+      if (!sub || !at || this.pokesFrom(sub).includes(at)) continue;
+      (this.kept.pokes ??= new Map()).set(sub, [...this.pokesFrom(sub), at].sort((a, b) => a - b).slice(-20));
+      more = true;
+    }
+    if (more) await this.keep();
+    return more;
+  }
 
   // --- what one can do. If RemiliaNET says no, it may be that something changed: it is asked again how things are.
   async change(person, path, after) {

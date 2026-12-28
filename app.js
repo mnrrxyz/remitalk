@@ -567,7 +567,7 @@ async function withFriends(then) {
   if (client.friends.connected) {
     try { return await perform(then); } catch (error) { if (error.code !== 'connect') throw error; }
   }
-  ask('Connect to RemiliaNET?', 'RemiTalk will be able to see your friends, send requests and poke for you.', 'Continue', async () => location.assign(await client.friends.address(then)), '');
+  ask('Connect to RemiliaNET?', 'RemiTalk will be able to see your friends and notifications, send requests and poke for you.', 'Continue', async () => location.assign(await client.friends.address(then)), '');
 }
 async function perform({ what, sub }) {
   const { friends } = client;
@@ -1104,9 +1104,14 @@ function chatView(sub) {
     const [height, at] = [talk.scrollHeight, talk.scrollTop];
     const [parts, mine] = [[], client.me.sub];
     const all = [...here.messages, ...waiting()];
-    let previous;
+    // Their pokes go among the messages, each at its time. Those from before the oldest one brought wait for it.
+    const pokes = client.friends.pokesFrom(sub).filter((at) => here.who && (!here.more || at > here.messages[0]?.when));
+    let previous, dated;
+    const date = (at) => { if (at && dated !== day(at)) parts.push(h('div', { className: 'cut' }, dated = day(at))); };
+    const poked = (until) => { while (pokes[0] < until) { date(pokes.shift()); parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} has poked you`)); } };
     all.forEach((m, i) => {
-      if (m.when && (!previous?.when || day(previous.when) !== day(m.when))) parts.push(h('div', { className: 'cut' }, day(m.when)));
+      poked(m.when);
+      date(m.when);
       if (previous?.theirKey && m.theirKey && previous.theirKey !== m.theirKey) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)}’s safety code changed`));
       if (m.id === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
       if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing'));
@@ -1135,6 +1140,7 @@ function chatView(sub) {
       }
       previous = m;
     });
+    poked(Infinity);
     const last = previous?.theirKey;
     if (last && here.who?.person.keys.has(here.who.person.keyId) && last !== here.who.person.keyId && !here.who.person.gone) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)}’s safety code changed`));
     if (here.who && !here.who.person.settled && !waiting().some((m) => m.failed) && !here.who.person.keys.has(here.who.person.keyId)) parts.push(h('div', { className: 'told' }, 'Waiting for RemiliaNET. Some messages may not show yet.'));
@@ -1365,8 +1371,11 @@ function chatView(sub) {
       [foot.hidden, shut.hidden, here.shy] = [!!why, !why, !!stranger];
       await update(false, past);
       seen();
+      pokes();
     } catch (error) { talk.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))); }
   }
+  // Whether they poked me. It is not waited for: the line shows up when RemiliaNET answers.
+  const pokes = () => client.refreshPokes().then((more) => more && inChat(sub)?.paint(true), () => {});
   // What was left half written the last time.
   async function resume() {
     const draft = client.drafts?.get(sub);
@@ -1390,7 +1399,7 @@ function chatView(sub) {
     seen();
   }
   const retry = () => waiting().filter((m) => m.failed).forEach((m) => deliver(m));
-  Object.assign(here, { paint, update, load, seen, heard, retry, quit: () => { hush(); here.thing?.stop?.(); } });
+  Object.assign(here, { paint, update, load, seen, heard, pokes, retry, quit: () => { hush(); here.thing?.stop?.(); } });
   bar();
   const view = win(h('header', { className: 'bar back chat' }, back(history.state?.under?.startsWith('strangers') ? { name: 'strangers' } : undefined), head), talk, h('div', { className: 'float' }, down), foot, shut);
   for (const type of ['dragover', 'drop']) view.addEventListener(type, (e) => { e.preventDefault(); if (type === 'drop' && !foot.hidden && thingIn(e.dataTransfer)) attach(thingIn(e.dataTransfer)); });
@@ -1423,6 +1432,8 @@ client.addEventListener('line', async ({ detail }) => {
   // And what was left waiting in other conversations.
   for (const [sub, all] of state.waiting) if (sub !== chat?.sub) for (const m of all) if (m.failed) dispatch(sub, m).then(() => { state.waiting.set(sub, state.waiting.get(sub).filter((x) => x !== m)); refreshList(); }, () => {});
 });
+// RemiliaNET does not say when someone pokes: with a chat in sight, it is asked. friends.js keeps it to once in half a minute.
+setInterval(() => { if (!document.hidden) inChat(state.view.with)?.pokes(); }, 3000);
 // The server sends pushes only to devices that are not being looked at.
 const looking = () => client.watching(!document.hidden).catch(() => {});
 addEventListener('visibilitychange', () => {
@@ -1431,6 +1442,7 @@ addEventListener('visibilitychange', () => {
   came = Date.now();
   keepUp(60_000);
   inChat(state.view.with)?.seen();
+  inChat(state.view.with)?.pokes();
   if (!client.account) return;
   notices.follow().catch(() => {});
   checkName();

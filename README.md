@@ -56,12 +56,15 @@ Google learn only that something arrived.
 - While a photo, a voice or a file goes or comes, the server can tell that it is not words, because of what it weighs, and on which of its
   nameless lines. With
   words it cannot tell a message from a reaction.
+- "~x has poked you" in a chat comes from your notifications on RemiliaNET. The app asks for all of them, keeps only the pokes of
+  people here, on the device, and tells RemiTalk's server nothing. While a chat is in sight it asks every half minute, the same
+  whichever chat it is.
 - Friends and pokes go straight from the browser to RemiliaNET, with the session from the login, which stays on the device until one
   logs out ([friends.js](friends.js)). RemiTalk's server has no part in that. Everyone here holds the proof that came with that login,
   and whoever knows how can end the session with it. They cannot use it, read anything or act as someone else: friends and pokes ask to
   connect again, and nobody else holds anything from the new session. The server does get a RemiliaNET token for a moment at each login,
-  to read whose account it is, and does not keep it. That token could also poke and send friend requests, so a server that was
-  changed could do that in someone's name for as long as the token lasts.
+  to read whose account it is, and does not keep it. That token could also read your notifications, poke and send friend requests,
+  so a server that was changed could do that in someone's name for as long as the token lasts.
 - RemiliaNET is asked about a handle the first time you write to its owner, so it can know who you looked up. The app asks for
   everyone's picture, so that pictures do not say who you talk to.
 - Cloudflare lets the owner of the account take the database back to any moment of the last 30 days. Whatever is deleted takes

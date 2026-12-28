@@ -949,12 +949,21 @@ try {
   await zutano.tap('Accept request');
   await zutano.sees('Friends');
   assert.equal(await places(zutano), still);
+  // The one who is going to be poked has the chat open.
+  await fulano.visit();
+  await fulano.tapRow('Zutano');
+  await fulano.sees('hello?');
   await zutano.tap('Poke');
   await zutano.sees('Poked');
   assert.deepEqual(await zutano.js('felt'), [12, 12]);
   assert.equal(await places(zutano), still);
   await zutano.shot('44-friends');
-  await fulano.visit();
+  // Half a minute later, it is there without doing anything.
+  await fulano.js(`(() => { window.clockNow = Date.now; Date.now = () => clockNow() + 31_000; })()`);
+  await fulano.sees('Zutano has poked you');
+  await fulano.js(`(() => { Date.now = clockNow; })()`);
+  await fulano.shot('44b-poked');
+  await fulano.tap('Back');
   step('friends and pokes need nothing but the login, and if that is over one connects and comes back to where one was');
 
   // Messages only from friends.
