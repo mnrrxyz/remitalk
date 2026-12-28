@@ -107,6 +107,9 @@ database. Until that person starts over, they could also pass for any of that pe
 - A photo is drawn again before it goes, smaller, and then everything in the file that is not the picture is taken off: the place, the date,
   the phone, small copies, whatever is stuck at the end ([photos.js](photos.js)). A voice does not say when it was recorded nor with what,
   and a video does not say where it was taken ([voice.js](voice.js)). Any other file goes as it is, with whatever it says inside.
+- A video is made smaller before it goes, on the phone, to fit in 10 MB: the picture is decoded and encoded again with what the browser
+  has, the sound goes as it was, and the file is written anew, so it says nothing else ([video.js](video.js)). A still photo of its
+  beginning goes apart, locked like a photo, so that the message is no larger than one with words. The video only comes when it is tapped.
 - Each of them is locked with a key of its own, which goes inside the message with a hash of what it opens to, so not even whoever sent it
   can put something else in its place. Deleting the message deletes it from the server ([files.js](files.js)).
 - A file is never opened in the app: it is only kept, under a name with nothing in it that cannot be seen or that turns the letters around.
@@ -138,7 +141,7 @@ database. Until that person starts over, they could also pass for any of that pe
 Node 22 and Chrome. There is nothing to install.
 
 ```sh
-node --test test/unit.test.mjs test/server.test.mjs test/rule.test.mjs test/attacks.test.mjs test/friends.test.mjs test/notices.test.mjs
+node --test test/unit.test.mjs test/server.test.mjs test/rule.test.mjs test/attacks.test.mjs test/friends.test.mjs test/notices.test.mjs test/video.test.mjs
 node test/browser.mjs
 ```
 
@@ -159,6 +162,7 @@ people in, and `http://mengana.localhost:3000`.
 | `proof.js`, `keys.js`, `vault.js`, `bytes.js` | Whose key it is, messages, the vault |
 | `order.js`, `bells.js`, `sw.js` | The order and time of messages, notices, and how they are shown |
 | `files.js` | How photos, voices and files are locked |
+| `video.js` | How a video is made smaller |
 | `photos.js`, `voice.js` | What is taken off a photo or a recording, and how a voice is recorded |
 | `friends.js` | Friends and pokes on RemiliaNET |
 | `version.js` | Whether there is a newer app than the one that is open |

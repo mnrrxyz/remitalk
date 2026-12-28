@@ -10,7 +10,7 @@ import { attach, makeSql } from '../server/node.mjs';
 const port = Number(process.env.PORT ?? 3000);        // the next one is for the stand-in for RemiliaNET
 const remilia = await start(port + 1);
 const types = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css', png: 'image/png', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', woff2: 'font/woff2' };
-const files = new Set(['index.html', 'callback.html', 'callback.js', 'app.js', 'bells.js', 'bytes.js', 'client.js', 'config.js', 'files.js', 'friends.js', 'keys.js', 'line.js', 'order.js', 'permits.js', 'photos.js', 'proof.js', 'store.js', 'vault.js', 'version.js', 'voice.js', 'sw.js', 'style.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'logo.svg', 'paper.png', 'brand/remilianet-login.css', 'brand/mark/remilianet-mark.svg', 'brand/fonts/RemiliaMincho-Latin.woff2']);
+const files = new Set(['index.html', 'callback.html', 'callback.js', 'app.js', 'bells.js', 'bytes.js', 'client.js', 'config.js', 'files.js', 'friends.js', 'keys.js', 'line.js', 'order.js', 'permits.js', 'photos.js', 'proof.js', 'store.js', 'vault.js', 'version.js', 'video.js', 'voice.js', 'sw.js', 'style.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'logo.svg', 'paper.png', 'brand/remilianet-login.css', 'brand/mark/remilianet-mark.svg', 'brand/fonts/RemiliaMincho-Latin.woff2']);
 const ours = (host = '') => new RegExp(`^([a-z]+\\.)?localhost:${port}$`).test(host);
 
 const server = createServer(async (req, res) => {

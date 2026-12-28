@@ -1,4 +1,4 @@
-// What does not fit in a message: photos, voices and files. Each one is locked with a key of its own, in parts of one size. The key goes
+// What does not fit in a message: photos, videos, voices and files. Each one is locked with a key of its own, in parts of one size. The key goes
 // inside the message; the server keeps the parts and has no way to open them.
 
 import { fromB64, must, random, sha256, toB64, utf8 } from './bytes.js';
@@ -40,13 +40,19 @@ export async function unpack({ file, key, parts, sum }, take) {
 
 // What a message says about what it brings, if it makes sense.
 const count = (n, most) => Number.isSafeInteger(n) && n > 0 && n <= most;
+// Where something is and how it opens.
+const isPlace = (c) => /^[\w-]{22}$/.test(c?.file) && [c.key, c.sum].every((s) => /^[\w-]{43}$/.test(s)) && count(c.parts, MOST);
 const KINDS = {
   photo: (c) => count(c.w, 3200) && count(c.h, 3200) && c.parts <= 16,
   voice: (c) => Number.isFinite(c.seconds) && c.seconds > 0 && c.seconds <= 3600 && Array.isArray(c.wave) && c.wave.length > 0 && c.wave.length <= 64 && c.wave.every((n) => Number.isSafeInteger(n) && n >= 0 && n < 32),
+  // A video comes with a small photo of its beginning, which is kept apart: the message stays as small as the others.
+  video: (c) => count(c.w, 1280) && count(c.h, 1280) && Number.isFinite(c.seconds) && c.seconds > 0 && c.seconds <= 181 && isPlace(c.poster) && c.poster.parts <= 2,
   file: (c) => typeof c.name === 'string' && c.name === nameOf(c.name) && count(c.size, LARGEST),
 };
 export const brings = (c) => Object.hasOwn(KINDS, c?.type);
-export const isWhole = (c) => /^[\w-]{22}$/.test(c.file) && [c.key, c.sum].every((s) => /^[\w-]{43}$/.test(s)) && count(c.parts, MOST) && ['string', 'undefined'].includes(typeof c.text) && KINDS[c.type](c);
+export const isWhole = (c) => isPlace(c) && ['string', 'undefined'].includes(typeof c.text) && KINDS[c.type](c);
+// Everything a message has at the server.
+export const filesOf = (c) => [c.file, ...(c.poster ? [c.poster.file] : [])];
 // A name that is what it looks like: no folders, and nothing that cannot be seen or that turns the letters around, as in "cod.exe" passing
 // for "exe.doc". If it is long, how it ends stays.
 export function nameOf(name) {

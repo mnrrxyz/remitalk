@@ -86,12 +86,14 @@ export async function readVideo(file) {
   const inAll = see(find(moov, 'mvhd') ?? no());
   const clock = inAll.getUint32(inAll.getUint8(0) === 1 ? 20 : 12);
   const tracks = [];
+  let heard = false;      // whether there is something to hear, of any kind
   for (const { kind, data: trak } of boxes(moov)) {
     if (kind !== 'trak') continue;
     const [head, hdlr, mdhd, stbl] = [find(trak, 'tkhd'), find(trak, 'mdia', 'hdlr'), find(trak, 'mdia', 'mdhd'), find(trak, 'mdia', 'minf', 'stbl')];
     if (![head, hdlr, mdhd, stbl].every(Boolean)) continue;
     const entry = boxes(find(stbl, 'stsd') ?? no(), 8)[0];
     if (!entry) continue;
+    heard ||= nameAt(hdlr, 8) === 'soun';
     const scale = see(mdhd).getUint32(mdhd[0] === 1 ? 20 : 12);
     const track = { is: nameAt(hdlr, 8), codec: entry.kind, scale, start: 0, delay: 0, end: Infinity, samples: samplesOf(stbl) };
     // Where it begins and ends: a video that was cut may keep what was cut, and only say so.
@@ -118,7 +120,7 @@ export async function readVideo(file) {
   const [video, sound] = ['vide', 'soun'].map((is) => tracks.find((t) => t.is === is));
   if (!video?.about || !video.samples.length || !video.w || !video.h) no();
   const last = video.samples.reduce((most, s) => Math.max(most, (s.pts + s.long) / video.scale), 0);
-  return { video, sound: sound?.samples.length ? sound : null, seconds: Math.min(video.end, last - video.start), size: file.size };
+  return { video, unheard: !sound && heard, sound: sound?.samples.length ? sound : null, seconds: Math.min(video.end, last - video.start), size: file.size };
 }
 // The samples, read in large pieces.
 function reader(file) {
@@ -222,6 +224,7 @@ async function encoderFor({ w, h, rate }) {
 export async function squeeze(file, far = () => {}, { signal, seen = () => {} } = {}) {
   const all = await readVideo(file);
   seen(all);
+  if (all.unheard) no();      // better as it is, than without its sound
   for (let plan = planFor(all); ; plan = { ...plan, rate: Math.floor(plan.rate * .8) }) {
     const made = await once(file, all, plan, far, signal);
     if (made.bytes.length <= LARGEST) return { ...made, plan, codec: plan.asIs ? all.video.name : works };
@@ -236,7 +239,13 @@ async function once(file, { video, sound, seconds }, plan, far, signal) {
   const [out, chosen] = [[], plan.asIs ? null : await encoderFor(plan)];
   let [wrong, said, poster, last, lastKey, shown, moved] = [null, null, null, -Infinity, -Infinity, 0, performance.now()];
   // If nothing moves for a while it is over: some phones stop without saying so.
-  const watch = setInterval(() => { if (performance.now() - moved > STILL) wrong ??= new Error('Nothing came out.'); }, 500);
+  let ticked = moved;
+  const watch = setInterval(() => {
+    const now = performance.now();
+    if (now - ticked > 2000 || globalThis.document?.hidden) moved = now;      // the app was put away, and nothing runs then
+    ticked = now;
+    if (now - moved > STILL) wrong ??= new Error('Nothing came out.');
+  }, 500);
   const sofar = async (work) => { let over = false; work.then(() => { over = true; }, (e) => { wrong ??= e; }); while (!over && !wrong && !signal?.aborted) await wait(5); };
   const encoder = chosen && new VideoEncoder({ error: (e) => { wrong ??= e; }, output: (chunk, more) => {
     moved = performance.now();
@@ -320,9 +329,9 @@ async function soundOf(file, { samples, scale, start, delay, end, esds, channels
   return { scale, skip, samples: kept, entry: box('mp4a', new Uint8Array(6), u(2, 1), new Uint8Array(8), u(2, channels, 16, 0, 0), u(4, scale < 65536 ? scale * 65536 : 0), box('esds', esds)) };
 }
 async function posterOf(canvas) {
-  const scale = Math.min(1, 320 / Math.max(canvas.width, canvas.height));
+  const scale = Math.min(1, 640 / Math.max(canvas.width, canvas.height));
   const small = Object.assign(document.createElement('canvas'), { width: Math.round(canvas.width * scale), height: Math.round(canvas.height * scale) });
   small.getContext('2d').drawImage(canvas, 0, 0, small.width, small.height);
-  const blob = await new Promise((ok) => small.toBlob(ok, 'image/jpeg', .6));
+  const blob = await new Promise((ok) => small.toBlob(ok, 'image/jpeg', .7));
   return new Uint8Array(await blob.arrayBuffer());
 }

@@ -2,7 +2,7 @@
 // node test/browser.mjs    (CHROME to use another browser, SHOTS=folder for pictures; PORT for other ports)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -806,6 +806,42 @@ try {
     await fulano.until(`!document.querySelector('.again') && !document.querySelector('.sending')`, 'gone out');
     await fulano.tap('Back');
     step('a photo goes with nothing on it but the picture, opens by itself, and has its menu; a file goes as it is');
+
+    // A video is made smaller before it goes, waits with a still photo, and plays on top of everything.
+    const clip = (await readFile(new URL('clip.mp4', import.meta.url))).toString('base64');
+    const film = (p, name, type) => p.js(`(async () => { const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob('${clip}'), (c) => c.charCodeAt(0))], '${name}', { type: '${type}' })); const f = document.querySelector('input[type=file]'); f.files = d.files; f.dispatchEvent(new Event('change')); })()`);
+    await fulano.tapRow('Mengana');
+    await film(fulano, 'beetle.mp4', 'video/mp4');
+    await fulano.until(`!document.querySelector('.send').disabled && document.querySelector('.clip-ready img')?.naturalWidth > 0`, 'the video, made smaller');
+    assert.equal(await fulano.js(`document.querySelector('.clip-ready small').textContent`), '0:02');
+    await fulano.shot('36c-video-attached');
+    await fulano.tap('Send');
+    await lost.until(`!!document.querySelector('.bubble.video')`, 'its place');
+    assert.equal(await lost.js(`!!document.querySelector('.clip img[src]')`), false);      // nobody is looking: nothing is brought
+    await lost.js(`document.querySelector('.clip').click()`);
+    await lost.until(`document.querySelector('.clip img')?.naturalWidth === 640`, 'the still photo');
+    assert.equal(await lost.js(`!!document.querySelector('.viewer')`), false);      // the video comes when it is tapped again
+    await lost.shot('36d-video');
+    await lost.call('Page.bringToFront');      // a window behind does not load videos
+    await lost.call('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await lost.js(`document.querySelector('.clip').click()`);
+    await lost.until(`document.querySelector('.viewer video')?.videoWidth === 640`, 'the video, playing');
+    await lost.js(`document.querySelector('.viewer video').pause()`);
+    await lost.shot('36e-video-viewer');
+    assert.deepEqual(await lost.js(`(async () => { const t = new TextDecoder('latin1').decode(await blobs.filter((b) => b.type === 'video/mp4').at(-1).arrayBuffer()); return [/34\.6037/.test(t), t.slice(4, 8)]; })()`), [false, 'ftyp']);
+    await lost.tap('Close');
+    await lost.until(`!document.querySelector('.viewer')`, 'closed');
+    await lost.call('Emulation.setFocusEmulationEnabled', { enabled: false });
+    await fulano.call('Page.bringToFront');
+    await fulano.until(`!document.querySelector('.sending')`, 'sent');
+    await fulano.tap('Back');
+    await fulano.sees('You: 🎥 Video');
+    await fulano.tapRow('Mengana');
+    // What cannot be read as a video goes as a file.
+    await fulano.js(`(() => { const d = new DataTransfer(); d.items.add(new File(['not a video'], 'x.mp4', { type: 'video/mp4' })); const f = document.querySelector('input[type=file]'); f.files = d.files; f.dispatchEvent(new Event('change')); })()`);
+    await fulano.until(`!document.querySelector('.send').disabled && document.querySelector('.answering .doc')?.textContent.includes('x.mp4')`, 'as a file');
+    await fulano.tap('Remove');
+    step('a video is made smaller before it goes, shows a still photo, and plays when tapped; what cannot be read goes as a file');
   }
 
   // The bar, and voices. This Chrome has a microphone that beeps.

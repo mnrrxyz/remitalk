@@ -12,7 +12,7 @@ import { checkProof, commitment, handleOf, hashOfList, keyId } from './proof.js'
 import { holdAccountKey, lockMessage, lockSlip, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry, together } from './keys.js';
 import { Line } from './line.js';
 import { arrange, gather, next } from './order.js';
-import { brings, isWhole, unpack } from './files.js';
+import { brings, filesOf, isWhole, unpack } from './files.js';
 import { sizeOf } from './photos.js';
 import { cover, sealId, uncover } from './permits.js';
 import { backupSecret, createPasskey, makeBackupKey, makeBox, makeVault, openBox, openVault, usePasskey } from './vault.js';
@@ -673,11 +673,15 @@ export class Client extends EventTarget {
   // in files.js. If it is tried again, it goes on from the part that was missing. `far(share)`: how much of it has gone, or come.
   async sendFile(sub, packed, text, once, to, far = () => {}) {
     await this.talk();
+    if (packed.poster) await this.upload(packed.poster);      // of a video: see files.js
+    await this.upload(packed, far);
+    return this.queue(sub, { ...packed.said, ...(text && { text }), once, ...(to && { to }) });
+  }
+  async upload(packed, far = () => {}) {
     const { file } = packed.said;
     const eraser = await sha256(await this.own.eraser(`file|${file}`));
     for (packed.sent ??= 0; packed.sent < packed.locked.length; packed.sent++) { far(packed.sent / packed.locked.length); await this.quiet('put', { file, part: packed.sent, data: packed.locked[packed.sent], eraser }); }
     far(1);
-    return this.queue(sub, { ...packed.said, ...(text && { text }), once, ...(to && { to }) });
   }
   async file(content, far = () => {}) {
     await this.talk();
@@ -735,7 +739,7 @@ export class Client extends EventTarget {
     if (from !== this.me.sub) throw new Error('Only whoever wrote a message can delete it.');
     const { data } = await lockMessage(box.pair, this.own, { type: 'deleted', from: this.account.keyId, at, n, k, once }, id);
     await this.arrived(box, await this.quiet('erase', { box: box.box, id, code: await this.own.eraser(once), data }));
-    if (brings(content)) await this.quiet('discard', { file: content.file, code: await this.own.eraser(`file|${content.file}`) });
+    if (brings(content)) for (const file of filesOf(content)) await this.quiet('discard', { file, code: await this.own.eraser(`file|${file}`) });
   }
   // Notes about each box of a person. `last` is how far it goes now.
   async mark(sub, work) { return this.change(await this.about(sub), (about) => { about.boxes ??= {}; work(about, (run) => { for (const { box, last } of this.boxesOf(sub)) if (last || about.boxes[box]) run(about.boxes[box] ??= {}, last); }); }); }

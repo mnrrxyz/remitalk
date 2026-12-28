@@ -4,9 +4,10 @@ import { fromB64, random, toB64 } from './bytes.js';
 import { Client } from './client.js';
 import { REACTIONS } from './order.js';
 import { brings, LARGEST, nameOf as fileName, pack } from './files.js';
-import { shrink, sizeOf } from './photos.js';
+import { bare, shrink, sizeOf } from './photos.js';
 import { store } from './store.js';
 import { versionOf } from './version.js';
+import { canSqueeze, squeeze } from './video.js';
 import { canRecord, isWebm, record, soundOnly, spoken } from './voice.js';
 
 const agent = navigator.userAgent;
@@ -250,7 +251,7 @@ function when(at) {
   const days = daysAgo(at);
   return days < 1 ? clock(at) : days === 1 ? 'Yesterday' : days < 7 ? written(at, { weekday: 'short' }) : written(at, { month: 'numeric', day: 'numeric' });
 }
-const gist = (m) => (m.deleted ? 'Message deleted' : m.content.type === 'text' ? m.content.text : m.content.type === 'photo' ? `📷 ${m.content.text || 'Photo'}` : m.content.type === 'voice' ? `🎤 ${spoken(m.content.seconds)}` : m.content.type === 'file' ? `📎 ${m.content.name}` : 'Update RemiTalk to see this message');
+const gist = (m) => (m.deleted ? 'Message deleted' : m.content.type === 'text' ? m.content.text : m.content.type === 'photo' ? `📷 ${m.content.text || 'Photo'}` : m.content.type === 'video' ? `🎥 ${m.content.text || 'Video'}` : m.content.type === 'voice' ? `🎤 ${spoken(m.content.seconds)}` : m.content.type === 'file' ? `📎 ${m.content.name}` : 'Update RemiTalk to see this message');
 
 // The addresses in a text can be tapped. Only what is one beyond doubt, and never as HTML.
 function linked(text) {
@@ -851,7 +852,7 @@ function holdable(bubble, items, strip = () => null) {
 // when they are about to be seen; files, and anything from someone who was not let in yet, only if they are asked for.
 const things = new Map();
 const nearby = new IntersectionObserver((all) => { for (const { isIntersecting, target } of all) if (isIntersecting) { nearby.unobserve(target); target.bring(); } });
-const kinds = { photo: ['image/jpeg', photoOf], voice: ['audio/mp4', voiceOf], file: ['application/octet-stream', fileOf] };
+const kinds = { photo: ['image/jpeg', photoOf], video: ['video/mp4', videoOf], voice: ['audio/mp4', voiceOf], file: ['application/octet-stream', fileOf] };
 function thingOf(m) {
   const name = `${m.from}|${m.once ?? m.id}`;      // the same while it is on its way and afterwards
   if (things.has(name)) return things.get(name);
@@ -863,7 +864,13 @@ function thingOf(m) {
   one.frame.bring = () => (one.url ? null : coming ??= (one.say(''), client.file(m.content, one.far)).then(one.have, ({ code, message }) => {
     one.say(code === 'gone' ? 'Not available any more' : /can’t be opened|not a photo/.test(message) ? 'This can’t be opened' : 'Tap to try again');
   }).finally(() => { coming = null; }));
-  one.show = (ask) => { if (!one.url && m.content.type !== 'file') { if (ask) one.say('Tap to see it', true); else nearby.observe(one.frame); } return one.frame; };
+  // Of a video only its still photo comes by itself. The video, when it is tapped.
+  if (m.content.type === 'video') {
+    one.whole = one.frame.bring;
+    let asked;
+    one.frame.bring = () => (one.stilled ? null : asked ??= client.file({ type: 'photo', ...m.content.poster }).then(one.still, ({ code }) => one.say(code === 'gone' ? 'Not available any more' : 'Tap to try again')).finally(() => { asked = null; }));
+  }
+  one.show = (ask) => { if (!(m.content.type === 'video' ? one.stilled : one.url) && m.content.type !== 'file') { if (ask) one.say('Tap to see it', true); else nearby.observe(one.frame); } return one.frame; };
   things.set(name, one);
   return one;
 }
@@ -876,6 +883,33 @@ function photoOf(one, { content: { w, h: high } }) {
   one.say = (words) => note.replaceChildren(words);
   one.ready = () => { image.src = one.url; };
   return frame;
+}
+function videoOf(one, { content: { w, h: high, seconds } }) {
+  const scale = Math.min(250 / w, 320 / high);
+  const [image, note, play] = [h('img', { alt: '', draggable: false }), h('span'), h('b', { className: 'roll' }, triangle())];
+  const frame = h('button', { type: 'button', className: 'shot clip', 'aria-label': 'Play video', onclick: async () => {
+    if (!one.stilled) return frame.bring();
+    if (!one.url) await one.whole();
+    if (one.url && frame.isConnected) openVideo(one, one.m);
+  } }, image, play, note, h('small', {}, spoken(seconds)));
+  frame.style.width = `${within(w * scale, 120, 250)}px`;
+  frame.style.height = `${within(high * scale, 90, 320)}px`;
+  one.say = (words) => { note.replaceChildren(words); play.hidden = !!words; };
+  one.far = (share) => one.say(share < 1 ? `${Math.round(share * 100)}%` : '');
+  one.still = (bytes) => { one.stilled = true; image.src = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' })); one.say(''); };
+  return frame;
+}
+function openVideo(one, m) {
+  speaking?.pause();
+  const video = h('video', { src: one.url, controls: true, autoplay: true, playsInline: true, 'aria-label': m.content.text || 'Video' });
+  const shown = h('dialog', { className: 'viewer', onclose: () => shown.remove() }, video, h('div', { className: 'over-photo' },
+    h('button', { type: 'button', 'aria-label': 'Close', onclick: () => shown.remove() }, icon('M6 6l12 12', 'M18 6 6 18')),
+    h('button', { type: 'button', 'aria-label': 'Save', onclick: () => keep(one) }, icon('M12 4v11', 'M7 10.5l5 5 5-5', 'M5 20h14'))));
+  document.body.append(shown);
+  shown.tabIndex = -1;
+  shown.showModal();
+  shown.focus();
+  video.play().catch(() => {});      // if it was long in coming, the phone waits for a tap
 }
 // One voice at a time.
 let speaking = null;
@@ -922,7 +956,8 @@ function fileOf(one, { content: { name, size } }) {
 const TYPES = { pdf: 'application/pdf', txt: 'text/plain', zip: 'application/zip', mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', csv: 'text/csv', png: 'image/png' };
 // On a phone, what the phone does with a file: keep it, or send it elsewhere.
 async function keep({ m, bytes }) {
-  const [name, type] = m.content.type === 'photo' ? [`remitalk-${new Date(m.when).toISOString().slice(0, 19).replace(/\D/g, '')}.jpg`, 'image/jpeg'] : [m.content.name, TYPES[ending(m.content.name)] ?? 'application/octet-stream'];
+  const stamp = () => `remitalk-${new Date(m.when).toISOString().slice(0, 19).replace(/\D/g, '')}`;
+  const [name, type] = m.content.type === 'photo' ? [`${stamp()}.jpg`, 'image/jpeg'] : m.content.type === 'video' ? [`${stamp()}.mp4`, 'video/mp4'] : [m.content.name, TYPES[ending(m.content.name)] ?? 'application/octet-stream'];
   const file = new File([bytes], name, { type });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(() => {});
   save(name, file);
@@ -1078,7 +1113,7 @@ function chatView(sub) {
       const [own, next] = [m.from === mine, all[i + 1]];
       const thing = brings(m.content) && thingOf(m);
       // What did not go says so under it; a photo, on top of itself.
-      const again = m.failed && m.content.type === 'photo' && h('button', { type: 'button', className: 'btn again', onclick: () => deliver(m) }, icon('M19 12a7 7 0 1 1-2.1-5', 'M17.5 3.5v4h-4'), 'Retry');
+      const again = m.failed && ['photo', 'video'].includes(m.content.type) && h('button', { type: 'button', className: 'btn again', onclick: () => deliver(m) }, icon('M19 12a7 7 0 1 1-2.1-5', 'M17.5 3.5v4h-4'), 'Retry');
       const bubble = () => (thing ? h('div', { className: `bubble ${m.content.type}`, tabIndex: 0 }, again ? h('div', { className: 'unsent' }, thing.show(false), again) : thing.show(here.shy && !own), m.content.text && h('div', { className: 'words-of' }, linked(m.content.text)))
         : h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? linked(m.content.text) : gist(m)));
       const { to } = m.content ?? {};
@@ -1133,7 +1168,7 @@ function chatView(sub) {
   function write() {
     const text = input.value.trim();
     const { thing } = here;
-    if (!text && !thing?.packed) return;
+    if (thing ? !thing.packed : !text) return;      // what goes with it may still be getting ready
     const m = post({ ...(thing ? thing.packed.said : { type: 'text' }), text, ...(here.to && { to: here.to.id }) }, thing);
     if (thing) attach(null);
     input.value = '';
@@ -1147,21 +1182,53 @@ function chatView(sub) {
   function post(content, thing) {
     const m = { id: toB64(random(16)), from: client.me.sub, when: Date.now(), content, packed: thing?.packed };
     if (thing) thingOf(m).have(thing.bytes);
+    if (thing?.poster) thingOf(m).still(thing.poster);
     state.waiting.set(sub, [...waiting(), m]);
     return m;
+  }
+  // A video, made smaller, waits there too. Says false if this phone could not do it, and it is small enough to go as a file.
+  async function attachVideo(thing, file) {
+    const [share, image] = [h('small', {}, '0%'), h('img', { alt: '' })];
+    const still = h('span', { className: 'clip-ready' }, image, share);
+    attached.firstChild.prepend(still);
+    const over = new AbortController();
+    thing.stop = () => over.abort();
+    try {
+      const made = await squeeze(file, (done) => share.replaceChildren(`${Math.round(done * 100)}%`), { signal: over.signal });
+      thing.poster = bare(made.poster);
+      const poster = await pack(thing.poster, { type: 'photo' });
+      const { type, ...where } = poster.said;
+      thing.bytes = made.bytes;
+      thing.packed = { ...await pack(made.bytes, { type: 'video', w: made.w, h: made.h, seconds: made.seconds, poster: { file: where.file, key: where.key, parts: where.parts, sum: where.sum } }), poster };
+      image.src = URL.createObjectURL(new Blob([thing.poster], { type: 'image/jpeg' }));
+      share.replaceChildren(spoken(made.seconds));
+    } catch (error) {
+      if (over.signal.aborted) return true;
+      if (file.size > LARGEST) throw error;
+      still.remove();
+      return false;
+    }
+    return true;
   }
   // A photo, made smaller and with nothing on it but the picture, or a file as it is, waits on top of the field for its words, or to be
   // taken back. A picture always goes as a photo: as a file, it would go with the place where it was taken.
   async function attach(file) {
+    here.thing?.stop?.();
     const thing = here.thing = file ? {} : null;
     attached.hidden = !thing;
     const picture = file?.type.startsWith('image/');
-    const thumb = picture ? h('img', { alt: '' }) : file && h('span', { className: 'doc' }, paper(fileName(file.name)), h('span', {}, fileName(file.name), h('small', {}, weigh(file.size))));
+    const moving = file?.type.startsWith('video/') && canSqueeze();
+    const paperOf = () => h('span', { className: 'doc' }, paper(fileName(file.name)), h('span', {}, fileName(file.name), h('small', {}, weigh(file.size))));
+    const thumb = picture ? h('img', { alt: '' }) : file && !moving && paperOf();
     fill(attached, thing && h('div', {}, thumb, h('button', { type: 'button', className: 'close', 'aria-label': 'Remove', onclick: () => attach(null) }, icon('M6 6l12 12', 'M18 6 6 18'))));
     bar();
     if (!thing) return;
     try {
-      if (picture) {
+      const shrunk = moving && await attachVideo(thing, file);
+      if (moving && !shrunk && here.thing === thing) attached.firstChild.prepend(paperOf());
+      if (shrunk) {
+        // done
+      } else if (picture) {
         thing.bytes = await shrink(file);
         thumb.src = URL.createObjectURL(new Blob([thing.bytes], { type: 'image/jpeg' }));
         thing.packed = await pack(thing.bytes, { type: 'photo', ...sizeOf(thing.bytes) });
@@ -1172,7 +1239,7 @@ function chatView(sub) {
         thing.bytes = /^(video|audio)\/(mp4|quicktime|x-m4a|x-m4v)$/.test(file.type) ? soundOnly(bytes) : bytes;      // a video says where it was taken too
         thing.packed = await pack(thing.bytes, { type: 'file', name: fileName(file.name), size: thing.bytes.length });
       }
-    } catch (error) { if (here.thing === thing) { attach(null); tell('That didn’t work', /can’t be opened|too large|up to 10|is empty/.test(error.message) ? error.message : 'This can’t be opened.'); } return; }
+    } catch (error) { if (here.thing === thing) { attach(null); tell('That didn’t work', /can’t be opened|too large|up to (10|3)|is empty/.test(error.message) ? error.message : 'This can’t be opened.'); } return; }
     if (here.thing !== thing) return;
     bar();
     if (matchMedia('(pointer: fine)').matches) input.focus();
@@ -1323,7 +1390,7 @@ function chatView(sub) {
     seen();
   }
   const retry = () => waiting().filter((m) => m.failed).forEach((m) => deliver(m));
-  Object.assign(here, { paint, update, load, seen, heard, retry, quit: hush });
+  Object.assign(here, { paint, update, load, seen, heard, retry, quit: () => { hush(); here.thing?.stop?.(); } });
   bar();
   const view = win(h('header', { className: 'bar back chat' }, back(history.state?.under?.startsWith('strangers') ? { name: 'strangers' } : undefined), head), talk, h('div', { className: 'float' }, down), foot, shut);
   for (const type of ['dragover', 'drop']) view.addEventListener(type, (e) => { e.preventDefault(); if (type === 'drop' && !foot.hidden && thingIn(e.dataTransfer)) attach(thingIn(e.dataTransfer)); });
