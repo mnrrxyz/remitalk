@@ -184,6 +184,35 @@ function face({ profile, person }, size = '') {
   if (!profile?.picture) return h('span', { className: `face ${size}`, hue, 'aria-hidden': 'true' }, (person?.handle ?? '?')[0].toUpperCase());
   return h('img', { className: `face ${size}`, hue, src: profile.picture, alt: '', referrerPolicy: 'no-referrer', onerror: (e) => e.target.replaceWith(face({ person: person ?? profile }, size)) });
 }
+// --- groups. `with` of a group is its own id, and never someone's. What a chat has in the place of the handle tells one from the other: a
+// person's begins with ~ and RemiliaNET signs it, and the name of a group cannot begin like that.
+const FULL = 30;
+const isGroup = (id) => String(id ?? '').startsWith('g:');
+const isNote = (m) => m?.content?.type === 'note';
+const isMe = (sub) => sub === client.me.sub;
+const someoneCalled = (sub) => client.people.get(sub) ?? { person: { handle: sub } };
+const called = (sub, first) => (isMe(sub) ? (first ? 'You' : 'you') : nameOf(someoneCalled(sub)));
+const listed = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+const calledAll = (subs, most = 3) => listed(subs.length > most ? [...subs.slice(0, most - 1).map((s) => called(s)), `${subs.length - most + 1} others`] : subs.map((s) => called(s)));
+const howMany = (group) => `${group.members.length} member${group.members.length === 1 ? '' : 's'}`;
+// Without a photo, those of up to four of its people, without one's own.
+function groupFace({ photo, members }, size = '') {
+  if (photo) return h('img', { className: `face ${size}`, src: photo, alt: '' });
+  const some = members.filter((m) => !isMe(m.sub)).slice(0, 4).map((m) => someoneCalled(m.sub));
+  if (!some.length) return h('span', { className: `face ${size}`, 'aria-hidden': 'true' }, icon(...GROUP));
+  return h('span', { className: `face mosaic of${some.length} ${size}`, 'aria-hidden': 'true' }, some.map((who) => face(who)));
+}
+const GROUP = ['M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7', 'M2.5 19.5c0-3.6 2.8-5.5 6.5-5.5s6.5 1.9 6.5 5.5', 'M16 4.9a3.5 3.5 0 0 1 0 6.2', 'M18 14.4c2.2.7 3.5 2.4 3.5 5.1'];
+const looks = (c, size) => (c.group ? groupFace(c.group, size) : face(c, size));
+const chatName = (c) => (c.group ? c.group.name : nameOf(c));
+const groupChip = (group) => h('span', { className: 'chip plain' }, group.name);
+// What happened in a group, as a line among the messages.
+function told({ content: { what, by, whom = [], name } }) {
+  const who = called(by, true);
+  return { created: `${who} created the group`, added: `${who} added ${calledAll(whom)}`, removed: `${who} removed ${calledAll(whom)}`, left: `${who} left`, joined: `${who} joined`,
+    named: `${who} named the group “${name}”`, photo: `${who} changed the photo`, admin: `${who} made ${calledAll(whom)} the admin` }[what] ?? '';
+}
+
 // Pictures come from RemiliaNET. If the app only asked for those of the people in the list of chats, RemiliaNET would learn who
 // they are. So it asks for everyone's at once, and keeps them.
 const pictures = new Map();
@@ -387,13 +416,16 @@ function draw() {
 
 // What is left half written comes first, unless it is on the screen.
 function preview(c) {
+  if (c.group?.status === 'invited') return `~${someoneCalled(c.group.by).person.handle} added you`;
   const draft = state.view.with !== c.with && client.drafts?.get(c.with);
-  if (!draft && c.latest) return `${c.latest.from === client.me.sub ? 'You reacted' : 'Reacted'} ${c.latest.emoji} to “${gist(c.latest.to)}”`;
+  if (!draft && c.latest) return `${c.latest.from === client.me.sub ? 'You reacted' : c.group ? `${called(c.latest.from)} reacted` : 'Reacted'} ${c.latest.emoji} to “${gist(c.latest.to)}”`;
+  if (!draft && isNote(c.last)) return told(c.last);
+  if (!draft && c.group && !isMe(c.last.from)) return [h('b', {}, `${called(c.last.from)}: `), gist(c.last)];
   return draft ? [h('b', {}, 'Draft: '), draft.text] : `${c.last.from === client.me.sub ? 'You: ' : ''}${gist(c.last)}`;
 }
 // One box for everything: to write to someone new is to look for them. It is always the same one, so that nobody loses what they were
 // typing when the list under it changes.
-const finder = { people: [], asked: '', wrong: h('p', { className: 'small wrong', role: 'alert' }) };
+const finder = { people: [], blocked: new Set(), asked: '', wrong: h('p', { className: 'small wrong', role: 'alert' }) };
 finder.typed = h('input', { className: 'field', placeholder: 'Search', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, enterKeyHint: 'search', 'aria-label': 'Search' });
 finder.clear = h('button', { type: 'button', className: 'close', hidden: true, 'aria-label': 'Clear', onclick: () => leaveSearch() }, icon('M6 6l12 12', 'M18 6 6 18'));
 finder.bar = h('div', { className: 'finder' }, icon('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13', 'M15.5 15.5 20 20'), finder.typed, finder.clear);
@@ -403,9 +435,9 @@ async function lookFor() {
   finder.wrong.replaceChildren();
   fillList();
   if (text.length < 2 || client.me.status !== 'in') return;
-  const people = await client.search(text).catch((error) => { finder.wrong.replaceChildren(plain(error)); return []; });
+  const [people, blocked] = await Promise.all([client.search(text), client.blocked()]).catch((error) => { finder.wrong.replaceChildren(plain(error)); return [[], []]; });
   if (text !== looked()) return;
-  Object.assign(finder, { people, asked: text });
+  Object.assign(finder, { people, blocked: new Set(blocked.map((b) => b.sub)), asked: text });
   fillList();
 }
 function leaveSearch() {
@@ -425,14 +457,16 @@ finder.typed.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.isComposing) root.querySelector('#chats .row')?.click();
 });
 
-const row = (c) => holdable(h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
-  face(c), h('span', {}, chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)), h('time', {}, c.last.when ? when(c.latest?.when ?? c.last.when) : ''),
+// `found`: among what was looked for, where it matters more whether someone is blocked than when they last wrote.
+const row = (c, found) => holdable(h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
+  looks(c), h('span', {}, c.group ? [groupChip(c.group), h('span', { className: 'handle crowd', role: 'img', 'aria-label': howMany(c.group) }, icon(...GROUP), String(c.group.members.length))] : [chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)]), found && c.blocked ? h('span', { className: 'now' }, 'Blocked') : h('time', {}, c.last.when ? when(c.latest?.when ?? c.last.when) : ''),
   h('span', { className: 'last' }, h('span', {}, preview(c)), c.muted && h('span', { className: 'hush', role: 'img', 'aria-label': 'Muted' }, icon('M6 17v-6a6 6 0 0 1 12 0v6', 'M4 17h16', 'M10.5 21h3', 'M3.5 3.5l17 17')),
     (c.unread > 0 || c.marked) && h('i', { className: 'num', 'aria-label': c.unread ? undefined : 'Unread' }, c.unread ? String(c.unread) : ''))), () => real([
   !c.stranger && (c.unread || c.marked ? item('Mark as read', act(async () => { await client.seen(c.with); await refreshList(); })) : item('Mark as unread', act(async () => { await client.markUnread(c.with); await refreshList(); }))),
-  !c.stranger && !c.person.gone && item(c.muted ? 'Unmute' : 'Mute', act(async () => { await client.mute(c.with, !c.muted); await refreshList(); if (state.view.name === 'profile') draw(); })),
-  item('Delete', () => askDelete(c.with, nameOf(c)), { className: 'danger' })]));
-const askDelete = (sub, name) => ask('Delete this chat?', `${name} will still have it.`, 'Delete', async () => { await client.hide(sub); await refreshList(); if (state.view.with === sub) go({ name: 'list' }); else if (state.view.name === 'strangers') draw(); });
+  !c.stranger && (c.group ? c.group.status === 'in' : !c.person.gone) && item(c.muted ? 'Unmute' : 'Mute', act(async () => { await client.mute(c.with, !c.muted); await refreshList(); if (['profile', 'group'].includes(state.view.name)) draw(); })),
+  c.group && !c.stranger && c.group.status === 'in' ? item('Leave group', () => askLeave(c.group), { className: 'danger' }) : c.group?.status === 'invited' ? item('Decline', () => askDecline(c.group), { className: 'danger' })
+    : item('Delete', () => askDelete(c.with, chatName(c)), { className: 'danger' })]));
+const askDelete = (sub, name) => ask('Delete this chat?', isGroup(sub) ? '' : `${name} will still have it.`, 'Delete', async () => { await client.hide(sub); await refreshList(); if (state.view.with === sub) go({ name: 'list' }); else if (state.view.name === 'strangers') draw(); });
 
 function list() {
   // One's own picture leads to one's settings, which begin with it.
@@ -454,20 +488,24 @@ function fillList(shown = root.querySelector('#chats')?.closest('.win')) {
   const looks = JSON.stringify([client.me.profile?.picture, client.me.profile?.hue]);
   if (self.dataset.looks !== looks) { self.dataset.looks = looks; fill(self, face({ person: client.me, profile: client.me.profile })); }
   fill(shown.querySelector('#around'), searching ? null : around());
-  fill(shown.querySelector('#chats'), text ? found(text) : chatList());
+  fill(shown.querySelector('#chats'), text ? found(text) : [searching && client.me.status === 'in' && newGroup(), chatList()]);
 }
+// Whatever is new begins in the same place, with a person or with several.
+const newGroup = () => h('button', { type: 'button', className: 'row add', onclick: () => { leaveSearch(); state.making = null; go({ name: 'pick' }); } }, h('span', { className: 'face' }, icon(...GROUP)), h('span', {}, 'New group'));
 function found(text) {
-  const mine = state.chats.filter(({ person, profile }) => [person.handle, profile?.name ?? ''].some((s) => s.toLowerCase().includes(text)));
+  const mine = state.chats.filter(({ person, profile, group }) => (group ? [group.name] : [person.handle, profile?.name ?? '']).some((s) => s.toLowerCase().includes(text)));
   const others = finder.asked === text ? finder.people.filter(({ person }) => !state.chats.some((c) => c.with === person.sub)) : [];
-  const start = (who) => someone(who, act(async () => { const { person } = await client.find(who.person.handle); leaveSearch(); go({ name: 'chat', with: person.sub }); }, finder.wrong));
+  const start = (who) => someone(who, act(async () => { const { person } = await client.find(who.person.handle); leaveSearch(); go({ name: 'chat', with: person.sub }); }, finder.wrong), finder.blocked.has(who.person.sub) && 'Blocked');
   const invite = button('Copy invite link', () => copy(location.origin, invite), { className: 'btn' });
   const nobody = !mine.length && !others.length && (text.length < 2 || finder.asked === text || client.me.status !== 'in');
-  return [finder.wrong, mine.length > 0 && [heading('Chats'), mine.map(row)], others.length > 0 && [heading('People'), others.map(start)], nobody && h('div', { className: 'empty' }, h('span', {}, `No results for “${text}”`), invite)];
+  return [finder.wrong, mine.length > 0 && [heading('Chats'), mine.map((c) => row(c, true))], others.length > 0 && [heading('People'), others.map(start)], nobody && h('div', { className: 'empty' }, h('span', {}, `No results for “${text}”`), invite)];
 }
+// Who is waiting to be let in. To block someone is an answer too.
+const asking = () => state.chats.filter((c) => c.stranger && !c.blocked);
 function chatList() {
-  const [chats, strangers] = [state.chats.filter((c) => !c.stranger), state.chats.filter((c) => c.stranger)];
+  const [chats, strangers] = [state.chats.filter((c) => !c.stranger), asking()];
   return [strangers.length > 0 && h('button', { type: 'button', className: `opt goes ${state.view.name === 'strangers' ? 'open' : ''}`, onclick: () => go({ name: 'strangers' }) }, h('span', {}, 'Message requests'), h('span', { className: 'now' }, String(strangers.length))),
-    chats.length ? chats.map(row) : h('div', { className: 'empty' }, 'No messages yet', client.me.status === 'in' && button('New message', () => finder.typed.focus()))];
+    chats.length ? chats.map((c) => row(c)) : h('div', { className: 'empty' }, 'No messages yet', client.me.status === 'in' && button('New message', () => finder.typed.focus()))];
 }
 // What there is to know, above the chats.
 function around() {
@@ -594,7 +632,7 @@ function toggle(text, now, run) {
 const lines = (...all) => h('div', { className: 'opts' }, all);
 const heading = (text) => h('h2', { className: 'heading' }, text);
 // Someone in a list, to do something with.
-const someone = (who, onclick) => h('button', { type: 'button', className: 'row', onclick }, face(who), h('span', {}, chip(who)), h('span'), h('span', { className: 'last' }, h('span', {}, `~${who.person.handle}`)));
+const someone = (who, onclick, end) => h('button', { type: 'button', className: 'row', onclick }, face(who), h('span', {}, chip(who)), h('span', { className: end ? 'now' : '' }, end), h('span', { className: 'last' }, h('span', {}, `~${who.person.handle}`)));
 function inner(chinese, english, content) {
   const body = h('div', { className: 'scroll dots' });
   content().then((parts) => fill(body, parts), (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));
@@ -618,11 +656,94 @@ function friendship(sub) {
 }
 
 const views = {
+  // Who goes in: for a new group, or (`with`) for one that is there.
+  pick({ with: id }) {
+    const now = state.making ??= { subs: [], name: '', photo: null };
+    if (id && now.for !== id) Object.assign(now, { for: id, subs: [] });
+    const [body, chosen, typed] = [h('div', { className: 'scroll dots', id: 'who' }), h('div', { className: 'chosen' }), h('input', { className: 'field', placeholder: 'Search', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, 'aria-label': 'Search' })];
+    const count = h('span', { className: 'now' });
+    const next = button(id ? 'Add' : 'Next', id ? act(async () => { await client.addToGroup(id, now.subs); state.making = null; await refreshList(); up({ name: 'group', with: id }); }) : () => go({ name: 'newgroup' }), { className: 'btn main' });
+    let [all, there] = [[], []];
+    const room = () => FULL - (id ? there.length : 1);
+    const pick = (sub) => {
+      if (!now.subs.includes(sub) && now.subs.length >= room()) return tell('This group is full', `Up to ${FULL} people.`);
+      now.subs = now.subs.includes(sub) ? now.subs.filter((s) => s !== sub) : [...now.subs, sub];
+      paint();
+    };
+    function paint() {
+      const text = typed.value.trim().replace(/^~/, '').toLowerCase();
+      const found = all.filter(({ person, profile }) => !there.includes(person.sub) && [person.handle, profile.name].some((s) => s.toLowerCase().includes(text)));
+      const one = (who) => Object.assign(someone(who, () => pick(who.person.sub)), { role: 'checkbox', ariaChecked: String(now.subs.includes(who.person.sub)) });
+      const part = (title, some) => some.length > 0 && [heading(title), some.map(one)];
+      fill(chosen, now.subs.map((sub) => h('button', { type: 'button', 'aria-label': `Take out ${called(sub)}`, onclick: () => pick(sub) }, face(someoneCalled(sub)), h('i', {}, icon('M6 6l12 12', 'M18 6 6 18')), h('small', {}, called(sub)))));
+      chosen.classList.toggle('none', !now.subs.length);
+      fill(body, found.length ? [part('Friends', found.filter((w) => client.isFriend(w.person.sub))), part('People', found.filter((w) => !client.isFriend(w.person.sub)))] : h('div', { className: 'empty' }, text ? `No results for “${typed.value.trim()}”` : 'Everyone is already here'));
+      count.textContent = now.subs.length ? `${now.subs.length}/${room()}` : '';
+      next.disabled = !now.subs.length;
+    }
+    typed.addEventListener('input', paint);
+    Promise.all([client.everyone(), id ? client.groupOf(id) : null]).then(([people, group]) => { all = people.sort((a, b) => nameOf(a).localeCompare(nameOf(b))); there = group?.members.map((m) => m.sub) ?? []; paint(); });
+    return win(barEnd(topBack(id ? '添加' : '新群', id ? 'Add people' : 'New group', id ? { name: 'group', with: id } : { name: 'list' }), count, next), h('div', { className: 'finder' }, icon('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13', 'M15.5 15.5 20 20'), typed), chosen, body);
+  },
+
+  newgroup() {
+    const now = state.making;
+    if (!now?.subs.length) { setTimeout(() => go({ name: 'pick' }, true)); return win(topBack('新群', 'New group')); }
+    const members = [{ sub: client.me.sub }, ...now.subs.map((sub) => ({ sub }))];
+    const form = groupForm(now, members);
+    const make = button('Create', act(async () => { const id = await client.makeGroup({ name: form.name(), photo: now.photo, subs: now.subs }); state.making = null; await refreshList(); state.view = { name: 'list' }; go({ name: 'chat', with: id }, true); }), { className: 'btn main' });
+    form.ready = (ok) => { make.disabled = !ok; };
+    const body = h('div', { className: 'scroll dots' }, form.element, heading(`${now.subs.length} ${now.subs.length === 1 ? 'person' : 'people'}`), h('div', { className: 'faces' }, now.subs.map((sub) => h('span', {}, face(someoneCalled(sub)), h('small', {}, called(sub))))));
+    const view = win(barEnd(topBack('新群', 'New group', { name: 'pick' }), make), body);
+    view.addEventListener('shown', () => form.start());
+    return view;
+  },
+
+  editgroup({ with: id }) {
+    const body = h('div', { className: 'scroll dots' });
+    const saveIt = button('Save', null, { className: 'btn main', disabled: true });
+    client.groupOf(id).then((group) => {
+      const now = { ...group };
+      const form = groupForm(now, group.members, true);
+      form.ready = (ok) => { saveIt.disabled = !ok; };
+      saveIt.addEventListener('click', act(async () => { await client.editGroup(id, { name: form.name(), bio: form.bio(), photo: now.photo }); await refreshList(); up({ name: 'group', with: id }); }));
+      fill(body, form.element);
+      form.start(false);
+    });
+    return win(barEnd(topBack('编辑', 'Edit group', { name: 'group', with: id }), saveIt), body);
+  },
+
+  group({ with: id }) {
+    const body = h('div', { className: 'scroll dots' });
+    const head = topBack('群组', 'Group', { name: 'chat', with: id });
+    Promise.all([client.groupOf(id), client.isMuted(id)]).then(([group, muted]) => {
+      const [inside, mine] = [group.status === 'in', isMe(group.admin)];
+      if (inside && mine) barEnd(head, button('Edit', () => go({ name: 'editgroup', with: id })));
+      const order = (m) => (isMe(m.sub) ? 0 : m.sub === group.admin ? 1 : m.invited ? 3 : 2);
+      const people = [...group.members].sort((a, b) => order(a) - order(b) || called(a.sub).localeCompare(called(b.sub)));
+      const one = (m) => {
+        const who = isMe(m.sub) ? { person: client.me, profile: client.me.profile } : someoneCalled(m.sub);
+        const row = h(isMe(m.sub) ? 'div' : 'button', { ...(!isMe(m.sub) && { type: 'button', onclick: () => aboutMember(group, m) }), className: 'row' }, face(who), h('span', {}, chip(who)), h('span', { className: 'now' }, m.invited ? 'Invited' : m.sub === group.admin ? 'Admin' : ''), h('span', { className: 'last' }, h('span', {}, `~${who.person.handle}`)));
+        return row;
+      };
+      const add = () => (group.members.length >= FULL ? tell('This group is full', `Up to ${FULL} people.`) : (state.making = null, go({ name: 'pick', with: id })));
+      fill(body,
+        h('div', { className: 'portrait' }, groupFace(group, 'large'), groupChip(group), h('span', { className: 'handle' }, howMany(group)), group.bio && h('p', {}, group.bio)),
+        lines(inside && toggle('Mute', muted, async (on) => { await client.mute(id, on); await refreshList(); }),
+          line('Export chat', { run: () => ask('Export this chat?', 'Anyone who has the file can read it.', 'Export', () => exportChats([id]), '') })),
+        heading('Members'),
+        h('div', { className: 'people' }, inside && mine && h('button', { type: 'button', className: 'row add', onclick: add }, h('span', { className: 'face' }, icon('M12 5v14', 'M5 12h14')), h('span', {}, 'Add people')), people.map(one)),
+        lines(!group.admin && inside && line('New group with everyone', { run: () => ask('Make a new group?', 'With the same people, and you as the admin. This one stays as it is.', 'Next', () => { state.making = { subs: group.members.filter((m) => !isMe(m.sub)).map((m) => m.sub), name: group.name, photo: group.photo }; go({ name: 'newgroup' }); }, '') }),
+          inside ? line('Leave group', { look: 'danger', run: () => askLeave(group) }) : line('Delete chat', { look: 'danger', run: () => askDelete(id, group.name) })));
+    }, (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));
+    return win(head, body);
+  },
+
   chat({ with: sub }) { return chatView(sub); },
 
   strangers() {
-    const all = state.chats.filter((c) => c.stranger);
-    return win(topBack('请求', 'Message requests'), h('div', { className: 'scroll dots' }, all.length ? all.map(row) : h('div', { className: 'empty' }, 'No message requests')));
+    const all = asking();
+    return win(topBack('请求', 'Message requests'), h('div', { className: 'scroll dots' }, all.length ? all.map((c) => row(c)) : h('div', { className: 'empty' }, 'No message requests')));
   },
 
   profile({ with: sub }) {
@@ -716,9 +837,72 @@ const views = {
   },
 };
 
+// --- what there is to do with a group and its people
+const barEnd = (bar, ...end) => { bar.append(h('span', { className: 'end' }, end)); return bar; };
+// Its photo, its name and, once it is there, what it is about.
+function groupForm(now, members, withBio) {
+  const chosen = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
+    const [file] = chosen.files;
+    chosen.value = '';
+    if (!file) return;
+    try { now.photo = await square(file); shown(); check(); } catch (error) { tell('That didn’t work', plain(error)); }
+  } });
+  const photo = h('button', { type: 'button', className: 'photo', onclick: () => { if (!now.photo) return chosen.click(); choose('Photo', ['Choose another', 'Remove'], null, (o) => { if (o === 'Remove') { now.photo = null; shown(); check(); } else chosen.click(); }); } });
+  const shown = () => { photo.ariaLabel = now.photo ? 'Change photo' : 'Add a photo'; fill(photo, groupFace({ photo: now.photo, members }, 'large'), h('i', {}, icon('M4 7.5h3.6L9.2 5h5.6l1.6 2.5H20A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5z', 'M12 9.8a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7'))); };
+  const name = h('input', { className: 'field', placeholder: 'Group name', value: now.name ?? '', maxLength: 50, autocomplete: 'off', enterKeyHint: 'done' });
+  const bio = h('textarea', { className: 'field', placeholder: 'About', rows: 3, maxLength: 200, value: now.bio ?? '' });
+  const wrong = problem();
+  const form = { element: h('div', { className: 'portrait form' }, photo, chosen, name, wrong, withBio && bio), name: () => name.value.trim(), bio: () => bio.value.trim(), ready() {}, start(focus = true) { check(); if (focus && matchMedia('(pointer: fine)').matches) name.focus(); } };
+  // A name that begins with a sign could pass for a person's handle.
+  const check = () => {
+    const text = form.name();
+    const fine = !text || /^[\p{L}\p{N}\p{Extended_Pictographic}¿¡("«#]/u.test(text);
+    fill(wrong, fine ? null : 'Start the name with a letter, a number or an emoji.');
+    now.name = name.value;
+    form.ready(!!text && fine);
+  };
+  for (const field of [name, bio]) field.addEventListener('input', check);
+  shown();
+  return form;
+}
+// The middle of a photo, small.
+async function square(file) {
+  const image = await createImageBitmap(new Blob([await shrink(file)], { type: 'image/jpeg' }));
+  const [side, size] = [Math.min(image.width, image.height), 320];
+  const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
+  canvas.getContext('2d').drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, size, size);
+  return canvas.toDataURL('image/jpeg', .85);
+}
+// Someone in a group. The admin has two more things to do with them.
+function aboutMember(group, { sub, invited }) {
+  const who = someoneCalled(sub);
+  const then = (what) => async () => { await what(); await refreshList(); if (state.view.name === 'group') draw(); else inChat(group.id)?.load(); };
+  const does = (text, run, look = '') => h('button', { type: 'button', className: `opt ${look}`, onclick: () => { close(); run(); } }, h('span', {}, text));
+  const mine = isMe(group.admin) && group.status === 'in' && group.members.some((m) => m.sub === sub);
+  const close = open(card(who), h('div', { className: 'choices' }, does('Message', () => go({ name: 'chat', with: sub })), does('Profile', () => go({ name: 'profile', with: sub })),
+    mine && !invited && does('Make admin', () => ask(`Make ${nameOf(who)} the admin?`, 'You won’t be the admin any more.', 'Make admin', then(() => client.handOver(group.id, sub)), '')),
+    mine && does(invited ? 'Cancel invitation' : 'Remove from group', () => ask(invited ? `Cancel ${nameOf(who)}’s invitation?` : `Remove ${nameOf(who)}?`, invited ? '' : 'They’ll keep the messages they already have.', invited ? 'Cancel invitation' : 'Remove', then(() => client.takeOut(group.id, sub))), 'danger')));
+}
+// Whoever is the admin leaves the place to someone first.
+function askLeave(group) {
+  const leave = async () => { await client.leaveGroup(group.id); await refreshList(); if (state.view.with === group.id) draw(); };
+  const others = group.members.filter((m) => !isMe(m.sub) && !m.invited);
+  if (!isMe(group.admin) || !others.length) return ask('Leave this group?', 'You won’t get new messages from it.', 'Leave', leave);
+  const close = open(h('h2', {}, 'Who will be the admin?'), h('div', { className: 'choices tall' }, others.map(({ sub }) => h('button', { type: 'button', className: 'opt', onclick: () => {
+    close();
+    ask(`Leave ${called(sub)} as the admin?`, 'You won’t get new messages from this group.', 'Leave', async () => { await client.handOver(group.id, sub); await leave(); });
+  } }, face(someoneCalled(sub), 'small'), h('span', {}, called(sub))))));
+}
+const askDecline = (group) => ask('Decline this invitation?', `~${someoneCalled(group.by).person.handle} won’t be told.`, 'Decline', async () => { await client.declineGroup(group.id); await refreshList(); if (state.view.with === group.id) go({ name: 'list' }); else if (state.view.name === 'strangers') draw(); });
+
 async function exportChats(subs) {
   const parts = [];
   for (const sub of subs) {
+    if (isGroup(sub)) {
+      const group = await client.groupOf(sub);
+      parts.push(`${group.name}\n${(await client.everything(sub)).map((m) => `${new Date(m.when).toISOString()}  ${isNote(m) ? told(m) : `${called(m.from)}: ${gist(m)}`}`).join('\n')}`);
+      continue;
+    }
     const [who, all] = [await client.person(sub), await client.everything(sub)];
     parts.push(`~${who.person.handle}\n${all.map((m) => `${m.when ? new Date(m.when).toISOString() : 'no time'}  ${m.from === client.me.sub ? 'you' : `~${who.person.handle}`}: ${gist(m)}${(m.reactions ?? []).map((r) => `  [${r.emoji} ${r.from === client.me.sub ? 'you' : `~${who.person.handle}`}]`).join('')}`).join('\n')}`);
   }
@@ -1021,8 +1205,9 @@ const dispatch = (sub, m) => (m.packed ? client.sendFile(sub, m.packed, m.conten
 
 // --- a conversation
 function chatView(sub) {
-  const talk = h('div', { className: 'scroll dots talk', id: 'talk' });
-  const head = h('button', { type: 'button', className: 'who', onclick: () => go({ name: 'profile', with: sub }) });
+  const many = isGroup(sub);
+  const talk = h('div', { className: `scroll dots talk ${many ? 'many' : ''}`, id: 'talk' });
+  const head = h('button', { type: 'button', className: 'who', onclick: () => { if (here.group?.status !== 'invited') go({ name: many ? 'group' : 'profile', with: sub }); } });
   const input = focusStill(h('textarea', { className: 'field', rows: 1, placeholder: 'Message', maxLength: 4000, 'aria-label': 'Message' }));
   const sendIt = h('button', { type: 'button', className: 'send', disabled: true, 'aria-label': 'Send', onclick: () => (here.voice ? say() : write()) }, icon('M12 19V5', 'M5.5 11.5 12 5l6.5 6.5'));
   const answering = h('div', { className: 'answering dots', hidden: true });      // a tab on top of the field, as in the global chat
@@ -1048,7 +1233,7 @@ function chatView(sub) {
   state.chat = here;
   // What was not sent yet outlives this screen.
   const waiting = () => state.waiting.get(sub) ?? [];
-  const whose = (m) => (m.from === client.me.sub ? 'You' : nameOf(here.who));
+  const whose = (m) => (m.from === client.me.sub ? 'You' : many ? called(m.from) : nameOf(here.who));
 
   // The message another one answers. It always says what that message says, and not what whoever answers says it said.
   function quoted(id) {
@@ -1097,14 +1282,35 @@ function chatView(sub) {
   }
   const strip = (m) => h('div', { className: 'strip', role: 'group', 'aria-label': 'React' }, REACTIONS.map((emoji) => felt(h('button', { type: 'button', 'aria-label': `React with ${emoji}`, 'aria-pressed': String(reactions(m).mine === emoji), onclick: () => { closeMenu(); react(m, emoji); } }, h('span', {}, emoji)))));
   const canReact = (m) => m.seq && !m.deleted && !foot.hidden;
+  // In a group a tap says whose they are, and one's own goes from there.
+  function whoReacted(m) {
+    const close = open(h('h2', {}, 'Reactions'), h('div', { className: 'choices tall' }, m.reactions.map(({ from, emoji }) => {
+      const [who, own] = [isMe(from) ? { person: client.me, profile: client.me.profile } : someoneCalled(from), isMe(from)];
+      return h(own && canReact(m) ? 'button' : 'div', { ...(own && canReact(m) && { type: 'button', onclick: () => { close(); react(m, emoji); } }), className: 'opt' }, face(who, 'small'), h('span', {}, called(from, true), own && canReact(m) && h('small', {}, 'Tap to remove')), h('b', { className: 'emoji' }, emoji));
+    })));
+  }
   function chips(m, own) {
+    if (many) {
+      const count = new Map();
+      for (const { from, emoji } of m.reactions ?? []) if (!(isMe(from) && here.picked.has(m.id))) count.set(emoji, (count.get(emoji) ?? 0) + 1);
+      const { mine } = reactions(m);
+      if (here.picked.has(m.id) && mine) count.set(mine, (count.get(mine) ?? 0) + 1);
+      return count.size > 0 && h('div', { className: `chips ${own ? 'mine' : ''}` }, [...count].map(([e, n]) => h('button', { type: 'button', 'aria-label': `${n} reacted with ${e}`, 'aria-pressed': String(mine === e), onclick: () => m.reactions?.length && whoReacted(m) }, h('span', {}, e), n > 1 && String(n))));
+    }
     const { mine, theirs } = reactions(m);
     const all = [...new Set([theirs, mine])].filter(Boolean);
     const who = (e) => [mine === e && 'You', theirs === e && nameOf(here.who)].filter(Boolean).join(' and ');
     return all.length > 0 && h('div', { className: `chips ${own ? 'mine' : ''}` }, all.map((e) => h('button', { type: 'button', 'aria-label': `${who(e)} reacted with ${e}`, 'aria-pressed': String(mine === e), disabled: !canReact(m), onclick: () => react(m, e) }, h('span', {}, e), mine === theirs && '2')));
   }
 
+  // Before going in: what it is, who is there and who it comes from.
+  function invitation({ by, members, bio, name, photo }) {
+    const others = members.filter((m) => !isMe(m.sub));
+    return h('div', { className: 'invitation' }, groupFace({ photo, members }, 'large'), h('b', {}, name), h('span', { className: 'handle' }, howMany({ members })), bio && h('p', {}, bio),
+      h('div', { className: 'faces' }, others.slice(0, 8).map(({ sub }) => h('button', { type: 'button', onclick: () => go({ name: 'profile', with: sub }) }, face(someoneCalled(sub)), h('small', {}, called(sub))))), h('p', { className: 'small' }, `~${someoneCalled(by).person.handle} added you`));
+  }
   function paint(stay) {
+    if (here.group?.status === 'invited') return talk.replaceChildren(invitation(here.group));
     const about = held?.closest('[data-id]')?.dataset.id;
     const [height, at] = [talk.scrollHeight, talk.scrollTop];
     const [parts, mine] = [[], client.me.sub];
@@ -1117,16 +1323,18 @@ function chatView(sub) {
     all.forEach((m, i) => {
       poked(m.when);
       date(m.when);
+      if (isNote(m)) { parts.push(h('div', { className: 'told' }, told(m))); previous = null; return; }
       if (previous?.theirKey && m.theirKey && previous.theirKey !== m.theirKey) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)}’s safety code changed`));
       if (m.id === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
       if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing'));
-      const [own, next] = [m.from === mine, all[i + 1]];
+      const [own, next] = [m.from === mine, isNote(all[i + 1]) ? null : all[i + 1]];
       const thing = brings(m.content) && thingOf(m);
       // What did not go says so under it; a photo, on top of itself.
       const again = m.failed && ['photo', 'video'].includes(m.content.type) && h('button', { type: 'button', className: 'btn again', onclick: () => deliver(m) }, icon('M19 12a7 7 0 1 1-2.1-5', 'M17.5 3.5v4h-4'), 'Retry');
       const bubble = () => (thing ? h('div', { className: `bubble ${m.content.type}`, tabIndex: 0 }, again ? h('div', { className: 'unsent' }, thing.show(false), again) : thing.show(here.shy && !own), m.content.text && h('div', { className: 'words-of' }, linked(m.content.text)))
         : h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? linked(m.content.text) : gist(m)));
       const { to } = m.content ?? {};
+      if (many && !own && previous?.from !== m.from) parts.push(h('button', { type: 'button', className: 'author', onclick: () => aboutMember(here.group, here.group.members.find((x) => x.sub === m.from) ?? { sub: m.from }) }, face(someoneCalled(m.from)), h('b', { hue: someoneCalled(m.from).profile?.hue ?? 0 }, called(m.from)), h('span', { className: 'handle' }, `~${someoneCalled(m.from).person.handle}`)));
       if (to) parts.push(quote(quoted(to), () => show(to), own ? 'mine' : ''));
       parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, 'data-id': m.id, hue: own ? here.hue : undefined },
         m.deleted ? h('div', { className: 'bubble gone' }, gist(m))
@@ -1134,7 +1342,7 @@ function chatView(sub) {
             m.seq && !foot.hidden && item('Reply', () => answer(m)),
             thing && thing.bytes && m.content.type !== 'voice' && item('Save', () => keep(thing)),
             m.content.text && item('Copy', () => navigator.clipboard.writeText(m.content.text)),
-            own && m.seq && item('Delete', () => ask('Delete this message?', `It will be deleted for you and ${nameOf(here.who)}.`, 'Delete', async () => { await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger' }),
+            own && m.seq && item('Delete', () => ask('Delete this message?', many ? 'It will be deleted for everyone.' : `It will be deleted for you and ${nameOf(here.who)}.`, 'Delete', async () => { await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger' }),
           ]), () => canReact(m) && strip(m))), !m.deleted && chips(m, own));
       if (m.failed) {
         if (!again) parts.push(h('div', { className: 'under mine' }, h('button', { type: 'button', className: 'wrong', onclick: () => deliver(m) }, 'Not sent · Retry')));
@@ -1364,6 +1572,7 @@ function chatView(sub) {
   const seen = () => { if (here.messages.length && !document.hidden && atEnd) client.seen(sub).then(refreshList, () => {}); };
   async function load() {
     try {
+      if (many) return await loadGroup();
       const [who, past] = [await client.person(sub), await client.history(sub)];
       here.who = who;
       here.hue ??= client.me.profile?.hue ?? 230;
@@ -1379,8 +1588,21 @@ function chatView(sub) {
       pokes();
     } catch (error) { talk.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))); }
   }
+  async function loadGroup() {
+    const [group, past] = [await client.groupOf(sub), await client.history(sub)];
+    here.group = group;
+    here.hue ??= client.me.profile?.hue ?? 230;
+    here.newFrom ??= past.newFrom;
+    const invited = group.status === 'invited';
+    if (invited) head.replaceChildren(title('邀请', 'Invitation')); else head.replaceChildren(groupFace(group, 'small'), h('span', {}, groupChip(group), h('span', { className: 'handle' }, orConnecting(howMany(group)))));
+    fill(shut, invited ? h('span', { className: 'two-buttons' }, button('Decline', () => askDecline(group), { className: 'btn danger' }), button('Join', act(async () => { await client.joinGroup(sub); await load(); refreshList(); })))
+      : group.status === 'left' ? 'You left this group' : group.status === 'removed' ? 'You’re not in this group any more' : null);
+    [foot.hidden, shut.hidden] = [group.status !== 'in', group.status === 'in'];
+    await update(false, past);
+    if (!invited) seen();
+  }
   // Whether they poked me. It is not waited for: the line shows up when RemiliaNET answers.
-  const pokes = () => client.refreshPokes().then((more) => more && inChat(sub)?.paint(true), () => {});
+  const pokes = () => !many && client.refreshPokes().then((more) => more && inChat(sub)?.paint(true), () => {});
   // What was left half written the last time.
   async function resume() {
     const draft = client.drafts?.get(sub);
