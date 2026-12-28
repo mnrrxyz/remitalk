@@ -220,6 +220,8 @@ function bringPictures() {
   for (const address of client.pictures()) if (!pictures.has(address)) pictures.set(address, Object.assign(new Image(), { referrerPolicy: 'no-referrer', src: address }));
 }
 const chip = (who) => (who.profile ? h('span', { className: 'chip', hue: who.profile.hue }, who.profile.name) : h('span', { className: 'handle' }, `~${who.person?.handle ?? '…'}`));
+// How someone is: blocked, invited, admin.
+const badge = (word, more = '') => h('span', { className: `state ${more}` }, word);
 const card = (who) => h('div', { className: 'card' }, face(who), h('span', {}, chip(who), who.profile && h('span', { className: 'handle' }, `~${who.profile.handle}`)));
 
 // What went wrong, for whoever is reading. What the app checks about the server is not something they can do anything about.
@@ -459,7 +461,7 @@ finder.typed.addEventListener('keydown', (e) => {
 
 // `found`: among what was looked for, where it matters more whether someone is blocked than when they last wrote.
 const row = (c, found) => holdable(h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
-  looks(c), h('span', {}, c.group ? [groupChip(c.group), h('span', { className: 'handle crowd', role: 'img', 'aria-label': howMany(c.group) }, icon(...GROUP), String(c.group.members.length))] : [chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)]), found && c.blocked ? h('span', { className: 'now' }, 'Blocked') : h('time', {}, c.last.when ? when(c.latest?.when ?? c.last.when) : ''),
+  looks(c), h('span', {}, c.group ? [groupChip(c.group), h('span', { className: 'handle crowd', role: 'img', 'aria-label': howMany(c.group) }, icon(...GROUP), String(c.group.members.length))] : [chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)]), found && c.blocked ? badge('Blocked', 'bad') : h('time', {}, c.last.when ? when(c.latest?.when ?? c.last.when) : ''),
   h('span', { className: 'last' }, h('span', {}, preview(c)), c.muted && h('span', { className: 'hush', role: 'img', 'aria-label': 'Muted' }, icon('M6 17v-6a6 6 0 0 1 12 0v6', 'M4 17h16', 'M10.5 21h3', 'M3.5 3.5l17 17')),
     (c.unread > 0 || c.marked) && h('i', { className: 'num', 'aria-label': c.unread ? undefined : 'Unread' }, c.unread ? String(c.unread) : ''))), () => real([
   !c.stranger && (c.unread || c.marked ? item('Mark as read', act(async () => { await client.seen(c.with); await refreshList(); })) : item('Mark as unread', act(async () => { await client.markUnread(c.with); await refreshList(); }))),
@@ -495,7 +497,7 @@ const newGroup = () => h('button', { type: 'button', className: 'row add', oncli
 function found(text) {
   const mine = state.chats.filter(({ person, profile, group }) => (group ? [group.name] : [person.handle, profile?.name ?? '']).some((s) => s.toLowerCase().includes(text)));
   const others = finder.asked === text ? finder.people.filter(({ person }) => !state.chats.some((c) => c.with === person.sub)) : [];
-  const start = (who) => someone(who, act(async () => { const { person } = await client.find(who.person.handle); leaveSearch(); go({ name: 'chat', with: person.sub }); }, finder.wrong), finder.blocked.has(who.person.sub) && 'Blocked');
+  const start = (who) => someone(who, act(async () => { const { person } = await client.find(who.person.handle); leaveSearch(); go({ name: 'chat', with: person.sub }); }, finder.wrong), finder.blocked.has(who.person.sub) && badge('Blocked', 'bad'));
   const invite = button('Copy invite link', () => copy(location.origin, invite), { className: 'btn' });
   const nobody = !mine.length && !others.length && (text.length < 2 || finder.asked === text || client.me.status !== 'in');
   return [finder.wrong, mine.length > 0 && [heading('Chats'), mine.map((c) => row(c, true))], others.length > 0 && [heading('People'), others.map(start)], nobody && h('div', { className: 'empty' }, h('span', {}, `No results for “${text}”`), invite)];
@@ -632,7 +634,7 @@ function toggle(text, now, run) {
 const lines = (...all) => h('div', { className: 'opts' }, all);
 const heading = (text) => h('h2', { className: 'heading' }, text);
 // Someone in a list, to do something with.
-const someone = (who, onclick, end) => h('button', { type: 'button', className: 'row', onclick }, face(who), h('span', {}, chip(who)), h('span', { className: end ? 'now' : '' }, end), h('span', { className: 'last' }, h('span', {}, `~${who.person.handle}`)));
+const someone = (who, onclick, end) => h('button', { type: 'button', className: 'row', onclick }, face(who), h('span', {}, chip(who)), h('span', {}, end), h('span', { className: 'last' }, h('span', { className: 'handle' }, `~${who.person.handle}`)));
 function inner(chinese, english, content) {
   const body = h('div', { className: 'scroll dots' });
   content().then((parts) => fill(body, parts), (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));
@@ -723,7 +725,7 @@ const views = {
       const people = [...group.members].sort((a, b) => order(a) - order(b) || called(a.sub).localeCompare(called(b.sub)));
       const one = (m) => {
         const who = isMe(m.sub) ? { person: client.me, profile: client.me.profile } : someoneCalled(m.sub);
-        const row = h(isMe(m.sub) ? 'div' : 'button', { ...(!isMe(m.sub) && { type: 'button', onclick: () => aboutMember(group, m) }), className: 'row' }, face(who), h('span', {}, chip(who)), h('span', { className: 'now' }, m.invited ? 'Invited' : m.sub === group.admin ? 'Admin' : ''), h('span', { className: 'last' }, h('span', {}, `~${who.person.handle}`)));
+        const row = h(isMe(m.sub) ? 'div' : 'button', { ...(!isMe(m.sub) && { type: 'button', onclick: () => aboutMember(group, m) }), className: 'row' }, face(who), h('span', {}, chip(who)), h('span', {}, m.invited ? badge('Invited') : m.sub === group.admin && badge('Admin')), h('span', { className: 'last' }, h('span', {}, `~${who.person.handle}`)));
         return row;
       };
       const add = () => (group.members.length >= FULL ? tell('This group is full', `Up to ${FULL} people.`) : (state.making = null, go({ name: 'pick', with: id })));

@@ -1,6 +1,6 @@
 /* Colours and measures come from remilia.net. */
 :root {
-  --back: #eaeaea; --bar: #d8d8d8; --line: #bbb; --panel: #e8e8e8; --ink: rgb(0 0 0 / .8); --soft: rgb(0 0 0 / .56);
+  --back: #eaeaea; --bar: #d8d8d8; --line: #bbb; --panel: #e8e8e8; --ink: rgb(0 0 0 / .8); --soft: rgb(0 0 0 / .57);
   --title: #5a63a8; --mark: #1d2088; --bad: #a8480f;
   --mincho: "Remilia-Mincho", "Hiragino Mincho ProN", serif;
   --type: "Remilia-Kosugi", Kosugi, "Osaka-Mono", "MS Gothic", ui-monospace, Menlo, monospace;
@@ -22,7 +22,7 @@ body { background: var(--back); color: var(--ink); font: 15px/20px var(--type); 
 .win { min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 3px rgb(0 0 0 / .14); overflow: hidden; }
 .bar { flex: none; display: flex; align-items: center; gap: 9px; min-height: 46px; padding: 6px 8px 6px 14px; background: var(--bar); border-bottom: 1.5px solid var(--line); font-size: 16px; }
 .bar.back { padding-left: 7px; }
-.bar h1 { margin: 0; font: inherit; } .bar i { font-style: normal; color: var(--title); }
+.bar h1 { margin: 0; font: inherit; } .bar i { font-style: normal; color: #4f5898; }      /* --title is too light on the bar */
 .bar .end { margin-left: auto; display: flex; gap: 6px; }
 .bar .who { all: unset; cursor: pointer; display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; }
 .bar .who > span:nth-child(2) { display: grid; line-height: 16px; min-width: 0; justify-items: start; }
@@ -46,7 +46,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .field:focus-visible { outline: 0; border-color: var(--title); }
 
 .chip { font-weight: 600; padding: 0 4px; margin-left: -4px; border-radius: 2px; color: hsl(var(--h) 70% 30%); background: hsl(var(--h) 85% 95%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: calc(100% + 4px); }
+/* What is read is in ink. Grey is for who it is and for data, and it is always the same: whose handle, what time. How someone is goes in a
+   box, grey unless it is a warning. */
 .handle { color: var(--soft); font-size: 13px; }
+.state { justify-self: end; font-size: 11px; line-height: 16px; padding: 1px 6px; border-radius: 3px; background: #e4e4e4; color: var(--ink); }
+.state.bad { background: #f8e6dc; color: #8f2f06; }
+.field::placeholder { color: var(--soft); opacity: 1; }
 .out { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; margin: -4px 0; text-decoration: none; } .out svg { width: 13px; height: 13px; color: var(--title); } .out:hover { text-decoration: underline; text-underline-offset: 3px; }
 .face { flex: none; width: 36px; height: 36px; border-radius: 4px; border: 2px solid hsl(var(--h) 45% 70%); background: hsl(var(--h) 60% 90%); object-fit: cover; display: grid; place-items: center; color: hsl(var(--h) 50% 35%); overflow: hidden; }
 .face.small { width: 32px; height: 32px; } .face.large { width: 96px; height: 96px; font-size: 34px; }
@@ -57,8 +62,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* The name is anyone's choice, the handle is not: when both do not fit, the name gives way first. */
 .row > span:nth-child(2) .chip { flex: 0 1 auto; min-width: 0; } .row > span:nth-child(2) .handle { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .row > span:nth-child(2) .chip + .handle { max-width: calc(100% - 5em); }
 .row time { font-size: 12px; color: var(--soft); }
-.row .last { grid-column: 2 / 4; display: flex; gap: 8px; color: var(--soft); } .row .last span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .row .last b { font-weight: 400; color: var(--title); }
-.row.unread .last { color: var(--ink); } .row.open { background: #eeeef7; } .row:hover { background: #f6f6fb; } .row.held { background: #e2e3f1; }
+.row .last { grid-column: 2 / 4; display: flex; gap: 8px; } .row .last span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .row .last b { font-weight: 400; color: var(--title); }
+.row.open { background: #eeeef7; } .row:hover { background: #f6f6fb; } .row.held { background: #e2e3f1; }
 .row .last .hush { flex: none; display: grid; place-items: center; color: var(--soft); } .hush svg { width: 15px; height: 15px; } .row.muted .num { background: #8c8c8c; }
 .num { font-style: normal; background: var(--mark); color: #fff; font-size: 12px; line-height: 18px; min-width: 18px; padding: 0 5px; border-radius: 3px; text-align: center; } .num:empty { height: 18px; }
 .notice { padding: 11px 14px; background: #fdf8e6; border-bottom: 1.5px solid var(--line); display: grid; gap: 9px; } .notice div { display: flex; gap: 8px; }
@@ -220,7 +225,7 @@ body:has(#app.from-two) { background: url(/paper.png) 50% 0 / 44px 44px, linear-
 .people { border-top: 1px solid #ddd; } .people + .opts { margin-top: 14px; } div.row { cursor: default; } div.row:hover { background: #fff; } .row .now { font-size: 13px; } .row.add { color: var(--title); } .row.add > span:last-child { grid-row: span 2; } .row.add .face { background: #ececf5; border-color: #b9bddb; color: var(--title); }
 .form { gap: 12px; } .form .field { max-width: 360px; } .form textarea { resize: none; } .photo { all: unset; position: relative; cursor: pointer; } .photo > i { position: absolute; right: -7px; bottom: -7px; width: 30px; height: 30px; display: grid; place-items: center; background: #fff; border: 1.5px solid var(--line); border-radius: 6px; } .photo svg { width: 18px; height: 18px; stroke-width: 1.8; } :is(.photo, .author, .faces button, .chosen button):focus-visible { outline: 2px solid var(--title); outline-offset: 2px; }
 .choices.tall { max-height: min(52vh, 420px); overflow-y: auto; } .choices .face { flex: none; } .choices .opt > .face { flex: none; } .choices .opt > span:not(.face) { flex: 1; min-width: 0; } .choices .emoji { font-size: 20px; } .choices div.opt { cursor: default; }
-.author { all: unset; cursor: pointer; align-self: flex-start; display: flex; align-items: center; gap: 8px; max-width: 82%; margin-top: 12px; font-size: 13px; line-height: 18px; } .author .face { width: 26px; height: 26px; font-size: 13px; border-width: 1.5px; } .author b { font-weight: 400; color: hsl(var(--h) 60% 34%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .author .handle { font-size: 12px; margin-left: -2px; }
+.author { all: unset; cursor: pointer; align-self: flex-start; display: flex; align-items: center; gap: 8px; max-width: 82%; margin-top: 12px; font-size: 13px; line-height: 18px; } .author .face { width: 26px; height: 26px; font-size: 13px; border-width: 1.5px; } .author b { font-weight: 400; color: hsl(var(--h) 60% 34%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .author .handle { margin-left: -2px; }
 .many > :is(.said, .chips, .under):not(.mine) { margin-left: 34px; } .many > .quote:not(.mine) { margin-left: 43px; } .many .author + .said.first { margin-top: 3px; } .many .author + .quote { margin-top: 4px; }
 .invitation { margin: auto; display: grid; justify-items: center; gap: 8px; max-width: 340px; padding: 20px 12px; text-align: center; } .invitation b { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; } .invitation p { margin: 0; } .invitation .faces { justify-content: center; padding: 10px 0 4px; }
 
