@@ -163,6 +163,24 @@ given('delete for both, hide for one, block without telling', async (w) => {
   assert.deepEqual(texts(await phone.history(toA)), ['now?', 'now']);
 });
 
+given('to block someone who asks to be let in is an answer: they do not ask any more, until they are unblocked', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const [toB, toA] = [(await a.find('mengana')).person.sub, a.me.sub];
+  await b.setOnly(true);
+  const came = w.next(b, 'message');
+  await a.send(toB, 'hi');
+  await came;
+  const asks = async (one = b) => (await one.chats()).map((c) => [c.with, c.asks]);
+  assert.deepEqual(await asks(), [[toA, true]]);
+  await b.block(toA, true);
+  assert.deepEqual(await asks(), [[toA, false]]);
+  assert.deepEqual((await b.search('fulano')).map(({ person }) => person.sub), [toA]);      // they can still be found, to be unblocked
+  assert.deepEqual(await asks(await elsewhere(w, b, 'mengana')), [[toA, false]]);
+  await b.block(toA, false);
+  assert.deepEqual(await asks(), [[toA, true]]);
+});
+
 given('someone blocked stays blocked if they start over', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);

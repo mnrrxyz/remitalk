@@ -502,8 +502,8 @@ function found(text) {
   const nobody = !mine.length && !others.length && (text.length < 2 || finder.asked === text || client.me.status !== 'in');
   return [finder.wrong, mine.length > 0 && [heading('Chats'), mine.map((c) => row(c, true))], others.length > 0 && [heading('People'), others.map(start)], nobody && h('div', { className: 'empty' }, h('span', {}, `No results for “${text}”`), invite)];
 }
-// Who is waiting to be let in. To block someone is an answer too.
-const asking = () => state.chats.filter((c) => c.stranger && !c.blocked);
+// Who is waiting to be let in: see chats in client.js.
+const asking = () => state.chats.filter((c) => c.asks);
 function chatList() {
   const [chats, strangers] = [state.chats.filter((c) => !c.stranger), asking()];
   return [strangers.length > 0 && h('button', { type: 'button', className: `opt goes ${state.view.name === 'strangers' ? 'open' : ''}`, onclick: () => go({ name: 'strangers' }) }, h('span', {}, 'Message requests'), h('span', { className: 'now' }, String(strangers.length))),

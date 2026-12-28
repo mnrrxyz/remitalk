@@ -639,7 +639,9 @@ export class Client extends EventTarget {
       while (!all.length && more) { await this.goBack(more); ({ all, more, latest } = await this.view(sub)); }
       if (!all.length) continue;
       const { person, profile, wrong } = this.people.get(sub);
-      list.push({ with: sub, last: all.at(-1), latest, unread: (await this.unread(sub, all)).length, blocked: !!(await this.about(sub)).data.blocked, muted: await this.isMuted(sub), marked: !!(await this.about(sub)).data.unread, stranger: await this.isStranger(sub), person, ...(!wrong && { profile }) });
+      const [stranger, blocked] = [await this.isStranger(sub), !!(await this.about(sub)).data.blocked];
+      // `asks`: waiting to be let in. To block someone is an answer too.
+      list.push({ with: sub, last: all.at(-1), latest, unread: (await this.unread(sub, all)).length, blocked, muted: await this.isMuted(sub), marked: !!(await this.about(sub)).data.unread, stranger, asks: stranger && !blocked, person, ...(!wrong && { profile }) });
     }
     const when = (c) => c.latest?.when || c.last.when || Infinity;
     return list.sort((a, b) => when(b) - when(a) || 0);
