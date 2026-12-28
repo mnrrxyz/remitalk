@@ -118,12 +118,12 @@ export async function lockChange(room, said) {
   return { id, kept: true, data: await shut(room.key, ['message', room.box, id], pad(JSON.stringify({ change: said }), LIST)) };
 }
 
-// --- cuts: { keyId: [[from, to, k], ...] }, places in this box. What a key wrote between them does not count: whoever had it left, was taken out,
-// or had not come in yet. `k`: the number of the message they left with, so that the same one is not good again if they come back. `old`: { keyId: from }, of keys that were replaced, which do not come back.
+// --- cuts: { keyId: [[from, to, id], ...] }, places in this box. What a key wrote between them does not count: whoever had it left, was taken out,
+// or had not come in yet. `id`: that of the message they left with, so that the same one is not good again if they come back. `old`: { keyId: from }, of keys that were replaced, which do not come back.
 const isCut = ({ cuts, old }, keyId, seq) => seq > (old[keyId] ?? Infinity) || (cuts[keyId] ?? []).some(([from, to]) => seq > from && seq < (to ?? Infinity));
 export const isOut = ({ cuts, old }, keyId) => old[keyId] !== undefined || (cuts[keyId] ?? []).some(([, to]) => to === undefined || to === null);
-const cut = (state, keyId, seq, k = 0) => { if (!isOut({ ...state, old: {} }, keyId)) (state.cuts[keyId] ??= []).push([seq, null, k]); };
-const hasLeft = (state, keyId, k) => (state.cuts[keyId] ?? []).some((range) => range[2] >= k);
+const cut = (state, keyId, seq, id = null) => { if (!isOut({ ...state, old: {} }, keyId)) (state.cuts[keyId] ??= []).push([seq, null, id]); };
+const hasLeft = (state, keyId, id) => (state.cuts[keyId] ?? []).some((range) => range[2] === id);
 const mend = (state, keyId, seq) => { for (const range of state.cuts[keyId] ?? []) range[1] ??= seq; };
 
 // --- messages. `ctx`, from groups.js: { me, whose(keyId), pair(keyId), now(keyId), replaced(keyId) }: my key, who has each one, what I
@@ -176,34 +176,34 @@ const inside = async (room, { id, data }) => { try { return JSON.parse(toText(aw
 // Only what a row says about the list, if that is what it is.
 export async function changeIn(room, row) { return row.kept === true ? (await inside(room, row))?.change ?? null : null; }
 // The name of what may be a change, or null.
-export const nameOfChange = async (said) => (isList(said?.next) && isMade(said.made) && typeof said.told?.by === 'string' && Array.isArray(said.told.all) && said.told.all.every((one) => one && typeof one.what === 'string') ? printOf(said) : null);
-const notes = ({ id, seq }, { made, told }) => told.all.map((one, i) => ({ id: `${id}.${i}`, seq, from: `*${i}`, at: made.at, n: made.n, k: 0, content: { type: 'note', by: told.by, ...one } }));
+// What it tells is looked at too: whoever comes in cannot compare the first one they read with the list before.
+const isPlainTold = (told, { members }) => {
+  const [here, isSub] = [(sub) => members.some((m) => m[0] === sub), (sub) => typeof sub === 'string' && /^[\w-]{1,64}$/.test(sub)];
+  return only(told, 'by', 'all') && here(told.by) && Array.isArray(told.all) && told.all.length <= 6 && differ(told.all.map((one) => one?.what)) && told.all.every((one) => {
+    if (['created', 'photo'].includes(one?.what)) return only(one, 'what');
+    if (one?.what === 'named') return only(one, 'what', 'name') && isName(one.name);
+    return ['added', 'removed', 'admin'].includes(one?.what) && only(one, 'what', 'whom', 'more') && Array.isArray(one.whom) && one.whom.length > 0 && one.whom.length <= 3 && one.whom.every(one.what === 'removed' ? isSub : here) && Number.isSafeInteger(one.more) && one.more >= 0 && one.more < SEATS;
+  });
+};
+export const nameOfChange = async (said) => (isList(said?.next) && isMade(said.made) && isPlainTold(said.told, said.next) ? printOf(said) : null);
+const notes = ({ id, seq }, { made, told }) => told.all.map(({ what, whom, more, name }, i) => ({ id: `${id}.${i}`, seq, from: `*${i}`, at: made.at, n: made.n, k: 0, content: { type: 'note', by: told.by, what, whom, more, name } }));
 
 // --- reading. `state`: { room, list, expect, cuts, old, at, seats, signs, there, joined, k, n, where, out }. All but `old` follows from what is in the box, so
 // all of one's devices, and everyone's, get to the same. `at`: how far it was read. `where`: the place of the
-// change that made the list, and `print` its name. `doubt`: the place of the first change that could not be believed: see readOn.
-export const begin = (room, expect, at) => ({ room, list: null, print: null, expect, cuts: {}, old: {}, at, seats: [], signs: {}, there: [], joined: false, k: 0, n: 0, where: 0, doubt: null, out: null });
+// change that made the list, and `print` its name. `shadow` and `stale`: see readOn.
+export const begin = (room, expect, at) => ({ room, list: null, print: null, expect, cuts: {}, old: {}, at, seats: [], signs: {}, there: [], joined: false, k: 0, n: 0, where: 0, shadow: null, stale: false, out: null });
 // Whether someone in the list has come in. Of those who were there before oneself, there is no way to know.
 export const isIn = (state, keyId) => !!state.signs[keyId] || state.there.includes(keyId);
 
-// Whether from this change one gets to the one called `goal`, by those that come after.
-async function leadsTo(room, rows, list, print, goal) {
-  for (const row of rows) {
-    if (print === goal) return true;
-    const said = await changeIn(room, row);
-    const next = said && await follow(list, print, said);
-    if (next) [list, print] = [next, await printOf(said)];
-  }
-  return print === goal;
-}
 // New rows, in order. Changes `state`, and returns the messages.
 //
 // An admin who gets another key may have done so because someone took the one they had. Whoever was there knows which changes came before that, and
-// whoever was away does not. So a change signed by someone who has another key now is not believed by itself (`doubt`), but only if it leads to the
-// list that another member, with the key they use today, says they have (`goal`): `claims` are those lists, for groups.js to read again with each.
-export async function readOn(ctx, state, rows, { goal = null, claims = new Set() } = {}) {
+// whoever was away does not. So a change signed with a key that was replaced only takes people out: it never brings anyone in, nor gives the
+// place to someone. To be wrong that way shows nothing to anybody. They are followed apart (`shadow`), and if the place was given to someone, one cannot
+// tell any more who is in the group: it is `stale`, and nothing is written there until someone invites this person again.
+export async function readOn(ctx, state, rows) {
   const shown = [];
-  for (const [i, row] of rows.entries()) {
+  for (const row of rows) {
     if (row.seq <= state.at) continue;
     const done = () => { state.at = row.seq; };      // at the end, together with what follows from it: someone may be writing `state` down meanwhile
     const inner = await inside(state.room, row);
@@ -211,14 +211,14 @@ export async function readOn(ctx, state, rows, { goal = null, claims = new Set()
       if (row.kept !== true) { done(); continue; }
       // The first one is known by its name, which came from whoever is the admin. From there on, by the signature.
       const print = await nameOfChange(inner.change);
-      const next = state.list ? !isCut({ ...state, old: {} }, state.list.admin, row.seq) && await follow(state.list, state.print, inner.change)
+      if (state.list && (state.shadow || ctx.replaced(state.list.admin))) { await doubt(ctx, state, row, inner.change, print); done(); continue; }
+      const next = state.list ? !isCut(state, state.list.admin, row.seq) && await follow(state.list, state.print, inner.change)
         : print && print === state.expect && inner.change.next.gid === state.room.gid && inner.change.next;
       if (!next) { done(); continue; }
-      if (state.list && ctx.replaced(state.list.admin) && !(goal && await leadsTo(state.room, rows.slice(i + 1), next, print, goal))) { state.doubt ??= row.seq; done(); continue; }
       const [before, after] = [state.list?.members ?? [], next.members];
       for (const [, keyId] of before) if (!after.some((m) => m[1] === keyId)) { cut(state, keyId, row.seq); delete state.signs[keyId]; }
       // What someone wrote before coming in does not count either.
-      if (state.list) for (const [, keyId] of after) if (!before.some((m) => m[1] === keyId)) { if (state.cuts[keyId]) mend(state, keyId, row.seq); else state.cuts[keyId] = [[0, row.seq, 0]]; }
+      if (state.list) for (const [, keyId] of after) if (!before.some((m) => m[1] === keyId)) { if (state.cuts[keyId]) mend(state, keyId, row.seq); else state.cuts[keyId] = [[0, row.seq, null]]; }
       // Whoever gets the place has to know what each one signs with, and learns it from them: everyone says it again.
       if (state.list && next.admin !== state.list.admin) state.joined = false;
       if (!state.list) state.there = next.v === 1 ? [next.admin] : after.map((m) => m[1]).filter((keyId) => keyId !== ctx.me);
@@ -236,20 +236,28 @@ export async function readOn(ctx, state, rows, { goal = null, claims = new Set()
     const message = state.list && await openRow(ctx, state, row, inner);
     if (!message) { done(); continue; }
     const { key, content, n, k } = message;
-    if (state.doubt && ctx.now(key) && typeof message.print === 'string' && message.print !== state.print) claims.add(message.print);
     if (n < ENDLESS) state.n = Math.max(state.n, n);
     if (key === ctx.me && k < ENDLESS) state.k = Math.max(state.k, k);
     if (content?.type === 'join') { if (isSign(content.sign)) state.signs[key] = content.sign; if (key === ctx.me) state.joined = true; }
     // Leaving cannot be taken back, so it has to be one of those nobody can erase.
     if (content?.type === 'leave') {
-      if (row.kept !== true || hasLeft(state, key, k)) { done(); continue; }
-      cut(state, key, row.seq, k);
+      if (row.kept !== true || hasLeft(state, key, row.id)) { done(); continue; }
+      cut(state, key, row.seq, row.id);
       if (key === ctx.me) state.out = { how: 'left', seq: row.seq };
     }
     done();
     shown.push(message);
   }
   return shown;
+}
+async function doubt(ctx, state, row, said, print) {
+  const { list, print: before } = state.shadow ?? state;
+  if (state.stale || isCut(state, list.admin, row.seq)) return;
+  const next = await follow(list, before, said);
+  if (!next) return;
+  state.shadow = { list: next, print };
+  for (const [, keyId] of state.list.members) if (seatOf(next, keyId) === undefined) { cut(state, keyId, row.seq); if (keyId === ctx.me) state.out ??= { how: 'removed', seq: row.seq }; }
+  state.stale = next.admin !== list.admin;
 }
 // Rows from before, of which `state` already knows how they ended. Of the changes, those that counted lead from one to the one before.
 // `expect`: the name of the list there was after these. Returns { shown, expect }.

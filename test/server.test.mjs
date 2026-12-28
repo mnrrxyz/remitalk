@@ -181,6 +181,24 @@ given('to block someone who asks to be let in is an answer: they do not ask any 
   assert.deepEqual(await asks(), [[toA, true]]);
 });
 
+given('permits that end while a box is being read do not leave the app waiting for itself', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const toB = (await a.find('mengana')).person.sub;
+  for (const text of ['one', 'two']) await a.send(toB, text);
+  b.stop();
+  await calm();
+  const quiet = b.quiet.bind(b);
+  let ended = false;
+  b.quiet = async (what, data) => { if (what === 'read' && !ended) { ended = true; w.hub.renew(); await calm(); } return quiet(what, data); };
+  await b.start();
+  const list = await Promise.race([b.chats(), calm(3000)]);
+  assert.equal(list?.[0]?.last.content.text, 'two');
+  await a.send(toB, 'three');      // and it goes on listening
+  await calm();
+  assert.deepEqual(texts(await b.history(a.me.sub)), ['one', 'two', 'three']);
+});
+
 given('someone blocked stays blocked if they start over', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);

@@ -1,6 +1,8 @@
 // What the tests of groups share: groups.test.mjs and seats.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { random, sha256, toB64 } from '../bytes.js';
+import { lockFor } from '../seats.js';
 import { world } from './helpers.mjs';
 
 export const calm = (ms = 30) => new Promise((ok) => setTimeout(ok, ms));
@@ -27,3 +29,13 @@ export async function group(w, people, name = 'thursday films') {
 export const members = async (one, id) => (await one.groupOf(id)).members.map((m) => m.sub).sort();
 export const g = (one, id) => one.groups.all.get(id);
 
+
+export const forge = async (one, id, content, more = {}) => {      // a row made by hand, with an app of one's own
+  const { state } = g(one, id);
+  const locked = await lockFor({ ...one.groups.ctx(), ...more.ctx }, { ...state, ...more.state }, { once: toB64(random(16)), at: Date.now(), n: state.n + 1, k: state.k + 1, ...content });
+  await one.quiet('post', { box: state.room.box, message: { ...locked, kept: more.kept, eraser: await sha256(toB64(random())) }, turn: one.turn });
+  await calm();
+  return locked;
+};
+export const rowsOf = async (one, id) => (await one.quiet('read', { box: g(one, id).room.box, before: 1e9, limit: 100 })).messages;
+export async function startOver(w, one, handle) { const fresh = w.device(one.keys); await fresh.start(); await w.login(fresh, handle); await fresh.startOver(); await fresh.lock('passkey'); await fresh.chats(); fresh.isFriend = () => true; await fresh.groups.idle(); return fresh; }

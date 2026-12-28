@@ -316,9 +316,9 @@ export class Client extends EventTarget {
     return this.renewing ??= (async () => {
       if (this.let) return;
       await this.present();
+      // Not waited for: whoever is reading a box right now waits for this permit, and to listen again waits for its turn in that box.
       const apart = this.groups.addresses();
-      if (this.boxes.size) await this.hearFrom([...[...this.slips.keys()].filter((address) => !apart.has(address)), ...this.boxes.keys()]);
-      await this.groups.listenAgain().catch(() => {});
+      if (this.boxes.size) this.hearFrom([...[...this.slips.keys()].filter((address) => !apart.has(address)), ...this.boxes.keys()]).then(() => this.groups.listenAgain()).catch(() => {});
     })().finally(() => { this.renewing = null; });
   }
 
@@ -886,12 +886,14 @@ export class Client extends EventTarget {
     }
     const named = JSON.stringify([...callers]);
     if (named !== this.named) { await this.store.set('callers', callers); this.named = named; }
-    const down = Object.keys(held.hung).filter((bell) => !wanted.has(bell)).sort();
+    // Until groups have been read, it is not known which bells are theirs: none is taken down.
+    const { whole } = this.groups;
+    const down = whole ? Object.keys(held.hung).filter((bell) => !wanted.has(bell)).sort() : [];
     const up = [...wanted].filter(([bell, { hung }]) => held.hung[bell] !== hung).sort(([a], [b]) => (a < b ? -1 : 1));
     for (let i = 0; i < down.length; i += 200) await this.quiet('unhook', { bells: await this.slots(down.slice(i, i + 200), this.ear) });
     for (let i = 0; i < up.length; i += 50) await this.quiet('bells', { bells: await Promise.all(up.slice(i, i + 50).map(async ([bell, { code }]) => ({ bell, slot: await slotOf(this.ear, bell), data: await lockAddress(code, held.address) }))) });
     if (!down.length && !up.length) return;
-    if (held.address) await this.store.set('bells', { address: held.address, hung: Object.fromEntries([...wanted].map(([bell, { hung }]) => [bell, hung])) });
+    if (held.address) await this.store.set('bells', { address: held.address, hung: { ...(!whole && held.hung), ...Object.fromEntries([...wanted].map(([bell, { hung }]) => [bell, hung])) } });
     else await this.store.delete('bells');
   }
   slots(bells, ear) { return Promise.all(bells.map(async (bell) => ({ bell, slot: await slotOf(ear, bell) }))); }

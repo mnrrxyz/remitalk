@@ -178,14 +178,22 @@ export class Hub {
   strike(code, bell, slot, n) {
     this.hush(slot);
     this.rung.set(slot, { bell, at: this.now(), more: 0 });
-    return new Promise((done) => { this.leaving.push(() => this.push(code, bell, slot, n).finally(done)); this.send(); });
+    return new Promise((done) => { this.leaving.push({ bell, go: () => this.push(code, bell, slot, n).finally(done) }); this.send(); });
   }
   // Cloudflare only lets a server call others so many times at once, and a group can have more devices than that. The first ones go now, and the
   // rest in the next turn, which starts the count again. They wait in memory: what opens an address is never written down.
   send() {
     return this.sending ??= (async () => {
       await null;      // so that all those of one bell are there
-      await Promise.all(this.leaving.splice(0, BATCH).map((go) => go()));
+      // One of each bell at a time: many on one do not make the others wait.
+      const now = [];
+      for (let bells; now.length < BATCH && this.leaving.length;) {
+        bells = new Set();
+        const later = [];
+        for (const one of this.leaving) if (now.length < BATCH && !bells.has(one.bell)) { bells.add(one.bell); now.push(one); } else later.push(one);
+        this.leaving = later;
+      }
+      await Promise.all(now.map(({ go }) => go()));
       this.sending = null;
       if (this.leaving.length) this.env.nextTurn ? await this.env.nextTurn() : this.after(0, () => this.send());
     })();
