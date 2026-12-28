@@ -300,7 +300,7 @@ const doors = {
     const wrong = problem();
     if (state.wrong) wrong.append(state.wrong);
     state.wrong = null;
-    alone(top('登录', 'Log in'), words(h('p', {}, 'Private messages for friends on RemiliaNET.'),
+    alone(top('登录', 'Log in'), words(h('p', {}, 'Private messages on RemiliaNET.'),
       loginButton(act(async () => location.assign(await client.loginAddress()), wrong), 'remilia-login--classic-navy remilia-login--block remilia-login--logo-center'), wrong), true);
   },
   invite() {
