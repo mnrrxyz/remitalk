@@ -186,7 +186,18 @@ const isPlainTold = (told, { members }) => {
   });
 };
 export const nameOfChange = async (said) => (isList(said?.next) && isMade(said.made) && isPlainTold(said.told, said.next) ? printOf(said) : null);
-const notes = ({ id, seq }, { made, told }) => told.all.map(({ what, whom, more, name }, i) => ({ id: `${id}.${i}`, seq, from: `*${i}`, at: made.at, n: made.n, k: 0, content: { type: 'note', by: told.by, what, whom, more, name } }));
+// Whoever left, or started over, is taken out of the list by the admin's app and not by the admin: it does not say that they removed them.
+function notes(ctx, { cuts, old }, { id, seq }, { made, told }) {
+  const keys = (sub) => [...Object.keys(cuts), ...Object.keys(old)].filter((keyId) => ctx.whose(keyId) === sub);
+  const left = (sub) => keys(sub).some((keyId) => (cuts[keyId] ?? []).some(([from, to, by]) => by && from < seq && seq <= (to ?? Infinity)));
+  const anew = (sub) => keys(sub).some((keyId) => old[keyId] < seq);
+  const all = told.all.flatMap((one) => {
+    if (one.what !== 'removed' || one.more) return [{ ...one, by: told.by }];
+    const whom = one.whom.filter((sub) => !left(sub) && !anew(sub));
+    return [...one.whom.filter((sub) => !left(sub) && anew(sub)).map((sub) => ({ what: 'anew', by: sub })), ...(whom.length ? [{ ...one, whom, by: told.by }] : [])];
+  });
+  return all.map(({ what, by, whom, more, name }, i) => ({ id: `${id}.${i}`, seq, from: `*${i}`, at: made.at, n: made.n, k: 0, content: { type: 'note', by, what, whom, more, name } }));
+}
 
 // --- reading. `state`: { room, list, expect, cuts, old, at, seats, signs, there, joined, k, n, where, out }. All but `old` follows from what is in the box, so
 // all of one's devices, and everyone's, get to the same. `at`: how far it was read. `where`: the place of the
@@ -234,7 +245,7 @@ export async function readOn(ctx, state, rows) {
       }
       Object.assign(state, { list: next, print, where: row.seq, n: Math.max(state.n, inner.change.made.n < ENDLESS ? inner.change.made.n : 0) });
       done();
-      shown.push(...notes(row, inner.change));
+      shown.push(...notes(ctx, state, row, inner.change));
       continue;
     }
     const message = state.list && await openRow(ctx, state, row, inner);
@@ -278,7 +289,7 @@ export async function readBack(ctx, state, rows, expect) {
     if (inner?.change === undefined) { const message = await openRow(ctx, state, row, inner); if (message && !(message.content?.type === 'leave' && row.kept !== true)) shown.push(message); continue; }
     if (row.kept !== true || await nameOfChange(inner.change) !== expect) continue;
     expect = inner.change.next.prev;
-    shown.push(...notes(row, inner.change));
+    shown.push(...notes(ctx, state, row, inner.change));
   }
   return { shown, expect };
 }

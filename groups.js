@@ -252,6 +252,7 @@ export class Groups {
       const signer = await this.signer(g);
       g.told = g.state.print;
       if (!g.state.joined && !g.state.out) await this.queue(g.id, { type: 'join', sign: signOf(signer), ...(asked && { asked: true }) }).catch((error) => { g.told = null; throw error; });
+      if (asked) await this.save(g, (note) => { delete note.asked; });      // it is said once
     }
     if (g.state.list.admin !== client.account.keyId) return;
     await this.invite(g);
@@ -386,6 +387,8 @@ export class Groups {
   async invite(g) {
     for (const keyId of g.slip.data.inviting ?? []) {
       const [sub] = g.state.list.members.find((m) => m[1] === keyId) ?? [];
+      // Not in the list yet: another of one's devices is adding them, or this one is about to. It is their turn when they are.
+      if (!sub && !isOut(g.state, keyId)) continue;
       if (sub) try { await this.client.queue(sub, { type: 'invite', room: g.room.secret, seq: g.state.where, print: g.state.print, once: toB64(random(16)) }); } catch (error) { if (connection(error)) throw error; }
       await this.save(g, (note) => { note.inviting = note.inviting?.filter((one) => one !== keyId); });
     }
@@ -406,14 +409,18 @@ export class Groups {
       const { gid } = found;
       if ((this.index.data.done?.[`${gid}|${sub}`] ?? 0) >= seq || this.isHere(gid)) continue;
       if (client.isFriend(sub) && this.count() < MOST && !this.all.get(`g:${gid}`)?.state?.stale) { await this.enter(found, false).catch((error) => { this.wrong = error; }); continue; }
-      await client.change(this.index, (index) => {
-        const asks = index.asks ??= {};
-        const all = Object.values(asks).flat();
-        const others = (asks[gid] ?? []).filter((one) => one.sub !== sub);
-        if (others.length > 2 || others.length === (asks[gid] ?? []).length && (all.length >= ASKING || all.filter((one) => one.sub === sub).length >= EACH)) return;      // nobody fills this up
-        asks[gid] = [...others, ask];
-      });
+      await this.keepAsk(found);
     }
+  }
+  async keepAsk({ gid, room, seq, print, sub, keyId, at }) {
+    await this.client.change(this.index, (index) => {
+      const ask = { room: room.secret, seq, print, sub, keyId, at };
+      const asks = index.asks ??= {};
+      const all = Object.values(asks).flat();
+      const others = (asks[gid] ?? []).filter((one) => one.sub !== sub);
+      if (others.length > 2 || others.length === (asks[gid] ?? []).length && (all.length >= ASKING || all.filter((one) => one.sub === sub).length >= EACH)) return;      // nobody fills this up
+      asks[gid] = [...others, ask];
+    });
   }
   // If one was there, and cannot tell who is in charge now, an invitation is good only if it is to a list that comes from the one they knew: whoever was
   // taken out could make one up.
@@ -455,7 +462,7 @@ export class Groups {
     if (!ask) throw new Error('That invitation is not good any more.');
     await this.enter(ask, true);
   }
-  async enter(ask, asked) {
+  async enter(ask, asked, again = false) {
     const { client } = this;
     if (this.count() >= MOST) throw new Error(`You can be in up to ${MOST} groups.`);
     const { gid } = ask;
@@ -464,6 +471,8 @@ export class Groups {
     if (!back) g.state = begin(g.room, ask.print, ask.seq - 1);
     else if (g.state.stale) {      // from the list whoever invites says there is, with what was known of the people before
       const { cuts, old, seats, k, n, again } = g.state;
+      // Only what was known until there: what came after is read again.
+      for (const [keyId, ranges] of Object.entries(cuts)) cuts[keyId] = ranges.filter(([from]) => from < ask.seq);
       Object.assign(g, { state: { ...begin(g.room, ask.print, ask.seq - 1), cuts, old, seats, k, n, again: [...again, ask.seq] }, last: ask.seq - 1 });
       await client.change(g.slip, (note) => { note.at = -1; });      // this goes over what was written there, though it had been read further
     }
@@ -472,6 +481,8 @@ export class Groups {
     const { boxes } = await this.listen([g.slip.address, g.room.box]);
     this.heeds(g, boxes);
     await this.bringUp(g, Math.max(boxes[g.room.box] ?? 0, ask.seq));
+    // On the way it turned out that one cannot tell who is in charge: this same invitation says it, if whoever got it says yes to it.
+    if (g.state.stale && !again && await this.follows(ask)) return asked ? this.enter(ask, asked, true) : this.keepAsk(ask);
     if (g.state.out || !g.state.list) { g.left = false; this.soon(g); if (asked) throw new Error('That invitation is not good any more.'); return; }
     Object.assign(g, { left: false, told: null });
     await this.save(g);

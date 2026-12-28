@@ -157,3 +157,43 @@ given('T6: whoever was taken out cannot invite someone who does not know who is 
   await quiet(b, c);
   assert.deepEqual((await c.chats()).filter((x) => x.asks).map((x) => x.group.by), [b.me.sub]);
 });
+
+given('V1: who left after an invitation was sent is out for whoever says yes to it later', async (w) => {
+  const [a, b, c, d] = await four(w);
+  const id = await group(w, [a, b, c, d]);
+  await c.seen(id);
+  await while_(c, async () => { await a.handOver(id, b.me.sub); await quiet(a, b, d); await startOver(w, a, 'fulano'); await quiet(b, d); });
+  assert.equal((await c.groupOf(id)).status, 'stale');
+  await b.takeOut(id, c.me.sub);
+  await b.addToGroup(id, [c.me.sub]);
+  await quiet(b, c);
+  b.stop();
+  await calm();
+  await d.leaveGroup(id);
+  await quiet(c, d);
+  await c.joinGroup(id);
+  await quiet(c);
+  assert.deepEqual(await members(c, id), [b.me.sub, c.me.sub].sort());
+  await c.send(id, 'without d');
+  await calm();
+  assert.ok(!(await spy(d, c, id)).includes('without d'));
+});
+given('V2: the first invitation of whoever got the place is good, also for someone who had been taken out', async (w) => {
+  const [a, b, c] = await four(w);
+  const id = await group(w, [a, b, c]);
+  await a.takeOut(id, c.me.sub);
+  await quiet(a, b, c);
+  await a.handOver(id, b.me.sub);
+  await quiet(a, b);
+  await startOver(w, a, 'fulano');
+  await quiet(b, c);
+  await b.addToGroup(id, [c.me.sub]);
+  await quiet(b, c);
+  assert.equal((await c.chats()).find((x) => x.with === id).asks, true, 'they are asked');
+  await c.joinGroup(id);
+  await quiet(b, c);
+  await b.send(id, 'hello');
+  await c.send(id, 'hi');
+  await calm();
+  assert.deepEqual([(await c.groupOf(id)).status, (await said(b, id)).slice(-2), (await said(c, id)).slice(-2)], ['in', ['hello', 'hi'], ['hello', 'hi']]);
+});

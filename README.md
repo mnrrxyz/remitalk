@@ -144,8 +144,9 @@ database. Until that person starts over, they could also pass for any of that pe
 Node 22 and Chrome. There is nothing to install.
 
 ```sh
-node --test test/unit.test.mjs test/server.test.mjs test/rule.test.mjs test/attacks.test.mjs test/friends.test.mjs test/notices.test.mjs test/video.test.mjs
+node --test test/*.test.mjs
 node test/browser.mjs
+node test/browser-groups.mjs
 ```
 
 The second walks two people through the app in a separate Chrome, with a temporary profile and virtual passkeys, and

@@ -64,6 +64,11 @@ given('if someone who is not a friend adds them, they have to say yes', async (w
   await quiet(a, b);
   assert.deepEqual((await a.groupOf(id)).members.find((m) => m.sub === b.me.sub).invited, false);
   assert.deepEqual(words(await a.history(id)), ['[created]', '[added]', '[joined]']);
+  await a.handOver(id, b.me.sub);      // everyone’s app says again what they sign with, and nobody sees it
+  await quiet(a, b);
+  await b.handOver(id, a.me.sub);
+  await quiet(a, b);
+  assert.deepEqual(words(await a.history(id)), ['[created]', '[added]', '[joined]', '[admin]', '[admin]']);
   await c.declineGroup(id);
   assert.deepEqual(await c.chats(), []);
   await again(c);
@@ -137,6 +142,8 @@ given('leaving counts at once, though the admin is not there', async (w) => {
   await a.chats();
   await quiet(a, c);
   for (const one of [a, c]) { assert.deepEqual(await members(one, id), [a.me.sub, c.me.sub].sort()); assert.equal(g(one, id).state.list.members.length, 2); }
+  // It says that they left, and not that the admin removed them; also after opening the app again.
+  for (const one of [a, c]) { await again(one); assert.deepEqual(words(await one.history(id, Infinity)).filter((x) => ['[left]', '[removed]'].includes(x)), ['[left]']); }
   await b.hide(id);
   assert.deepEqual(await b.chats(), []);
   await again(b);
@@ -185,6 +192,26 @@ given('two of the admin’s devices at once: the first one counts for all, and t
   assert.deepEqual([(await b.groupOf(id)).name, await members(b, id)], ['one', [a, b, d].map((p) => p.me.sub).sort()]);
 });
 
+given('whoever is added is invited, though the app does something else between writing it down and doing it', async (w) => {
+  const [a, b, c] = await four(w);
+  const id = await group(w, [a, b]);
+  const send = a.quiet.bind(a);
+  a.quiet = async (what, data) => {
+    if (what === 'post' && data.message.kept) { a.quiet = send; await a.groups.invite(g(a, id)); }      // they are to be invited, and not in the list yet
+    return send(what, data);
+  };
+  await a.addToGroup(id, [c.me.sub]);
+  await quiet(a, b, c);
+  assert.equal((await c.groupOf(id)).status, 'in');
+  assert.deepEqual(g(a, id).slip.data.inviting, []);
+  // Whoever was taken out before that is not invited.
+  c.stop();
+  await a.takeOut(id, c.me.sub);
+  await a.groups.save(g(a, id), (note) => { note.inviting = [c.me.keyId]; });
+  await a.groups.invite(g(a, id));
+  assert.deepEqual(g(a, id).slip.data.inviting, []);
+});
+
 given('a change that was cut half way goes again, the same one', async (w) => {
   const [a, b, c] = await four(w);
   const id = await group(w, [a, b, c]);
@@ -217,6 +244,7 @@ given('whoever starts over is out until the admin adds them, and their old key d
   await c.quiet('post', { box: state.room.box, message: { ...locked, eraser: await sha256('x') }, turn: c.turn });
   await calm();
   for (const one of [a, c]) assert.deepEqual(await said(one, id), ['before', 'after']);
+  for (const one of [a, c]) assert.deepEqual(words(await one.history(id, Infinity)).filter((x) => ['[anew]', '[removed]'].includes(x)), ['[anew]']);
   await a.addToGroup(id, [fresh.me.sub]);
   await quiet(a, fresh, c);
   await fresh.send(id, 'me again');

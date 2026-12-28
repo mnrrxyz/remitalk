@@ -7,6 +7,7 @@ import { brings, LARGEST, nameOf as fileName, pack } from './files.js';
 import { bare, shrink, sizeOf } from './photos.js';
 import { store } from './store.js';
 import { versionOf } from './version.js';
+import { isName, SEATS } from './seats.js';
 import { canSqueeze, squeeze } from './video.js';
 import { canRecord, isWebm, record, soundOnly, spoken } from './voice.js';
 
@@ -186,14 +187,13 @@ function face({ profile, person }, size = '') {
 }
 // --- groups. `with` of a group is its own id, and never someone's. What a chat has in the place of the handle tells one from the other: a
 // person's begins with ~ and RemiliaNET signs it, and the name of a group cannot begin like that.
-const FULL = 30;
 const isGroup = (id) => String(id ?? '').startsWith('g:');
 const isNote = (m) => m?.content?.type === 'note';
 const isMe = (sub) => sub === client.me.sub;
 const someoneCalled = (sub) => client.people.get(sub) ?? { person: { handle: sub } };
 const called = (sub, first) => (isMe(sub) ? (first ? 'You' : 'you') : nameOf(someoneCalled(sub)));
 const listed = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
-const calledAll = (subs, most = 3) => listed(subs.length > most ? [...subs.slice(0, most - 1).map((s) => called(s)), `${subs.length - most + 1} others`] : subs.map((s) => called(s)));
+const calledAll = (subs, more = 0) => listed(more ? [...subs.slice(0, 2).map((s) => called(s)), `${subs.length - 2 + more} others`] : subs.map((s) => called(s)));
 const howMany = (group) => `${group.members.length} member${group.members.length === 1 ? '' : 's'}`;
 // Without a photo, those of up to four of its people, without one's own.
 function groupFace({ photo, members }, size = '') {
@@ -207,9 +207,9 @@ const looks = (c, size) => (c.group ? groupFace(c.group, size) : face(c, size));
 const chatName = (c) => (c.group ? c.group.name : nameOf(c));
 const groupChip = (group) => h('span', { className: 'chip plain' }, group.name);
 // What happened in a group, as a line among the messages.
-function told({ content: { what, by, whom = [], name } }) {
+function told({ content: { what, by, whom = [], more = 0, name } }) {
   const who = called(by, true);
-  return { created: `${who} created the group`, added: `${who} added ${calledAll(whom)}`, removed: `${who} removed ${calledAll(whom)}`, left: `${who} left`, joined: `${who} joined`,
+  return { created: `${who} created the group`, added: `${who} added ${calledAll(whom)}`, removed: `${who} removed ${calledAll(whom)}`, left: `${who} left`, anew: `${who} started over`, joined: `${who} joined`,
     named: `${who} named the group “${name}”`, photo: `${who} changed the photo`, admin: `${who} made ${calledAll(whom)} the admin` }[what] ?? '';
 }
 
@@ -466,7 +466,7 @@ const row = (c, found) => holdable(h('button', { type: 'button', className: `row
     (c.unread > 0 || c.marked) && h('i', { className: 'num', 'aria-label': c.unread ? undefined : 'Unread' }, c.unread ? String(c.unread) : ''))), () => real([
   !c.stranger && (c.unread || c.marked ? item('Mark as read', act(async () => { await client.seen(c.with); await refreshList(); })) : item('Mark as unread', act(async () => { await client.markUnread(c.with); await refreshList(); }))),
   !c.stranger && (c.group ? c.group.status === 'in' : !c.person.gone) && item(c.muted ? 'Unmute' : 'Mute', act(async () => { await client.mute(c.with, !c.muted); await refreshList(); if (['profile', 'group'].includes(state.view.name)) draw(); })),
-  c.group && !c.stranger && c.group.status === 'in' ? item('Leave group', () => askLeave(c.group), { className: 'danger' }) : c.group?.status === 'invited' ? item('Decline', () => askDecline(c.group), { className: 'danger' })
+  c.group && !c.stranger && ['in', 'stale'].includes(c.group.status) ? item('Leave group', () => askLeave(c.group), { className: 'danger' }) : c.group?.status === 'invited' ? item('Decline', () => askDecline(c.group), { className: 'danger' })
     : item('Delete', () => askDelete(c.with, chatName(c)), { className: 'danger' })]));
 const askDelete = (sub, name) => ask('Delete this chat?', isGroup(sub) ? '' : `${name} will still have it.`, 'Delete', async () => { await client.hide(sub); await refreshList(); if (state.view.with === sub) go({ name: 'list' }); else if (state.view.name === 'strangers') draw(); });
 
@@ -587,7 +587,7 @@ const notices = {
   async follow() {
     if (!this.possible || document.hidden || !root.classList.contains('two')) return;
     const sub = await this.tapped();
-    if (!sub || inChat(sub) || !client.people.has(sub) || state.chat?.voice || choosing || document.querySelector('dialog')) return;
+    if (!sub || inChat(sub) || !(isGroup(sub) ? state.chats.some((c) => c.with === sub) : client.people.has(sub)) || state.chat?.voice || choosing || document.querySelector('dialog')) return;
     go({ name: 'chat', with: sub });
   },
 };
@@ -666,9 +666,9 @@ const views = {
     const count = h('span', { className: 'now' });
     const next = button(id ? 'Add' : 'Next', id ? act(async () => { await client.addToGroup(id, now.subs); state.making = null; await refreshList(); up({ name: 'group', with: id }); }) : () => go({ name: 'newgroup' }), { className: 'btn main' });
     let [all, there] = [[], []];
-    const room = () => FULL - (id ? there.length : 1);
+    const room = () => SEATS - (id ? there.length : 1);
     const pick = (sub) => {
-      if (!now.subs.includes(sub) && now.subs.length >= room()) return tell('This group is full', `Up to ${FULL} people.`);
+      if (!now.subs.includes(sub) && now.subs.length >= room()) return tell('This group is full', `Up to ${SEATS} people.`);
       now.subs = now.subs.includes(sub) ? now.subs.filter((s) => s !== sub) : [...now.subs, sub];
       paint();
     };
@@ -719,7 +719,8 @@ const views = {
     const body = h('div', { className: 'scroll dots' });
     const head = topBack('群组', 'Group', { name: 'chat', with: id });
     Promise.all([client.groupOf(id), client.isMuted(id)]).then(([group, muted]) => {
-      const [inside, mine] = [group.status === 'in', isMe(group.admin)];
+      // `stale`: one cannot write there, but is still in it, and can leave.
+      const [inside, there, mine] = [group.status === 'in', ['in', 'stale'].includes(group.status), isMe(group.admin)];
       if (inside && mine) barEnd(head, button('Edit', () => go({ name: 'editgroup', with: id })));
       const order = (m) => (isMe(m.sub) ? 0 : m.sub === group.admin ? 1 : m.invited ? 3 : 2);
       const people = [...group.members].sort((a, b) => order(a) - order(b) || called(a.sub).localeCompare(called(b.sub)));
@@ -728,15 +729,15 @@ const views = {
         const row = h(isMe(m.sub) ? 'div' : 'button', { ...(!isMe(m.sub) && { type: 'button', onclick: () => aboutMember(group, m) }), className: 'row' }, face(who), h('span', {}, chip(who)), h('span', {}, m.invited ? badge('Invited') : m.sub === group.admin && badge('Admin')), h('span', { className: 'last' }, h('span', {}, `~${who.person.handle}`)));
         return row;
       };
-      const add = () => (group.members.length >= FULL ? tell('This group is full', `Up to ${FULL} people.`) : (state.making = null, go({ name: 'pick', with: id })));
+      const add = () => (group.members.length >= SEATS ? tell('This group is full', `Up to ${SEATS} people.`) : (state.making = null, go({ name: 'pick', with: id })));
       fill(body,
         h('div', { className: 'portrait' }, groupFace(group, 'large'), groupChip(group), h('span', { className: 'handle' }, howMany(group)), group.bio && h('p', {}, group.bio)),
         lines(inside && toggle('Mute', muted, async (on) => { await client.mute(id, on); await refreshList(); }),
           line('Export chat', { run: () => ask('Export this chat?', 'Anyone who has the file can read it.', 'Export', () => exportChats([id]), '') })),
         heading('Members'),
         h('div', { className: 'people' }, inside && mine && h('button', { type: 'button', className: 'row add', onclick: add }, h('span', { className: 'face' }, icon('M12 5v14', 'M5 12h14')), h('span', {}, 'Add people')), people.map(one)),
-        lines(!group.admin && inside && line('New group with everyone', { run: () => ask('Make a new group?', 'With the same people, and you as the admin. This one stays as it is.', 'Next', () => { state.making = { subs: group.members.filter((m) => !isMe(m.sub)).map((m) => m.sub), name: group.name, photo: group.photo }; go({ name: 'newgroup' }); }, '') }),
-          inside ? line('Leave group', { look: 'danger', run: () => askLeave(group) }) : line('Delete chat', { look: 'danger', run: () => askDelete(id, group.name) })));
+        lines(!group.admin && there && line('New group with everyone', { run: () => ask('Make a new group?', 'With the same people, and you as the admin. This one stays as it is.', 'Next', async () => { const here = new Set((await client.everyone()).map((w) => w.person.sub)); state.making = { subs: group.members.filter((m) => !isMe(m.sub) && here.has(m.sub)).map((m) => m.sub), name: group.name, photo: group.photo }; go({ name: 'newgroup' }); }, '') }),
+          there ? line('Leave group', { look: 'danger', run: () => askLeave(group) }) : line('Delete chat', { look: 'danger', run: () => askDelete(id, group.name) })));
     }, (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));
     return win(head, body);
   },
@@ -858,7 +859,7 @@ function groupForm(now, members, withBio) {
   // A name that begins with a sign could pass for a person's handle.
   const check = () => {
     const text = form.name();
-    const fine = !text || /^[\p{L}\p{N}\p{Extended_Pictographic}¿¡("«#]/u.test(text);
+    const fine = !text || isName(text);
     fill(wrong, fine ? null : 'Start the name with a letter, a number or an emoji.');
     now.name = name.value;
     form.ready(!!text && fine);
@@ -1360,6 +1361,7 @@ function chatView(sub) {
     if (last && here.who?.person.keys.has(here.who.person.keyId) && last !== here.who.person.keyId && !here.who.person.gone) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)}’s safety code changed`));
     if (here.who && !here.who.person.settled && !waiting().some((m) => m.failed) && !here.who.person.keys.has(here.who.person.keyId)) parts.push(h('div', { className: 'told' }, 'Waiting for RemiliaNET. Some messages may not show yet.'));
     if (here.lost) parts.push(h('div', { className: 'told' }, 'A message is missing'));
+    if (here.group?.apart) parts.push(h('div', { className: 'told' }, 'Someone may be missing from this group. You can make a new one with everyone.'));
     talk.replaceChildren(...real(parts));
     // The menu stays open while more arrives, unless what it is about was deleted.
     if (about) { const again = talk.querySelector(`[data-id="${about}"] .bubble:not(.gone)`); if (again) (held = again).classList.add('held'); else closeMenu(); }
@@ -1598,7 +1600,7 @@ function chatView(sub) {
     const invited = group.status === 'invited';
     if (invited) head.replaceChildren(title('邀请', 'Invitation')); else head.replaceChildren(groupFace(group, 'small'), h('span', {}, groupChip(group), h('span', { className: 'handle' }, orConnecting(howMany(group)))));
     fill(shut, invited ? h('span', { className: 'two-buttons' }, button('Decline', () => askDecline(group), { className: 'btn danger' }), button('Join', act(async () => { await client.joinGroup(sub); await load(); refreshList(); })))
-      : group.status === 'left' ? 'You left this group' : group.status === 'removed' ? 'You’re not in this group any more' : null);
+      : group.status === 'left' ? 'You left this group' : group.status === 'removed' ? 'You’re not in this group any more' : group.status === 'stale' ? 'This group changed while you were away. Ask to be invited again.' : null);
     [foot.hidden, shut.hidden] = [group.status !== 'in', group.status === 'in'];
     await update(false, past);
     if (!invited) seen();

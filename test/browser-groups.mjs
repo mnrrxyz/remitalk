@@ -1,0 +1,160 @@
+// Groups on the screen: four people, one of them a friend, in a separate Chrome.
+// node test/browser-groups.mjs    (CHROME to use another browser, SHOTS=folder for pictures; PORT for other ports)
+import assert from 'node:assert/strict';
+import { noErrors, person, step, tell, wait } from './chrome.mjs';
+
+await tell(async () => {
+  const fulano = await person('fulano');
+  await fulano.tap('Log in with RemiliaNET');
+  await fulano.tap('Create passkey');
+  await fulano.sees('No messages yet');
+  await fulano.tap('Settings');
+  await fulano.line('Requests');
+  // One after the other: Chrome only makes a passkey in the window that is in front.
+  const comes = async (name) => {
+    const p = await person(name);
+    await p.tap('Log in with RemiliaNET');
+    await p.tap('Request access');
+    await p.sees('REQUEST SENT');
+    await fulano.sees(`~${name}`);
+    await fulano.tap('Approve');
+    await p.call('Page.bringToFront');
+    await p.tap('Create passkey');
+    await p.sees('No messages yet');
+    return p;
+  };
+  const [mengana, zutano, perengano] = [await comes('mengana'), await comes('zutano'), await comes('perengano')];
+  await fulano.tap('Back'); await fulano.tap('Back');
+  // What is on the screen: notes between brackets, and who said each thing.
+  const chat = (p) => p.js(`[...document.querySelectorAll('#talk > :is(.told, .author, .said)')].map((e) => (e.matches('.told') ? '[' + e.textContent + ']' : e.matches('.author') ? e.textContent + ':' : (e.matches('.mine') ? '> ' : '< ') + e.textContent))`);
+  const shows = (p, line) => p.until(`[...document.querySelectorAll('#talk > *')].some((e) => e.textContent === ${JSON.stringify(line)})`, line);
+  const pick = (p, name) => p.until(`[...document.querySelectorAll('#who .row')].some((r) => r.textContent.includes('~${name}'))`, name).then(() => p.js(`[...document.querySelectorAll('#who .row')].find((r) => r.textContent.includes('~${name}')).click()`));
+  const row = async (p, name) => { const found = `[...document.querySelectorAll('.scroll:not([hidden]) .row')].filter((r) => r.offsetParent).find((r) => r.textContent.includes(${JSON.stringify(name)}))`; await p.until(`!!${found}`, `row ${name}`); await p.js(`${found}.click()`); };
+  const search = (p) => p.js(`document.querySelector('.finder input').focus()`);
+  const members = (p) => p.js(`[...document.querySelectorAll('.people .row:not(.add)')].map((r) => r.querySelector('.last').textContent + (r.querySelector('.state') ? ' ' + r.querySelector('.state').textContent : ''))`);
+  const open = async (p) => { await p.js(`document.querySelector('.bar .who').click()`); await p.until(`!!document.querySelector('.people .row')`, 'the group'); };
+
+  // Fulano and Mengana are friends.
+  await search(fulano); await fulano.type('meng'); await row(fulano, 'Mengana');
+  await fulano.until(`!!document.querySelector('.bar .who .chip')`); await fulano.js(`document.querySelector('.bar .who').click()`);
+  await fulano.tap('Add friend');
+  await fulano.sees('Requested');
+  await search(mengana); await mengana.type('fula'); await row(mengana, 'Fulano');
+  await mengana.until(`!!document.querySelector('.bar .who .chip')`);
+  await mengana.js(`(() => { const now = Date.now; Date.now = () => now() + 11_000; document.querySelector('.bar .who').click(); })()`);      // it is not asked again before
+  await mengana.tap('Accept request');
+  await mengana.sees('Friends');
+  await mengana.tap('Back'); await mengana.tap('Back'); await fulano.tap('Back'); await fulano.tap('Back');
+
+  await search(fulano);
+  await fulano.tap('New group');
+  for (const n of ['mengana', 'zutano']) await pick(fulano, n);
+  await fulano.shot('70-pick');
+  await fulano.tap('Next');
+  const name = (p, words) => p.until(`!!document.querySelector('.form .field')`, 'the name').then(() => p.js(`(() => { const f = document.querySelector('.form .field'); f.value = ${JSON.stringify(words)}; f.dispatchEvent(new Event('input')); })()`));
+  await name(fulano, '~films');
+  await fulano.sees('Start the name with');
+  assert.ok(await fulano.js(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Create').disabled`));
+  await name(fulano, 'thursday films');
+  await fulano.shot('71-name');
+  await fulano.tap('Create');
+  await shows(fulano, 'You created the group');
+  await shows(fulano, 'You added Mengana and Zutano');
+  step('a group is made from the search box, with people and a name that cannot look like a handle');
+
+  await row(mengana, 'thursday films');
+  await shows(mengana, 'Fulano added you and Zutano');
+  await zutano.line('Message requests', '1');
+  await zutano.sees('~fulano added you');
+  await row(zutano, 'thursday films');
+  await zutano.sees('Join');
+  await zutano.shot('72-invitation');
+  await zutano.tap('Join');
+  await shows(fulano, 'Zutano joined');
+  step('a friend is in at once, and someone else is asked');
+
+  await fulano.say('who brings the projector?');
+  await mengana.say('i do');
+  await zutano.say('i bring popcorn');
+  await shows(fulano, 'i bring popcorn');
+  await wait(200);
+  assert.deepEqual(await chat(fulano), ['[You created the group]', '[You added Mengana and Zutano]', '[Zutano joined]', '> who brings the projector?', 'Mengana~mengana:', '< i do', 'Zutano~zutano:', '< i bring popcorn']);
+  await fulano.shot('73-chat');
+  // A reaction of each, and whose they are.
+  const react = (p, words, emoji) => p.js(`(async () => { const b = [...document.querySelectorAll('.bubble')].find((x) => x.textContent === ${JSON.stringify(words)}); b.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerType: 'mouse', clientX: 50, clientY: 300 })); await new Promise((r) => setTimeout(r, 80)); [...document.querySelectorAll('.strip button')].find((x) => x.textContent === ${JSON.stringify(emoji)}).click(); })()`);
+  for (const p of [fulano, mengana]) await react(p, 'i bring popcorn', '🔥');
+  await zutano.until(`document.querySelector('.chips button')?.textContent === '🔥2'`, 'two of them');
+  await zutano.js(`document.querySelector('.chips button').click()`);
+  await zutano.until(`document.querySelector('dialog h2')?.textContent === 'Reactions'`);
+  assert.deepEqual(await zutano.js(`[...document.querySelectorAll('dialog .opt')].map((o) => o.textContent).sort()`), ['Fulano🔥', 'Mengana🔥'].sort());
+  await zutano.js(`document.querySelector('dialog').remove()`);
+  step('everyone sees who said what, and whose each reaction is');
+
+  await open(fulano);
+  assert.deepEqual(await members(fulano), ['~fulano Admin', '~mengana', '~zutano']);
+  await fulano.shot('74-group');
+  await fulano.tap('Add people');
+  await pick(fulano, 'perengano');
+  await fulano.tap('Add');
+  await fulano.until(`document.querySelectorAll('.people .row:not(.add)').length === 4`, 'four people');
+  assert.deepEqual(await members(fulano), ['~fulano Admin', '~mengana', '~zutano', '~perengano Invited']);
+  await fulano.tap('Edit');
+  await fulano.until(`document.querySelector('.form textarea')`, 'the form');
+  await fulano.js(`(() => { const [n, b] = document.querySelectorAll('.form .field'); n.value = 'friday films'; b.value = 'One each week.'; for (const f of [n, b]) f.dispatchEvent(new Event('input')); })()`);
+  await fulano.tap('Save');
+  await fulano.sees('One each week.');
+  await shows(mengana, 'Fulano named the group “friday films”');
+  await mengana.until(`document.querySelector('.bar .who .chip').textContent === 'friday films'`, 'the new name on top');
+  await perengano.line('Message requests', '1');
+  await row(perengano, 'films');
+  await perengano.sees('One each week.').catch(() => {});      // the invitation is to how it was then
+  await perengano.tap('Join');
+  await perengano.until(`document.querySelector('.bar .who .chip')?.textContent === 'friday films'`, 'in, with how it is now');
+  step('the admin adds someone, and changes the name and what it is about');
+
+  await row(fulano, '~zutano');
+  await fulano.tap('Remove from group');
+  await fulano.answer('Remove Zutano?', 'Remove', '75-remove');
+  await fulano.until(`document.querySelectorAll('.people .row:not(.add)').length === 3`, 'three people');
+  await zutano.sees('You’re not in this group any more');
+  await fulano.tap('Back');
+  await fulano.say('without zutano');
+  await shows(mengana, 'without zutano');
+  assert.ok(!(await zutano.text()).includes('without zutano'));
+  assert.equal(await zutano.js(`document.querySelector('.foot').hidden`), true);
+  await zutano.shot('76-out');
+  await open(zutano);
+  await zutano.line('Delete chat');
+  await zutano.answer('Delete this chat?', 'Delete');
+  await zutano.sees('No messages yet');
+  step('whoever is taken out sees it, reads nothing else, and can delete it');
+
+  await open(fulano);
+  await fulano.line('Leave group');
+  await fulano.until(`document.querySelector('dialog h2')?.textContent === 'Who will be the admin?'`);
+  await fulano.js(`[...document.querySelectorAll('dialog .opt')].find((o) => o.textContent === 'Mengana').click()`);
+  await fulano.answer('Leave Mengana as the admin?', 'Leave', '77-leave');
+  await shows(mengana, 'Fulano made you the admin');
+  await shows(mengana, 'Fulano left');
+  await open(mengana);
+  assert.deepEqual(await members(mengana), ['~mengana Admin', '~perengano']);
+  await mengana.tap('Back');
+  await mengana.say('it is ours now');
+  await shows(perengano, 'it is ours now');
+  await fulano.tap('Back');
+  await fulano.sees('You left this group');
+  step('the admin leaves the place to someone, and the group goes on');
+
+  // All of it after opening the app again, and on a wide window.
+  for (const p of [mengana, perengano]) { await p.visit(); await row(p, 'friday films'); await shows(p, 'it is ours now'); }
+  assert.deepEqual((await chat(mengana)).slice(-3), ['[Fulano made you the admin]', '[Fulano left]', '> it is ours now']);
+  await mengana.size(1100, 760);
+  await wait(200);
+  await mengana.shot('78-wide');
+  await mengana.size(390, 780);
+  assert.equal(await mengana.js(`document.documentElement.scrollWidth <= innerWidth`), true);
+  step('it is all there after opening the app again');
+
+  noErrors();
+  step('no errors in the console');
+});
