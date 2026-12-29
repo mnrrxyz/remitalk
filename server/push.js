@@ -25,14 +25,14 @@ export async function lockPush({ p256dh, auth }, text, { salt = random(16), pair
 }
 
 // key: a P-256 private key as a JWK. contact: a web address for the push service, in case something goes wrong. more: { keys, said },
-// to say something. Without it, the push goes empty.
-export async function push(address, { key, contact, more, fetch = globalThis.fetch, now = Date.now() }) {
+// to say something. Without it, the push goes empty. patience: how long a push service may take, because the others wait for it.
+export async function push(address, { key, contact, more, fetch = globalThis.fetch, now = Date.now(), patience = 10_000 }) {
   const part = (o) => toB64(utf8(JSON.stringify(o)));
   const claims = `${part({ typ: 'JWT', alg: 'ES256' })}.${part({ aud: new URL(address).origin, exp: Math.floor(now / 1000) + 3600, sub: contact })}`;
   const signing = await crypto.subtle.importKey('jwk', key, EC, false, ['sign']);
   const signature = toB64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, signing, utf8(claims)));
   const body = more && await lockPush(more.keys, JSON.stringify(more.said));
   const headers = { TTL: '86400', Urgency: 'high', Authorization: `vapid t=${claims}.${signature}, k=${publicHalf(key)}`, ...(body && { 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream' }) };
-  const response = await fetch(address, { method: 'POST', redirect: 'manual', headers, ...(body && { body }) });
+  const response = await fetch(address, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(patience), headers, ...(body && { body }) });
   return response.status;
 }

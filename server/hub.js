@@ -173,15 +173,17 @@ export class Hub {
   async again(code, bell, slot, last) {
     const looking = await this.lookingAt(bell);
     if (this.rung.get(slot) !== last) return;      // someone looked meanwhile, or it has already rung
-    if (looking.has(slot)) this.hush(slot); else await this.strike(code, bell, slot, last.more);
+    if (looking.has(slot)) this.hush(slot); else await this.strike(code, bell, slot, last.more, true);
   }
-  strike(code, bell, slot, n) {
+  strike(code, bell, slot, n, waited) {
     this.hush(slot);
     this.rung.set(slot, { bell, at: this.now(), more: 0 });
-    return new Promise((done) => { this.leaving.push({ bell, go: () => this.push(code, bell, slot, n).finally(done) }); this.send(); });
+    return new Promise((done) => { this.leaving.push({ bell, go: () => this.push(code, bell, slot, n).finally(done) }); this.go(waited); });
   }
   // Cloudflare only lets a server call others so many times at once, and a group can have more devices than that. The first ones go now, and the
-  // rest in the next turn, which starts the count again. They wait in memory: what opens an address is never written down.
+  // rest in the next turn, which starts the count again. Those that waited their minute start there too: the clock that woke them still counts
+  // with the message that set it. They wait in memory: what opens an address is never written down.
+  go(waited) { if (waited && this.env.nextTurn) this.later(this.env.nextTurn()); else this.send(); }
   send() {
     return this.sending ??= (async () => {
       await null;      // so that all those of one bell are there

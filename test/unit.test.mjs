@@ -301,6 +301,12 @@ test('the push service sees no bell and no count, and always the same size', asy
   assert.deepEqual(sent.map((s) => [s.body?.length, s.headers['Content-Encoding']]), [[230, 'aes128gcm'], [230, 'aes128gcm'], [230, 'aes128gcm'], [undefined, undefined]]);
   for (const { headers, body } of sent) assert.ok(!(JSON.stringify(headers) + Buffer.from(body ?? []).toString('latin1')).includes(bell));
 });
+test('a push service that never answers does not make the others wait for ever', async () => {
+  const { privateKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+  const key = await crypto.subtle.exportKey('jwk', privateKey);
+  const fetch = (address, { signal }) => new Promise((_, fail) => { const line = setTimeout(() => {}, 5000); signal.addEventListener('abort', () => { clearTimeout(line); fail(signal.reason); }); });
+  await assert.rejects(push('https://web.push.apple.com/x', { key, contact: 'https://x.test', fetch, patience: 30 }), { name: 'TimeoutError' });
+});
 
 // --- the account key
 test('once held, the account key cannot be read back', async () => {

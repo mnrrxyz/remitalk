@@ -384,6 +384,27 @@ given('many pushes go in turns, and none is lost', async (w) => {
   assert.deepEqual([turns, new Set(w.pushed).size], [[40], 58]);
 });
 
+given('a push that waited its minute goes in a turn of its own, not in that of the message that made it wait', async (w) => {
+  const a = await w.join('fulano');
+  await a.chats();
+  const code = toB64(random(16));
+  const { lockAddress } = await import('../bells.js');
+  const bell = await bellOf(code);
+  for (let i = 0; i < 3; i++) w.sql.exec('INSERT INTO bells VALUES (?, ?, ?)', bell, toB64(random(16)), await lockAddress(code, `https://web.push.apple.com/${i}`));
+  const [clocks, turns] = [[], []];
+  w.hub.after = (ms, run) => { clocks.push(run); return {}; };
+  w.hub.stop = () => {};
+  w.hub.env.nextTurn = async () => { turns.push(w.pushed.length); };
+  await w.hub.ring(code);
+  await w.hub.ring(code);
+  assert.deepEqual([w.pushed.length, clocks.length, turns], [3, 3, []]);
+  for (const run of clocks) run();
+  await calm();
+  assert.deepEqual([w.pushed.length, new Set(turns)], [3, new Set([3])]);      // the clock asks for a turn, and sends nothing itself
+  await w.hub.send();
+  assert.equal(w.pushed.length, 6);
+});
+
 given('with no room for more addresses, one’s chats go on as they are', async (w) => {
   const [a, b, c] = await four(w);
   const id = await group(w, [a, b, c]);

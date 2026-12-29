@@ -12,17 +12,20 @@ await tell(async () => {
   await fulano.line('Requests');
   // One after the other: Chrome only makes a passkey in the window that is in front.
   const comes = async (name) => {
-    const p = await person(name);
+    let p = await person(name);
     await p.tap('Log in with RemiliaNET');
     await p.tap('Request access');
     await p.sees('REQUEST SENT');
     await fulano.sees(`~${name}`);
     await fulano.tap('Approve');
-    await p.call('Page.bringToFront');
-    await p.until(`document.hasFocus() && document.visibilityState === 'visible'`, 'the window in front');
-    await p.tap('Create passkey');
-    await p.sees('No messages yet');
-    return p;
+    // With other Chromes around, a window sometimes never gets to the front, and Chrome does not say so. Then, another one for the same person.
+    for (let i = 0; ; i++) {
+      await p.call('Page.bringToFront');
+      await p.tap('Create passkey');
+      try { await p.sees('No messages yet'); return p; } catch (error) { if (i === 4 || !(await p.text()).includes('Create passkey')) throw error; }
+      await p.call('Page.close');
+      p = await person(name, p);
+    }
   };
   const [mengana, zutano, perengano] = [await comes('mengana'), await comes('zutano'), await comes('perengano')];
   await fulano.tap('Back'); await fulano.tap('Back');
