@@ -109,8 +109,13 @@ body:has(.lift) .held { visibility: hidden; } .still { overflow: hidden; }
 .mine .bubble { background: hsl(var(--h) 70% 94%); border-color: hsl(var(--h) 30% 72%); }
 .bubble.gone { font-style: italic; color: var(--soft); box-shadow: none; background: transparent; border-style: dashed; }
 .under { margin: 5px 0 4px; font-size: 12px; line-height: 16px; color: var(--soft); display: flex; gap: 12px; } .under.mine { justify-content: flex-end; } .under button { all: unset; cursor: pointer; color: var(--title); text-decoration: underline; text-underline-offset: 2px; } .under .wrong { color: var(--bad); text-decoration: none; }
-.bubble a { color: var(--title); text-underline-offset: 2px; } .bubble u { text-underline-offset: 2px; }
+.bubble a { color: var(--title); text-underline-offset: 2px; }
 /* The type of all the app already has every letter as wide as the next: code needs something behind it. */
+.bubble :is(ul, ol, blockquote, pre) { margin: 3px 0; } .bubble :is(ul, ol, blockquote, pre):first-child { margin-top: 0; } .bubble :is(ul, ol, blockquote, pre):last-child { margin-bottom: 0; }
+.bubble :is(ul, ol) { padding: 0; list-style: none; } .bubble li { position: relative; padding-left: 2ch; } .bubble ol li { padding-left: calc((var(--digits) + 2) * 1ch); }
+.bubble li::before { content: "•"; position: absolute; left: 0; color: var(--soft); } .bubble ol li::before { content: attr(value) "."; width: calc((var(--digits) + 1) * 1ch); text-align: right; }
+.bubble blockquote { padding-left: 9px; border-left: 3px solid rgb(0 0 0 / .22); color: var(--soft); }
+.bubble pre { font: inherit; white-space: pre-wrap; padding: 6px 8px; border-radius: 4px; background: rgb(0 0 0 / .08); }
 .bubble code { font: inherit; padding: 1px 4px; border-radius: 3px; background: rgb(0 0 0 / .08); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 /* The message another one answers, above the answer. On this person's side it is all the other way round. */
 .quote { all: unset; box-sizing: border-box; display: flex; gap: 7px; max-width: 82%; margin: 11px 0 0 9px; font-size: 13px; line-height: 18px; color: var(--title); cursor: pointer; } .quote.mine { align-self: flex-end; flex-direction: row-reverse; margin: 11px 9px 0 0; } .quote + .said { margin-top: 3px; }
@@ -138,7 +143,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 .paper-line { position: relative; flex: 1; min-width: 0; display: grid; }
 /* How it will look, behind the field: see showInk in app.js. Nothing here may take more room than the letters in the field do. */
 .field.ghost { position: absolute; inset: 0; height: auto; min-height: 0; overflow: hidden; border-color: transparent; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; user-select: none; -webkit-user-select: none; }
-.ghost b { letter-spacing: var(--b, 0); } .ghost i { letter-spacing: var(--i, 0); } .ghost :is(b i, i b) { letter-spacing: var(--b, 0); } .ghost u { text-underline-offset: 2px; } .ghost code { font: inherit; border-radius: 2px; background: rgb(0 0 0 / .08); } .ghost s { text-decoration: none; color: #a3a3a3; }
+.ghost b { letter-spacing: var(--b, 0); } .ghost i { letter-spacing: var(--i, 0); } .ghost :is(b i, i b) { letter-spacing: var(--b, 0); } .ghost code { font: inherit; border-radius: 2px; background: rgb(0 0 0 / .08); } .ghost .typed-sign { color: #a3a3a3; } .ghost .typed-quote { color: var(--soft); }
 .write textarea { position: relative; } .write textarea.inked { background: transparent; -webkit-text-fill-color: transparent; caret-color: var(--ink); }
 /* What is being recorded, over the field: the keyboard, if it was there, stays. */
 .recording { position: absolute; inset: 0; display: flex; align-items: center; gap: 9px; padding: 0 11px; overflow: hidden; background: #fff; border: 1.5px solid #c4c4c4; border-radius: 4px; font-size: 14px; color: var(--soft); transition: opacity var(--pace); } .recording.away { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity var(--pace), visibility 0s .26s; } .recording i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: #c5341b; animation: on 1.2s infinite alternate; } @keyframes on { to { opacity: .25; } } .recording b { flex: none; font-weight: 400; min-width: 4ch; color: var(--ink); }

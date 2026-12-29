@@ -10,7 +10,7 @@ import { versionOf } from './version.js';
 import { isName, looksSigned, SEATS } from './seats.js';
 import { canSqueeze, squeeze } from './video.js';
 import { canRecord, isWebm, record, soundOnly, spoken } from './voice.js';
-import { partsOf, plainOf } from './words.js';
+import { partsOf, plainOf, typedOf } from './words.js';
 
 const agent = navigator.userAgent;
 const isApplePhone = /iPhone|iPad|iPod/.test(agent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -300,7 +300,15 @@ function when(at) {
 const gist = (m, words = plainOf) => (m.deleted ? 'Message deleted' : m.content.type === 'text' ? words(m.content.text) : m.content.type === 'photo' ? `📷 ${words(m.content.text ?? '') || 'Photo'}` : m.content.type === 'video' ? `🎥 ${words(m.content.text ?? '') || 'Video'}` : m.content.type === 'voice' ? `🎤 ${spoken(m.content.seconds)}` : m.content.type === 'file' ? `📎 ${m.content.name}` : 'Update RemiTalk to see this message');
 
 // A text as it is read: see words.js. Always as elements, never as HTML.
-const worded = (text) => { const made = (parts) => parts.map((one) => (typeof one === 'string' ? one : h(one.as, one.as === 'a' ? { href: one.to, target: '_blank', rel: 'noopener noreferrer' } : {}, made(one.of)))); return made(partsOf(text)); };
+const worded = (text) => {
+  const made = (parts) => parts.map((one) => {
+    if (typeof one === 'string') return one;
+    const element = h(one.as, one.as === 'a' ? { href: one.to, target: '_blank', rel: 'noopener noreferrer' } : { value: one.value }, made(one.of));
+    if (one.as === 'ol') element.style.setProperty('--digits', Math.max(...one.of.map(({ value }) => String(value).length)));      // room for the longest number
+    return element;
+  });
+  return made(partsOf(text));
+};
 
 // --- getting in. One window, after the one RemiliaNET logs people in with: the bar says where one is, the title what it is about. One blue button on
 // each screen, for what there is to do; a silver one for the other way; and small, whatever leads out.
@@ -425,7 +433,7 @@ function preview(c) {
   if (!draft && c.latest) return `${c.latest.from === client.me.sub ? 'You reacted' : c.group ? `${called(c.latest.from)} reacted` : 'Reacted'} ${c.latest.emoji} to “${gist(c.latest.to)}”`;
   if (!draft && isNote(c.last)) return told(c.last);
   if (!draft && c.group && !isMe(c.last.from)) return [h('b', {}, `${called(c.last.from)}: `), gist(c.last)];
-  return draft ? [h('b', {}, 'Draft: '), draft.text] : `${c.last.from === client.me.sub ? 'You: ' : ''}${gist(c.last)}`;
+  return draft ? [h('b', {}, 'Draft: '), plainOf(draft.text)] : `${c.last.from === client.me.sub ? 'You: ' : ''}${gist(c.last)}`;
 }
 // One box for everything: to write to someone new is to look for them. It is always the same one, so that nobody loses what they were
 // typing when the list under it changes.
@@ -1134,7 +1142,7 @@ function videoOf(one, { content: { w, h: high, seconds } }) {
 }
 function openVideo(one, m) {
   speaking?.pause();
-  const video = h('video', { src: one.url, controls: true, autoplay: true, playsInline: true, 'aria-label': m.content.text || 'Video' });
+  const video = h('video', { src: one.url, controls: true, autoplay: true, playsInline: true, 'aria-label': plainOf(m.content.text ?? '') || 'Video' });
   const shown = h('dialog', { className: 'viewer', onclose: () => shown.remove() }, video, h('div', { className: 'over-photo' },
     h('button', { type: 'button', 'aria-label': 'Close', onclick: () => shown.remove() }, icon('M6 6l12 12', 'M18 6 6 18')),
     h('button', { type: 'button', 'aria-label': 'Save', onclick: () => keep(one) }, icon('M12 4v11', 'M7 10.5l5 5 5-5', 'M5 20h14'))));
@@ -1196,7 +1204,7 @@ async function keep({ m, bytes }) {
   save(name, file);
 }
 function openPhoto(one, m) {
-  const image = h('img', { src: one.url, alt: m.content.text ?? 'Photo', draggable: false });
+  const image = h('img', { src: one.url, alt: plainOf(m.content.text ?? '') || 'Photo', draggable: false });
   const shown = h('dialog', { className: 'viewer', onclose: () => shown.remove() }, image, h('div', { className: 'over-photo' },
     h('button', { type: 'button', 'aria-label': 'Close', onclick: () => shown.remove() }, icon('M6 6l12 12', 'M18 6 6 18')),
     h('button', { type: 'button', 'aria-label': 'Save', onclick: () => keep(one) }, icon('M12 4v11', 'M7 10.5l5 5 5-5', 'M5 20h14'))));
@@ -1270,10 +1278,10 @@ function chatView(sub) {
   // grey, and the field keeps the cursor. Only if there is something to show: otherwise the field is just a field.
   const [ink, ghost] = [h('div'), h('div', { className: 'field ghost', 'aria-hidden': 'true', hidden: true })];
   ghost.append(ink);
-  const inked = (parts) => parts.map((one) => (typeof one === 'string' ? one : one.sign ? [h('s', {}, one.sign), h(one.as, {}, inked(one.of)), h('s', {}, one.sign)] : one.of));
+  const inked = (parts) => parts.map((one) => (typeof one === 'string' ? one : ['sign', 'quote'].includes(one.as) ? h('span', { className: `typed-${one.as}` }, inked(one.of)) : h(one.as, {}, inked(one.of))));
   function showInk() {
-    const parts = partsOf(input.value);
-    const some = parts.some((one) => one.sign);
+    const parts = typedOf(input.value);
+    const some = !!parts;
     ghost.hidden = !some;
     input.classList.toggle('inked', some);
     if (!some) return;
@@ -1283,7 +1291,7 @@ function chatView(sub) {
       fill(ink, h('div', {}, one), h('div', {}, other));
       ghost.style.setProperty(`--${as}`, `${(one.getBoundingClientRect().width - other.getBoundingClientRect().width) / 20}px`);
     }
-    fill(ink, ...inked(parts).flat(Infinity), '\u200b');      // so that an empty last line is there too
+    fill(ink, inked(parts), '\u200b');      // so that an empty last line is there too
     ghost.style.paddingRight = `${10 + Math.max(0, input.offsetWidth - input.clientWidth - 3)}px`;      // what a scroll bar takes
     follow();
   }

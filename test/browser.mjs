@@ -421,7 +421,7 @@ await tell(async () => {
   const inkOf = () => lost.js(`(() => { const u = document.querySelector('.ghost'); const f = document.querySelector('.write textarea'); return [u.hidden, f.classList.contains('inked'), getComputedStyle(f).webkitTextFillColor === 'rgba(0, 0, 0, 0)', u.firstChild.textContent.replace('\u200b', '')]; })()`);
   await typed('nothing special, a_file_name');
   assert.deepEqual((await inkOf()).slice(0, 3), [true, false, false]);
-  for (const words of ['**bold** *it* _un_ `co_de` x', '**one two three four five six seven eight nine ten** and *some more of it, on several lines* `with code`', '**a**\n\n', '***both*** ' + 'word '.repeat(80)]) {
+  for (const words of ['*bold* _it_ ~un~ `co_de` x', '*one two three four five six seven eight nine ten* and _some more of it, on several lines_ `with code`', '*a*\n\n', '*_both_* ' + 'word '.repeat(80), '- one\n- *two* and enough words to need another line under it\n1. three\n> four _five_\n```\nsix\n  seven\n```\n~eight~']) {
     await typed(words);
     assert.deepEqual(await inkOf(), [false, true, true, words]);
     // Each letter is where it would be without any style, which is where the field has it.
@@ -435,22 +435,36 @@ await tell(async () => {
   await lost.js(`document.querySelector('.write textarea').scrollTop = 1e6`);
   await lost.until(`(() => { const f = document.querySelector('.write textarea'); return f.scrollTop > 0 && document.querySelector('.ghost').firstChild.style.transform === 'translateY(' + -f.scrollTop + 'px)'; })()`, 'what is behind goes with the field');
   await lost.call('Emulation.setFocusEmulationEnabled', { enabled: false });
-  await typed('**bold** *italic* _under_ `npm_run` and a_file');
+  await typed('*bold* _italic_ ~struck~ `npm_run`\n- one\n- two\n> a quote');
   await lost.shot('19-writing');
+  // Left half way, the list says it without the signs.
+  await wait(250);
+  await lost.tap('Back');
+  await lost.sees('Draft: bold italic struck npm_run');
+  await lost.shot('19-draft');
+  await lost.tapRow('Fulano');
+  await lost.until(`document.querySelector('.write textarea').value.startsWith('*bold* _italic_')`, 'the draft, as it was typed');
   await typed('');
   assert.equal((await inkOf())[0], true);
   // Bold and the others: made of elements, and without the signs in the list and in an answer.
-  await lost.say('**bold** *italic* _under_ `npm_run *x*` and a_file_name <b>no</b>');
+  await lost.say('*bold* _italic_ ~struck~ `npm_run *x*` and a_file_name, ~fulano and ~mengana <b>no</b>');
   await fulano.until(`document.querySelectorAll('#talk .bubble code').length === 1`, 'the code');
-  assert.deepEqual(await fulano.js(`[...[...document.querySelectorAll('#talk .bubble')].at(-1).children].map((e) => [e.localName, e.textContent])`), [['b', 'bold'], ['i', 'italic'], ['u', 'under'], ['code', 'npm_run *x*']]);
-  assert.equal((await fulano.said()).at(-1), '< bold italic under npm_run *x* and a_file_name <b>no</b>');
-  assert.deepEqual(await fulano.js(`(() => { const [b, i, u, c] = ['b', 'i', 'u', 'code'].map((q) => getComputedStyle([...document.querySelectorAll('#talk .bubble')].at(-1).querySelector(q))); return [+b.fontWeight >= 600, i.fontStyle, u.textDecorationLine, c.backgroundColor !== 'rgba(0, 0, 0, 0)']; })()`), [true, 'italic', 'underline', true]);
+  const last = `[...document.querySelectorAll('#talk .bubble')].at(-1)`;
+  assert.deepEqual(await fulano.js(`[...${last}.children].map((e) => [e.localName, e.textContent])`), [['b', 'bold'], ['i', 'italic'], ['s', 'struck'], ['code', 'npm_run *x*']]);
+  assert.equal((await fulano.said()).at(-1), '< bold italic struck npm_run *x* and a_file_name, ~fulano and ~mengana <b>no</b>');
+  assert.deepEqual(await fulano.js(`(() => { const [b, i, s, c] = ['b', 'i', 's', 'code'].map((q) => getComputedStyle(${last}.querySelector(q))); return [+b.fontWeight >= 600, i.fontStyle, s.textDecorationLine, c.backgroundColor !== 'rgba(0, 0, 0, 0)']; })()`), [true, 'italic', 'line-through', true]);
+  // Lists, quotes and code of several lines, with no empty lines around but those that were typed.
+  await lost.say('bring:\n- popcorn, the big bag and not the small one like last time\n- *the projector*\n\n1. first\n2. then\n10. last\n> who has the keys?\n> not me\n```\nif (late) {\n  run()\n}\n```\nsee you');
+  await fulano.until(`!!document.querySelector('#talk .bubble pre')`, 'the code');
+  assert.deepEqual(await fulano.js(`[...${last}.children].map((e) => [e.localName, e.children.length, e.textContent])`), [['ul', 2, 'popcorn, the big bag and not the small one like last timethe projector'], ['ol', 3, 'firstthenlast'], ['blockquote', 0, 'who has the keys?\nnot me'], ['pre', 0, 'if (late) {\n  run()\n}']]);
+  assert.deepEqual(await fulano.js(`[...${last}.querySelectorAll('ol li')].map((e) => e.value)`), [1, 2, 10]);
+  assert.ok(await fulano.js(`(() => { const b = ${last}; const all = [...b.children].map((e) => e.getBoundingClientRect()); const inside = b.getBoundingClientRect(); const gaps = all.slice(1).map((r, i) => r.top - all[i].bottom); return gaps[0] >= 18 && gaps[0] <= 30 && gaps.slice(1).every((g) => g >= 0 && g < 9) && all.every((r) => r.left >= inside.left && r.right <= inside.right) && b.scrollWidth <= b.clientWidth; })()`), 'each thing under the other');
   await fulano.shot('19-words');
   await fulano.sees('Today');
   step('addresses in a message can be tapped, and nothing else');
 
   // Answering one, from the menu.
-  const press = async (p, words) => { const spot = await p.where(words); await p.mouse('mousePressed', spot, 'right'); await p.mouse('mouseReleased', spot, 'right'); await p.until(`!!document.querySelector('.menu')`, 'the menu'); };
+  const press = async (p, words) => { await p.js(`(() => { const b = [...document.querySelectorAll('.bubble')].find((one) => one.textContent === ${JSON.stringify(words)}); const r = b.getBoundingClientRect(); if (r.top < 120) b.scrollIntoView({ block: 'center' }); })()`); const spot = await p.where(words); await p.mouse('mousePressed', spot, 'right'); await p.mouse('mouseReleased', spot, 'right'); await p.until(`!!document.querySelector('.menu')`, 'the menu'); };
   await lost.say('which one?');
   await fulano.sees('which one?');
   await press(fulano, 'which one?');
