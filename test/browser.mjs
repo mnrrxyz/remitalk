@@ -693,6 +693,7 @@ await tell(async () => {
     await fulano.js(`document.querySelector('#talk').scrollTop = 1e6`);
     await fulano.until(`document.querySelectorAll('.photo .shot img[src]').length === 2`, 'both');
     await fulano.until(`document.querySelector('.said:not(.mine) .shot img').naturalHeight === 1600`, 'upright');
+    assert.deepEqual(await fulano.js(`(() => { const f = document.querySelector('.said:not(.mine) .shot'); const [a, b] = [f, f.closest('.bubble')].map((e) => e.getBoundingClientRect()); return [a.width, a.height, a.left - b.left === b.right - a.right]; })()`), [250, 350, true], 'it is as wide as any other, with nothing left at a side');
     await wait(250);
     const at = await fulano.js(`(() => { const r = document.querySelector('.said:not(.mine) .shot').getBoundingClientRect(); return { x: r.x + 60, y: r.y + 60 }; })()`);
     await fulano.touch('touchStart', at);

@@ -1081,26 +1081,24 @@ function thingOf(m) {
   things.set(name, one);
   return one;
 }
+// All of them are as wide as the words under them. One that is very tall shows its middle there, and the whole of it when it is opened.
+const sized = (frame, w, high) => Object.assign(frame.style, { width: '250px', height: `${within(high * 250 / w, 90, 350)}px` });
 function photoOf(one, { content: { w, h: high } }) {
-  const scale = Math.min(250 / w, 320 / high);
   const [image, note] = [h('img', { alt: '', draggable: false }), h('span')];
   const frame = h('button', { type: 'button', className: 'shot', 'aria-label': 'Open photo', onclick: () => (one.url ? openPhoto(one, one.m) : frame.bring()) }, image, note);
-  frame.style.width = `${within(w * scale, 120, 250)}px`;
-  frame.style.height = `${within(high * scale, 90, 320)}px`;
+  sized(frame, w, high);
   one.say = (words) => note.replaceChildren(words);
   one.ready = () => { image.src = one.url; };
   return frame;
 }
 function videoOf(one, { content: { w, h: high, seconds } }) {
-  const scale = Math.min(250 / w, 320 / high);
   const [image, note, play] = [h('img', { alt: '', draggable: false }), h('span'), h('b', { className: 'roll' }, triangle())];
   const frame = h('button', { type: 'button', className: 'shot clip', 'aria-label': 'Play video', onclick: async () => {
     if (!one.stilled) return frame.bring();
     if (!one.url) await one.whole();
     if (one.url && frame.isConnected) openVideo(one, one.m);
   } }, image, play, note, h('small', {}, spoken(seconds)));
-  frame.style.width = `${within(w * scale, 120, 250)}px`;
-  frame.style.height = `${within(high * scale, 90, 320)}px`;
+  sized(frame, w, high);
   one.say = (words) => { note.replaceChildren(words); play.hidden = !!words; };
   one.far = (share) => one.say(share < 1 ? `${Math.round(share * 100)}%` : '');
   one.still = (bytes) => { one.stilled = true; image.src = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' })); one.say(''); };
