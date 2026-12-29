@@ -864,7 +864,7 @@ function groupForm(now, members, withBio) {
     if (!file) return;
     try { now.photo = await square(file); shown(); check(); } catch (error) { tell('That didn’t work', plain(error)); }
   } });
-  const photo = h('button', { type: 'button', className: 'photo', onclick: () => { if (!now.photo) return chosen.click(); choose('Photo', ['Choose another', 'Remove'], null, (o) => { if (o === 'Remove') { now.photo = null; shown(); check(); } else chosen.click(); }); } });
+  const photo = h('button', { type: 'button', className: 'group-photo', onclick: () => { if (!now.photo) return chosen.click(); choose('Photo', ['Choose another', 'Remove'], null, (o) => { if (o === 'Remove') { now.photo = null; shown(); check(); } else chosen.click(); }); } });
   const shown = () => { photo.ariaLabel = now.photo ? 'Change photo' : 'Add a photo'; fill(photo, groupFace({ photo: now.photo, members }, 'large'), h('i', {}, icon('M4 7.5h3.6L9.2 5h5.6l1.6 2.5H20A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5z', 'M12 9.8a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7'))); };
   const name = h('input', { className: 'field', placeholder: 'Group name', value: now.name ?? '', maxLength: 50, autocomplete: 'off', enterKeyHint: 'done' });
   const bio = h('textarea', { className: 'field', placeholder: 'About', rows: 3, maxLength: 200, value: now.bio ?? '' });

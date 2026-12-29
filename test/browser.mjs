@@ -669,6 +669,9 @@ await tell(async () => {
     const seen = (p) => p.js(`(() => { const f = document.querySelector('.photo .shot'); const { width, height } = f.getBoundingClientRect(); const i = f.querySelector('img'); return [Math.round(width), Math.round(height), i.naturalWidth, i.naturalHeight, f.parentElement.textContent]; })()`);
     assert.deepEqual(await seen(lost), [250, 188, 1600, 1200, 'look at this one']);
     assert.deepEqual(await seen(fulano), [250, 188, 1600, 1200, 'look at this one']);
+    // It is inside a bubble, like what is written.
+    const boxed = (p) => p.js(`(() => { const b = getComputedStyle(document.querySelector('.bubble.photo')); return [b.borderTopStyle, b.borderTopLeftRadius, b.boxShadow !== 'none', b.backgroundColor !== 'rgba(0, 0, 0, 0)', b.paddingTop]; })()`);
+    for (const p of [fulano, lost]) assert.deepEqual(await boxed(p), ['solid', '6px', true, true, '4px'], 'a photo has its bubble');
     // What arrived has nothing but the picture. What was chosen did.
     const inside = (p, which) => p.js(`(async () => { const t = new TextDecoder('latin1').decode(await (${which}).arrayBuffer()); return [/Exif/.test(t), /GPS/.test(t), /MotionPhoto/.test(t), t.slice(0, 3) === '\\u00ff\\u00d8\\u00ff']; })()`);
     assert.deepEqual([await inside(fulano, 'taken'), await inside(lost, 'blobs.at(-1)')], [[true, true, true, true], [false, false, false, true]]);
