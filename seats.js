@@ -60,8 +60,10 @@ const only = (o, ...keys) => !!o && typeof o === 'object' && !Array.isArray(o) &
 const differ = (all) => new Set(all).size === all.length;
 const hidden = /[\p{Cc}\p{Zl}\p{Zp}\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u;
 export const isSign = (s) => only(s, 'x', 'y') && isHash(s.x) && isHash(s.y);
-// It begins with a letter, a number or an emoji: no sign that looks like ~ can make it pass for someone's handle.
-export const isName = (s) => typeof s === 'string' && s === s.trim() && [...s].length <= 50 && /^[\p{L}\p{N}\p{Extended_Pictographic}¿¡("«#]/u.test(s) && !hidden.test(s) && !s.includes('~');
+// It begins with a letter, a number or an emoji that can be seen: no sign that looks like ~ can make it pass for someone's handle.
+export const isName = (s) => typeof s === 'string' && s === s.trim() && [...s].length <= 50 && !/^\u3030|[\u115f\u1160\u3164\uffa0]/u.test(s) && /^[\p{L}\p{N}\p{Extended_Pictographic}¿¡("«#]/u.test(s) && !hidden.test(s) && !s.includes('~');
+// A name anyone gives themselves, that would pass for a handle.
+export const looksSigned = (s) => /^[\s\p{DI}]*[~\u02dc\u2053\u223c\u223d\u301c\u3030\uff5e]/u.test(s);
 export const isBio = (s) => typeof s === 'string' && s === s.trim() && [...s].length <= 200 && !hidden.test(s.replaceAll('\n', ''));
 const isPhoto = (p) => p === null || only(p, 'file', 'key', 'parts', 'sum') && isCode(p.file) && isHash(p.key) && isHash(p.sum) && p.parts === 1;
 export function isList(l) {
@@ -190,7 +192,7 @@ export const nameOfChange = async (said) => (isList(said?.next) && isMade(said.m
 function notes(ctx, { cuts, old }, { id, seq }, { made, told }) {
   const keys = (sub) => [...Object.keys(cuts), ...Object.keys(old)].filter((keyId) => ctx.whose(keyId) === sub);
   const left = (sub) => keys(sub).some((keyId) => (cuts[keyId] ?? []).some(([from, to, by]) => by && from < seq && seq <= (to ?? Infinity)));
-  const anew = (sub) => keys(sub).some((keyId) => old[keyId] < seq);
+  const anew = (sub) => keys(sub).some((keyId) => old[keyId] < seq && (cuts[keyId] ?? []).some(([from]) => from === seq));      // the key that goes now, and not one from before
   const all = told.all.flatMap((one) => {
     if (one.what !== 'removed' || one.more) return [{ ...one, by: told.by }];
     const whom = one.whom.filter((sub) => !left(sub) && !anew(sub));

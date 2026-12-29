@@ -109,7 +109,7 @@ database. Until that person starts over, they could also pass for any of that pe
   list of people, with a key made for that group. Everyone reads the same changes in the same order, and the server lets nobody erase them.
 - An invitation goes as a hidden message in the chat of two. From a friend on RemiliaNET, one is in; from anyone else, one has to accept
   ([groups.js](groups.js)). Whoever comes in reads from there on, and not what was said before.
-- In a group nobody sees what someone they blocked writes there, and the others do. Everyone can delete only what they wrote.
+- In a group nobody sees what someone they blocked writes there, and the others do. It still rings: the server cannot tell whose it is. Everyone can delete only what they wrote.
 - A group holds 30 people, and one can be in 40 groups. Chats of two go first: if there is no room to listen to everything, it is
   groups that wait.
 - An answer carries the name of the message it answers, and not what that one said. Each app shows what it has, so nobody can be
@@ -146,7 +146,7 @@ database. Until that person starts over, they could also pass for any of that pe
   own devices. Two devices can write at once without losing anything. It is the day and not the hour, written once a day.
 - A push address is kept locked, with a code that only the people in that chat have. Whoever writes sends the code along; the
   server opens the address, rings, and forgets it ([bells.js](bells.js)).
-- A notice says who wrote and how many messages are unread. The server only says which bell rang and how many times, locked for that phone
+- A notice says who wrote, or in which group, and how many messages are unread. The server only says which bell rang and how many times, locked for that phone
   (RFC 8291, [server/push.js](server/push.js)); whose bell it is, only the phone knows ([sw.js](sw.js)). The first message rings at once. If
   more come, it rings once a minute at most, and until then they are counted in the server's memory and nowhere else.
 - The account key travels between devices inside a vault that the server keeps and cannot open. The vault's key is kept
@@ -160,7 +160,9 @@ database. Until that person starts over, they could also pass for any of that pe
 - An account is RemiliaNET's `sub`, which does not change. Keys and blocks hang from it. The handle is a label, and the
   server passes on the proof from each person's last login, which says today's.
 - Handles change hands. The first time you write to someone, your browser asks RemiliaNET whose the handle is today, and
-  compares it with the account the server gave ([client.js](client.js)).
+  compares it with the account the server gave ([client.js](client.js)). Not when adding people to a group: to ask about each of them would
+  tell RemiliaNET who is in it.
+- Names are anyone's choice. One that looks like a handle, or in a group one that is also someone else's, is not shown: the handle is.
 - The server is one class over SQLite and WebSockets ([server/hub.js](server/hub.js)), in a Cloudflare Durable Object
   ([server/worker.js](server/worker.js)). It writes no logs, and Cloudflare's are turned off
   ([server/wrangler.toml](server/wrangler.toml)).

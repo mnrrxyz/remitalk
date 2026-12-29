@@ -46,6 +46,10 @@ export class Groups {
     this.index = await this.client.slip('groups', INDEX);
     await this.client.quiet('listen', { to: [this.index.address] }).then(({ slips }) => this.absorb(this.index, slips));
     await this.gather();
+    if (!(await this.client.store.get('looked'))) {
+      await this.client.lookBack();
+      await this.client.store.set('looked', true);
+    }
     await this.answer();
   }
   // Brings the groups the index says, and lets go of those it does not.
@@ -215,18 +219,20 @@ export class Groups {
   async heard(event) {
     const g = this.boxes.get(event.box);
     if (!g?.state || g.state.out) return;
-    const { list } = g.state;
+    const { list, out } = g.state;
     const had = g.messages.has(event.message.id);
     const message = await this.arrived(g, event.message);
-    if (list !== g.state.list) { this.client.hook(); this.client.emit('key', { with: g.id }); }
+    if (list !== g.state.list || out !== g.state.out) { this.client.hook(); this.client.emit('key', { with: g.id }); }
     if (!message && !had && list === g.state.list) return;      // nothing that is for this person
-    this.client.emit('message', { with: g.id, message: message ?? { from: '', content: { type: 'react' } } });
+    const unseen = !message || (await this.client.about(message.from)).data.blocked;      // on the screen, it does not count as something new
+    this.client.emit('message', { with: g.id, message: unseen ? { from: '', content: { type: 'react' } } : message });
   }
   // Another of one's devices changed a note.
   async noted(address) {
     if (address === this.index?.address) { await this.gather(); await this.client.hook(); return this.client.emit('seen'); }
     for (const g of this.all.values()) if (g.slip.address === address) {
-      if (g.state?.out && !g.slip.data.out || g.state?.stale && !g.slip.data.stale) { this.forget(g); await this.gather(); await this.client.hook(); } else this.take(g);      // back in it, from another device
+      if (g.state?.out && !g.slip.data.out || g.state?.stale && !g.slip.data.stale) { this.forget(g); await this.gather(); } else this.take(g);      // back in it, from another device
+      this.client.hook();      // it may have been muted there
     }
     this.client.emit('seen');
   }
@@ -241,6 +247,7 @@ export class Groups {
       g.left = true;
       await this.save(g);
       await client.quiet('unhear', { from: [g.room.box] });
+      await client.unhook(null, [], [g.room.bell]);
       return client.hook();
     }
     if (g.behind) { g.behind = false; await this.save(g); }      // not to read all of it again next time
@@ -435,7 +442,7 @@ export class Groups {
   isHere(gid) { const { state } = this.all.get(`g:${gid}`) ?? {}; return !!this.index.data.in?.[gid] && !state?.out && !state?.stale; }
   // What an invitation leads to, as long as it comes from whoever is the admin and this person is there. Null if it leads nowhere.
   async peek(ask) {
-    if (this.asks.has(ask.print)) return this.asks.get(ask.print);
+    if (this.asks.get(ask.print)?.keyId === ask.keyId) return this.asks.get(ask.print);      // someone else may be passing it on
     const room = await roomOf(ask.room);
     const { messages: [row] } = await this.client.quiet('read', { box: room.box, before: ask.seq + 1, limit: 1 });
     const said = row?.seq === ask.seq ? await changeIn(room, row) : null;
@@ -446,7 +453,10 @@ export class Groups {
     this.asks.set(ask.print, found);
     return found;
   }
-  async look(gid) { const [ask] = this.index?.data.asks?.[gid] ?? []; return ask ? this.peek(ask) : null; }
+  async look(gid) {
+    for (const ask of this.index?.data.asks?.[gid] ?? []) if (!(await this.client.about(ask.sub)).data.blocked) return this.peek(ask);
+    return null;
+  }
   // An invitation that was answered does not come back, however many times it is read.
   async done({ gid, sub, seq }, more = () => {}) {
     await this.client.change(this.index, (index) => {
@@ -584,7 +594,8 @@ export class Groups {
   sub(g, keyId) { return g.state.list.members.find((m) => m[1] === keyId)?.[0]; }
   group(g) {
     const { list, out } = g.state;
-    const [mine, admin] = [this.client.account.keyId, isOut(g.state, list.admin) ? null : list.admin];
+    const [mine, boss] = [this.client.account.keyId, this.client.people.get(this.sub(g, list.admin))];
+    const admin = isOut(g.state, list.admin) || boss?.person.gone ? null : list.admin;
     if (list.photo && g.photo?.file !== list.photo.file) this.bring(g, list.photo);
     return { id: g.id, name: list.name, bio: list.bio, photo: list.photo && g.photo?.file === list.photo.file ? g.photo.url : null, admin: admin && this.sub(g, admin), status: out ? out.how : g.state.stale ? 'stale' : 'in', by: null, apart: !out && isApart(g.state),
       members: list.members.filter(([, keyId]) => !isOut(g.state, keyId)).map(([sub, keyId]) => ({ sub, invited: keyId !== mine && !isIn(g.state, keyId) })) };
@@ -632,13 +643,17 @@ export class Groups {
     unpack(place, async (part) => (await this.client.quiet('take', { file: place.file, part })).data).then((bytes) => {
       sizeOf(bytes);
       g.photo = { file: place.file, url: `data:image/jpeg;base64,${toB64(bytes).replace(/-/g, '+').replace(/_/g, '/')}` };
-      this.client.emit('seen');
+      this.client.emit('key', { with: g.id });
     }).catch(() => {});
   }
   async seen(id) { const g = this.all.get(id); if (g?.state?.list && !g.reading) await this.save(g, (note) => { delete note.unread; note.seen = Math.max(note.seen ?? 0, g.last); }); }
   async markUnread(id) { await this.save(await this.open(id), (note) => { note.unread = true; }); }
   isMuted(id) { return !!this.all.get(id)?.slip.data.mute; }
-  async mute(id, on) { await this.save(await this.open(id), (note) => { if (!!note.mute === on) return; if (on) Object.assign(note, { mute: true, downs: (note.downs ?? 0) + 1 }); else delete note.mute; }); }
+  async mute(id, on) {
+    const g = await this.open(id);
+    await this.save(g, (note) => { if (!!note.mute === on) return; if (on) Object.assign(note, { mute: true, downs: (note.downs ?? 0) + 1 }); else delete note.mute; });
+    if (on) await this.client.unhook(null, [], [g.room.bell]);
+  }
   // Only once one is out of it. Nothing of it stays here.
   async hide(id) {
     const g = await this.open(id);

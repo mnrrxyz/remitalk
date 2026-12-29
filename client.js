@@ -624,6 +624,14 @@ export class Client extends EventTarget {
     for (const m of opened) { box.messages.set(m.id, m); this.invitation(box, m); }
   }
   invitation(box, m) { if (m.content?.type === 'invite' && m.from === box.sub) this.groups.invited(box.sub, box.keyId, m); }
+  // Invitations that came to an app from before there were groups, which took them as read. Only once.
+  async lookBack() {
+    for (const box of [...this.boxes.values()].filter((b) => b.last)) await this.inTurn(box, async () => {
+      if (box.first === 1) return;
+      const { messages } = await this.quiet('read', { box: box.box, before: box.first, limit: 100 });
+      for (const m of messages) { const opened = await this.unlock(box, m); if (opened) this.invitation(box, opened); }
+    });
+  }
   goBack(box) {
     return this.inTurn(box, async () => {
       const { messages, more } = await this.quiet('read', { box: box.box, before: box.first, limit: PAGE });
@@ -897,11 +905,12 @@ export class Client extends EventTarget {
     else await this.store.delete('bells');
   }
   slots(bells, ear) { return Promise.all(bells.map(async (bell) => ({ bell, slot: await slotOf(ear, bell) }))); }
-  // Takes down bells: those of some devices, or of all of this person's.
-  async unhook(some, subs = [...this.people.keys()]) {
+  // Takes down bells: those of some devices, or of all of this person's. `codes`: of groups. Muted ones too, and those one left: a device that was
+  // closed all along may still have them.
+  async unhook(some, subs = [...this.people.keys()], codes = subs.length === this.people.size ? [...this.groups.all.values()].map((g) => g.room.bell) : []) {
     const [bells, ears] = [[], some ?? [...new Set([this.ear, ...Object.values(this.book.data.devices ?? {}).map((d) => d.ear)])]];
     for (const sub of subs) for (const [id, { publicKey }] of this.people.get(sub).person.keys) bells.push(await bellOf(await (await this.pair(sub, id, publicKey)).bell(this.account.keyId)));
-    if (subs.length === this.people.size) for (const { code } of this.groups.bells()) bells.push(await bellOf(code));
+    for (const code of codes) bells.push(await bellOf(code));
     const slots = (await Promise.all(ears.map((e) => this.slots(bells.sort(), e)))).flat();
     for (let i = 0; i < slots.length; i += 200) await this.quiet('unhook', { bells: slots.slice(i, i + 200) });
   }

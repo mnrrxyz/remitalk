@@ -7,7 +7,7 @@ import { brings, LARGEST, nameOf as fileName, pack } from './files.js';
 import { bare, shrink, sizeOf } from './photos.js';
 import { store } from './store.js';
 import { versionOf } from './version.js';
-import { isName, SEATS } from './seats.js';
+import { isName, looksSigned, SEATS } from './seats.js';
 import { canSqueeze, squeeze } from './video.js';
 import { canRecord, isWebm, record, soundOnly, spoken } from './voice.js';
 
@@ -181,7 +181,8 @@ const topBack = (chinese, english, to) => h('header', { className: 'bar back' },
 // A field as tall as what is written in it.
 const fit = (field) => { field.style.height = 'auto'; field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`; };
 const win = (...children) => h('section', { className: 'win' }, ...children);
-const nameOf = ({ profile, person }) => profile?.name ?? `~${person?.handle ?? '…'}`;
+// Anyone can call themselves anything. A name that looks like a handle would pass for someone else's: whoever has one is called by their own.
+const nameOf = ({ profile, person }) => (profile?.name && !looksSigned(profile.name) ? profile.name : `~${person?.handle ?? '…'}`);
 function face({ profile, person }, size = '') {
   const hue = profile?.hue ?? 0;
   if (!profile?.picture) return h('span', { className: `face ${size}`, hue, 'aria-hidden': 'true' }, (person?.handle ?? '?')[0].toUpperCase());
@@ -193,9 +194,17 @@ const isGroup = (id) => String(id ?? '').startsWith('g:');
 const isNote = (m) => m?.content?.type === 'note';
 const isMe = (sub) => sub === client.me.sub;
 const someoneCalled = (sub) => client.people.get(sub) ?? { person: { handle: sub } };
-const called = (sub, first) => (isMe(sub) ? (first ? 'You' : 'you') : nameOf(someoneCalled(sub)));
+// In a group, where names go without the handle, neither does a name that is also someone else's say who it is.
+const plainly = (name) => name.normalize('NFKC').replace(/[\s\p{DI}]/gu, '').toLowerCase();
+function called(sub, first) {
+  if (isMe(sub)) return first ? 'You' : 'you';
+  const [who, name] = [someoneCalled(sub), plainly(nameOf(someoneCalled(sub)))];
+  const others = [...client.people.values()].filter(({ person }) => person.sub !== sub && !person.gone);
+  return !name || [{ person: client.me, profile: client.me.profile }, ...others].some((one) => [nameOf(one), one.person.handle ?? ''].some((s) => plainly(s) === name)) ? handleOf(sub) : nameOf(who);
+}
+const handleOf = (sub) => `~${someoneCalled(sub).person.handle}`;
 const listed = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
-const calledAll = (subs, more = 0) => listed(more ? [...subs.slice(0, 2).map((s) => called(s)), `${subs.length - 2 + more} others`] : subs.map((s) => called(s)));
+const calledAll = (subs, more = 0, name = called) => listed(more ? [...subs.slice(0, 2).map((s) => name(s)), `${subs.length - 2 + more} others`] : subs.map((s) => name(s)));
 const howMany = (group) => `${group.members.length} member${group.members.length === 1 ? '' : 's'}`;
 // Without a photo, those of up to four of its people, without one's own.
 function groupFace({ photo, members }, size = '') {
@@ -209,10 +218,10 @@ const looks = (c, size) => (c.group ? groupFace(c.group, size) : face(c, size));
 const chatName = (c) => (c.group ? c.group.name : nameOf(c));
 const groupChip = (group) => h('span', { className: 'chip plain' }, group.name);
 // What happened in a group, as a line among the messages.
-function told({ content: { what, by, whom = [], more = 0, name } }) {
-  const who = called(by, true);
-  return { created: `${who} created the group`, added: `${who} added ${calledAll(whom)}`, removed: `${who} removed ${calledAll(whom)}`, left: `${who} left`, anew: `${who} started over`, joined: `${who} joined`,
-    named: `${who} named the group “${name}”`, photo: `${who} changed the photo`, admin: `${who} made ${calledAll(whom)} the admin` }[what] ?? '';
+function told({ content: { what, by, whom: subs = [], more = 0, name } }, as = called) {
+  const [who, whom] = [as(by, true), calledAll(subs, more, as)];
+  return { created: `${who} created the group`, added: `${who} added ${whom}`, removed: `${who} removed ${whom}`, left: `${who} left`, anew: `${who} started over`, joined: `${who} joined`,
+    named: `${who} named the group “${name}”`, photo: `${who} changed the photo`, admin: `${who} made ${whom} the admin` }[what] ?? '';
 }
 
 // Pictures come from RemiliaNET. If the app only asked for those of the people in the list of chats, RemiliaNET would learn who
@@ -221,7 +230,7 @@ const pictures = new Map();
 function bringPictures() {
   for (const address of client.pictures()) if (!pictures.has(address)) pictures.set(address, Object.assign(new Image(), { referrerPolicy: 'no-referrer', src: address }));
 }
-const chip = (who) => (who.profile ? h('span', { className: 'chip', hue: who.profile.hue }, who.profile.name) : h('span', { className: 'handle' }, `~${who.person?.handle ?? '…'}`));
+const chip = (who) => (who.profile ? h('span', { className: 'chip', hue: who.profile.hue }, nameOf(who)) : h('span', { className: 'handle' }, `~${who.person?.handle ?? '…'}`));
 // How someone is: blocked, invited, admin.
 const badge = (word, more = '') => h('span', { className: `state ${more}` }, word);
 const card = (who) => h('div', { className: 'card' }, face(who), h('span', {}, chip(who), who.profile && h('span', { className: 'handle' }, `~${who.profile.handle}`)));
@@ -713,7 +722,7 @@ const views = {
       const now = { ...group };
       const form = groupForm(now, group.members, true);
       form.ready = (ok) => { saveIt.disabled = !ok; };
-      saveIt.addEventListener('click', act(async () => { await client.editGroup(id, { name: form.name(), bio: form.bio(), photo: now.photo }); await refreshList(); up({ name: 'group', with: id }); }));
+      saveIt.addEventListener('click', act(async () => { await client.editGroup(id, { name: form.name(), bio: form.bio(), ...(now.photo !== group.photo && { photo: now.photo }) }); await refreshList(); up({ name: 'group', with: id }); }));
       fill(body, form.element);
       form.start(false);
     });
@@ -888,7 +897,7 @@ function aboutMember(group, { sub, invited }) {
   const then = (what) => async () => { await what(); await refreshList(); if (state.view.name === 'group') draw(); else inChat(group.id)?.load(); };
   const does = (text, run, look = '') => h('button', { type: 'button', className: `opt ${look}`, onclick: () => { close(); run(); } }, h('span', {}, text));
   const mine = isMe(group.admin) && group.status === 'in' && group.members.some((m) => m.sub === sub);
-  const close = open(card(who), h('div', { className: 'choices' }, does('Message', () => go({ name: 'chat', with: sub })), does('Profile', () => go({ name: 'profile', with: sub })),
+  const close = open(card(who), h('div', { className: 'choices' }, does('Message', act(async () => { if (!state.chats.some((c) => c.with === sub)) await client.find(who.person.handle); go({ name: 'chat', with: sub }); })), does('Profile', () => go({ name: 'profile', with: sub })),
     mine && !invited && does('Make admin', () => ask(`Make ${nameOf(who)} the admin?`, 'You won’t be the admin any more.', 'Make admin', then(() => client.handOver(group.id, sub)), '')),
     mine && does(invited ? 'Cancel invitation' : 'Remove from group', () => ask(invited ? `Cancel ${nameOf(who)}’s invitation?` : `Remove ${nameOf(who)}?`, invited ? '' : 'They’ll keep the messages they already have.', invited ? 'Cancel invitation' : 'Remove', then(() => client.takeOut(group.id, sub))), 'danger')));
 }
@@ -908,8 +917,8 @@ async function exportChats(subs) {
   const parts = [];
   for (const sub of subs) {
     if (isGroup(sub)) {
-      const group = await client.groupOf(sub);
-      parts.push(`${group.name}\n${(await client.everything(sub)).map((m) => `${new Date(m.when).toISOString()}  ${isNote(m) ? told(m) : `${called(m.from)}: ${gist(m)}`}`).join('\n')}`);
+      const [group, exact] = [await client.groupOf(sub), (one) => (isMe(one) ? 'you' : handleOf(one))];
+      parts.push(`${group.name}\n${(await client.everything(sub)).map((m) => `${new Date(m.when).toISOString()}  ${isNote(m) ? told(m, exact) : `${exact(m.from)}: ${gist(m)}`}`).join('\n')}`);
       continue;
     }
     const [who, all] = [await client.person(sub), await client.everything(sub)];
@@ -1343,7 +1352,7 @@ function chatView(sub) {
       const bubble = () => (thing ? h('div', { className: `bubble ${m.content.type}`, tabIndex: 0 }, again ? h('div', { className: 'unsent' }, thing.show(false), again) : thing.show(here.shy && !own), m.content.text && h('div', { className: 'words-of' }, linked(m.content.text)))
         : h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? linked(m.content.text) : gist(m)));
       const { to } = m.content ?? {};
-      if (many && !own && previous?.from !== m.from) parts.push(h('button', { type: 'button', className: 'author', onclick: () => aboutMember(here.group, here.group.members.find((x) => x.sub === m.from) ?? { sub: m.from }) }, face(someoneCalled(m.from)), h('b', { hue: someoneCalled(m.from).profile?.hue ?? 0 }, called(m.from)), h('span', { className: 'handle' }, `~${someoneCalled(m.from).person.handle}`)));
+      if (many && !own && previous?.from !== m.from) parts.push(h('button', { type: 'button', className: 'author', onclick: () => aboutMember(here.group, here.group.members.find((x) => x.sub === m.from) ?? { sub: m.from }) }, face(someoneCalled(m.from)), h('b', { hue: someoneCalled(m.from).profile?.hue ?? 0 }, called(m.from)), called(m.from) !== handleOf(m.from) && h('span', { className: 'handle' }, handleOf(m.from))));
       if (to) parts.push(quote(quoted(to), () => show(to), own ? 'mine' : ''));
       parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, 'data-id': m.id, hue: own ? here.hue : undefined },
         m.deleted ? h('div', { className: 'bubble gone' }, gist(m))
@@ -1603,12 +1612,13 @@ function chatView(sub) {
     here.group = group;
     here.hue ??= client.me.profile?.hue ?? 230;
     here.newFrom ??= past.newFrom;
-    const invited = group.status === 'invited';
+    const [invited, can] = [group.status === 'invited', group.status === 'in' && client.me.status === 'in'];
     if (invited) head.replaceChildren(title('邀请', 'Invitation')); else head.replaceChildren(groupFace(group, 'small'), h('span', {}, groupChip(group), h('span', { className: 'handle' }, orConnecting(howMany(group)))));
     fill(shut, invited ? h('span', { className: 'two-buttons' }, button('Decline', () => askDecline(group), { className: 'btn danger' }), button('Join', act(async () => { await client.joinGroup(sub); await load(); refreshList(); })))
-      : group.status === 'left' ? 'You left this group' : group.status === 'removed' ? 'You’re not in this group any more' : group.status === 'stale' ? 'This group changed while you were away. Ask to be invited again.' : null);
-    [foot.hidden, shut.hidden] = [group.status !== 'in', group.status === 'in'];
-    await update(false, past);
+      : group.status === 'left' ? 'You left this group' : group.status === 'removed' ? 'You’re not in this group any more' : group.status === 'stale' ? 'This group changed while you were away. Ask to be invited again.' : client.me.status !== 'in' ? 'You can’t send messages any more' : null);
+    [foot.hidden, shut.hidden] = [!can, can];
+    await update(here.loaded, past);      // whoever is reading further up stays there
+    here.loaded = true;
     if (!invited) seen();
   }
   // Whether they poked me. It is not waited for: the line shows up when RemiliaNET answers.
@@ -1652,7 +1662,7 @@ client.addEventListener('message', async ({ detail }) => {
   await chat.heard(detail.message);
 });
 client.addEventListener('seen', refreshList);
-client.addEventListener('key', ({ detail }) => { inChat(detail.with)?.load(); refreshList(); });
+client.addEventListener('key', ({ detail }) => { inChat(detail.with)?.load(); if (state.view.name === 'group' && state.view.with === detail.with) draw(); refreshList(); });
 client.addEventListener('request', () => { if (state.view.name === 'requests') draw(); });
 client.addEventListener('status', () => show());
 client.addEventListener('line', async ({ detail }) => {
@@ -1697,6 +1707,7 @@ for (const type of ['click', 'change', 'cancel', 'pointerdown']) addEventListene
 const isCalm = () => {
   const [chat, talk] = [inChat(state.view.with), root.querySelector('#talk')];
   if (talk && talk.scrollHeight - talk.scrollTop - talk.clientHeight > 240) return false;      // reading further up: that place would be lost
+  if (['pick', 'newgroup', 'editgroup'].includes(state.view.name)) return false;
   return root.classList.contains('two') && !document.querySelector('dialog, .menu') && !choosing && !chat?.voice && !chat?.thing && !finder.typed.value && (speaking?.paused ?? true)
     && ![...state.waiting.values()].some((all) => all.length) && Date.now() - touched > (document.hidden || touched < came ? 1 : 5) * 60_000;
 };

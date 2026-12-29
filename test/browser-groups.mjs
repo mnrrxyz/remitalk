@@ -66,8 +66,13 @@ await tell(async () => {
   await fulano.sees('Start the name with');
   assert.ok(await fulano.js(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Create').disabled`));
   await name(fulano, 'thursday films');
+  // With a photo. It is really drawn: the page only lets in what its policy says.
+  const drawn = (p, where) => p.until(`document.querySelector('${where}')?.naturalWidth === 320`, `the photo in ${where}`);
+  await fulano.js(`(async () => { const c = Object.assign(document.createElement('canvas'), { width: 64, height: 64 }); const pen = c.getContext('2d'); pen.fillStyle = '#285aff'; pen.fillRect(0, 0, 64, 64); const files = new DataTransfer(); files.items.add(new File([await new Promise((ok) => c.toBlob(ok, 'image/jpeg'))], 'a.jpg', { type: 'image/jpeg' })); const i = document.querySelector('.form input[type=file]'); i.files = files.files; i.dispatchEvent(new Event('change')); })()`);
+  await drawn(fulano, '.form .photo img');
   await fulano.shot('71-name');
   await fulano.tap('Create');
+  await drawn(fulano, '.bar .who img.face');
   await shows(fulano, 'You created the group');
   await shows(fulano, 'You added Mengana and Zutano');
   assert.ok(await fulano.js(`(() => { const n = document.querySelector('.bar .who .chip'); return n.scrollHeight <= n.clientHeight && n.clientHeight >= 20; })()`), 'the letters that go down are not cut in the bar');
@@ -75,6 +80,7 @@ await tell(async () => {
 
   await row(mengana, 'thursday films');
   await shows(mengana, 'Fulano added you and Zutano');
+  await drawn(mengana, '.bar .who img.face');      // without going out and in again
   await zutano.line('Message requests', '1');
   await zutano.sees('~fulano added you');
   await row(zutano, 'thursday films');
