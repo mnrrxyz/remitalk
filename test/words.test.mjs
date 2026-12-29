@@ -34,6 +34,9 @@ test('an address keeps its own signs, and can be inside', () => all([
   ['_see https://x.com/a_b_', '<u>see <a>https://x.com/a_b</a></u>'],
   ['https://x.com/a_', '<a>https://x.com/a_</a>'],
   ['*www.x.com*.', '<i><a>www.x.com</a></i>.'],
+  ['_x_ https://x.com/a_', '<u>x</u> <a>https://x.com/a</a>_'],
+  ['_x\nhttps://x.com/a_', '_x\n<a>https://x.com/a_</a>'],
+  ['(https://x.com/a(b)))...', '(<a>https://x.com/a(b)</a>))...'],
   ['`https://x.com`', '<code>https://x.com</code>'],
   ['look (https://remilia.net/a_(b)), www.miladymaker.net. not javascript:alert(1)', 'look (<a>https://remilia.net/a_(b)</a>), <a>www.miladymaker.net</a>. not javascript:alert(1)'],
 ]));
@@ -55,9 +58,11 @@ test('the words alone', () => {
   assert.equal(plainOf('**hey** *you*, `x` _y_ https://x.com/a_b'), 'hey you, x y https://x.com/a_b');
 });
 test('nobody hangs an app with a message full of signs', () => {
-  for (const bit of ['*a ', '**a ', '_a ', '*', '_', '`', '`a', '*a _b **c ', '***a ', 'www.', '*a* ', '_https://x.com/_ ', '*(', '_a* ']) {
-    const began = performance.now();
-    partsOf(bit.repeat(Math.ceil(50_000 / bit.length)));
-    assert.ok(performance.now() - began < 1500, `${bit}: ${Math.round(performance.now() - began)} ms`);
+  for (const bit of ['*a ', '**a ', '_a ', '*', '_', '`', '`a', '*a _b **c ', '***a ', 'www.', '*a* ', '_https://x.com/_ ', '*(', '**(', '_( ', '*( **) _', '(* *', '*a (', '_a* ', '**a* ', '***', 'https://x.com/ ', '`a` ', 'a\n']) {
+    // Far more than a message can hold: if it read the same thing again and again, it would take many seconds.
+    for (const text of [bit.repeat(Math.ceil(200_000 / bit.length)), `https://x.com/${bit.trim().repeat(Math.ceil(200_000 / bit.length))}`, `https://x.com/${')'.repeat(100_000)}`]) {
+      const took = Math.min(...[1, 2].map(() => { const began = performance.now(); partsOf(text); return performance.now() - began; }));
+      assert.ok(took < 2000, `${bit}: ${Math.round(took)} ms`);
+    }
   }
 });

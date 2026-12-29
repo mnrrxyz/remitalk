@@ -1240,8 +1240,31 @@ function chatView(sub) {
   const mic = tool('Record a voice message', 'mic', (e) => { if (e.detail) return; listen(); if (here.voice) here.voice.held = false; }, 'M12 3.5a2.8 2.8 0 0 0-2.8 2.8v5.4a2.8 2.8 0 0 0 5.6 0V6.3A2.8 2.8 0 0 0 12 3.5', 'M5.8 11.5a6.2 6.2 0 0 0 12.4 0', 'M12 17.7v3');
   const bin = tool('Discard', 'danger', () => hush(), 'M4.5 7h15', 'M9 7V4.5h6V7', 'M6.5 7l.9 12.5h9.2L17.5 7');
   const [lasts, waves] = [h('b', {}, '0:00'), h('canvas')];
+  // How it will look, while it is written. A field only has one kind of letter, so what is seen is behind it, letter under letter, with the signs in
+  // grey, and the field keeps the cursor. Only if there is something to show: otherwise the field is just a field.
+  const [ink, ghost] = [h('div'), h('div', { className: 'field ghost', 'aria-hidden': 'true', hidden: true })];
+  ghost.append(ink);
+  const inked = (parts) => parts.map((one) => (typeof one === 'string' ? one : one.sign ? [h('s', {}, one.sign), h(one.as, {}, inked(one.of)), h('s', {}, one.sign)] : one.of));
+  function showInk() {
+    const parts = partsOf(input.value);
+    const some = parts.some((one) => one.sign);
+    ghost.hidden = !some;
+    input.classList.toggle('inked', some);
+    if (!some) return;
+    // In some types bold is wider, and then what comes after would not be where the cursor is.
+    if (!ghost.style.getPropertyValue('--b')) for (const as of ['b', 'i']) {
+      const [one, other] = [h('span', {}, 'n'.repeat(20)), h('span', {}, h(as, {}, 'n'.repeat(20)))];
+      fill(ink, h('div', {}, one), h('div', {}, other));
+      ghost.style.setProperty(`--${as}`, `${(one.getBoundingClientRect().width - other.getBoundingClientRect().width) / 20}px`);
+    }
+    fill(ink, ...inked(parts).flat(Infinity), '\u200b');      // so that an empty last line is there too
+    ghost.style.paddingRight = `${10 + Math.max(0, input.offsetWidth - input.clientWidth - 3)}px`;      // what a scroll bar takes
+    follow();
+  }
+  const follow = () => { ink.style.transform = `translateY(${-input.scrollTop}px)`; };
+  input.addEventListener('scroll', follow, { passive: true });
   const heardNow = h('div', { className: 'recording away', role: 'status' }, h('i'), lasts, waves, h('span', {}, '‹ Slide to cancel'));
-  const foot = h('div', { className: 'foot' }, answering, attached, h('div', { className: 'write' }, h('div', { className: 'slot' }, clip, bin, chosen), h('div', { className: 'paper-line' }, input, heardNow), h('div', { className: 'slot fold' }, camera, taken), h('div', { className: 'slot' }, mic, sendIt)));
+  const foot = h('div', { className: 'foot' }, answering, attached, h('div', { className: 'write' }, h('div', { className: 'slot' }, clip, bin, chosen), h('div', { className: 'paper-line' }, ghost, input, heardNow), h('div', { className: 'slot fold' }, camera, taken), h('div', { className: 'slot' }, mic, sendIt)));
   foot.addEventListener('transitionend', (e) => { if (e.propertyName === 'width') grow(); });      // the words may fit in fewer lines now
   const shut = h('p', { className: 'shut', hidden: true });
   const below = h('i', { className: 'num', hidden: true });
@@ -1563,7 +1586,7 @@ function chatView(sub) {
   input.addEventListener('paste', (e) => { const file = thingIn(e.clipboardData); if (file) { e.preventDefault(); attach(file); } });
   let keeping;
   const keep = () => { client.keepDraft(sub, { text: input.value.trim() && input.value, to: here.to?.id }); clearTimeout(keeping); keeping = setTimeout(() => client.saveDrafts().catch(() => {}), 200); };
-  const grow = () => { fit(input); bar(); };
+  const grow = () => { fit(input); showInk(); bar(); };
   input.addEventListener('input', () => { grow(); keep(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && here.to) { e.preventDefault(); answer(null); }

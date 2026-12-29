@@ -416,6 +416,29 @@ await tell(async () => {
   await fulano.until(`document.querySelectorAll('.bubble a').length === 2`, 'two addresses');
   assert.deepEqual(await fulano.js(`[...document.querySelectorAll('.bubble a')].map((a) => [a.textContent, a.href, a.target, a.rel])`), [['https://remilia.net/a_(b)', 'https://remilia.net/a_(b)', '_blank', 'noopener noreferrer'], ['www.miladymaker.net', 'https://www.miladymaker.net/', '_blank', 'noopener noreferrer']]);
   assert.equal((await fulano.said()).at(-1), '< look (https://remilia.net/a_(b)), www.miladymaker.net. not javascript:alert(1) nor remilia.net <a href="x">x</a>');
+  // While it is written it is seen already, with its signs, and letter under letter.
+  const typed = (words) => lost.js(`(() => { const f = document.querySelector('.write textarea'); f.focus(); f.value = ${JSON.stringify(words)}; f.dispatchEvent(new Event('input')); })()`);
+  const inkOf = () => lost.js(`(() => { const u = document.querySelector('.ghost'); const f = document.querySelector('.write textarea'); return [u.hidden, f.classList.contains('inked'), getComputedStyle(f).webkitTextFillColor === 'rgba(0, 0, 0, 0)', u.firstChild.textContent.replace('\u200b', '')]; })()`);
+  await typed('nothing special, a_file_name');
+  assert.deepEqual((await inkOf()).slice(0, 3), [true, false, false]);
+  for (const words of ['**bold** *it* _un_ `co_de` x', '**one two three four five six seven eight nine ten** and *some more of it, on several lines* `with code`', '**a**\n\n', '***both*** ' + 'word '.repeat(80)]) {
+    await typed(words);
+    assert.deepEqual(await inkOf(), [false, true, true, words]);
+    // Each letter is where it would be without any style, which is where the field has it.
+    const [far, letters] = await lost.js(`(() => { const ink = document.querySelector('.ghost').firstChild; const places = () => { const all = []; const walk = document.createTreeWalker(ink, NodeFilter.SHOW_TEXT); for (let t; t = walk.nextNode();) for (let i = 0; i < t.length; i++) { const r = document.createRange(); r.setStart(t, i); r.setEnd(t, i + 1); const b = r.getBoundingClientRect(); all.push([b.x, b.y + b.height / 2]); } return all; };
+      const styled = places(); const kept = ink.innerHTML; ink.textContent = ink.textContent; const bare = places(); ink.innerHTML = kept; return [Math.max(...styled.map(([x, y], i) => Math.max(Math.abs(x - bare[i][0]), Math.abs(y - bare[i][1])))), styled.length]; })()`);
+    assert.ok(letters === words.length + 1 && far < 1, `${words}: ${far} px`);
+    // And as many lines as the field itself.
+    assert.ok(await lost.js(`(() => { const f = document.querySelector('.write textarea'); return Math.abs(document.querySelector('.ghost').firstChild.offsetHeight + 16 - f.scrollHeight) <= 1; })()`), `the same lines as the field: ${words}`);
+  }
+  await lost.call('Emulation.setFocusEmulationEnabled', { enabled: true });      // a window behind another does not say that something moved
+  await lost.js(`document.querySelector('.write textarea').scrollTop = 1e6`);
+  await lost.until(`(() => { const f = document.querySelector('.write textarea'); return f.scrollTop > 0 && document.querySelector('.ghost').firstChild.style.transform === 'translateY(' + -f.scrollTop + 'px)'; })()`, 'what is behind goes with the field');
+  await lost.call('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await typed('**bold** *italic* _under_ `npm_run` and a_file');
+  await lost.shot('19-writing');
+  await typed('');
+  assert.equal((await inkOf())[0], true);
   // Bold and the others: made of elements, and without the signs in the list and in an answer.
   await lost.say('**bold** *italic* _under_ `npm_run *x*` and a_file_name <b>no</b>');
   await fulano.until(`document.querySelectorAll('#talk .bubble code').length === 1`, 'the code');
@@ -514,7 +537,9 @@ await tell(async () => {
   const spot = (name) => fulano.js(`(() => { const r = [...document.querySelectorAll('.row')].find((r) => r.textContent.includes('${name}')).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, height: r.height, top: r.y }; })()`);
   const menu = () => fulano.js(`[...document.querySelectorAll('.menu button')].map((b) => b.textContent)`);
   const quiet = await spot('Mengana');
-  await fulano.call('Emulation.setFocusEmulationEnabled', { enabled: true });      // another Chrome that comes to the front would close the menu
+  await fulano.call('Emulation.setFocusEmulationEnabled', { enabled: true });
+  // This step fails now and then, and it is not known why. If it does, it says what may have closed the menu.
+  await fulano.js(`(() => { window.shutBy = []; for (const type of ['resize', 'blur', 'popstate', 'wheel', 'pointerdown', 'keydown']) addEventListener(type, () => shutBy.push(type), true); })()`);
   await fulano.touch('touchStart', { x: quiet.x, y: quiet.y });
   await fulano.until(`!!document.querySelector('.menu')`, 'the menu');
   await fulano.touch('touchEnd');
@@ -525,7 +550,7 @@ await tell(async () => {
   await fulano.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   const selectable = await fulano.js(`(() => { const all = [...document.querySelectorAll('body *')].filter((e) => e.offsetParent && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())); return [matchMedia('(pointer: coarse)').matches, all.filter((e) => getComputedStyle(e).webkitUserSelect !== 'none').map((e) => e.textContent), getComputedStyle(document.querySelector('.field')).webkitUserSelect, document.querySelector('.menu button').dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }))]; })()`);
   await fulano.call('Emulation.setTouchEmulationEnabled', { enabled: false });
-  assert.deepEqual(selectable, [true, [], 'text', false]);
+  assert.deepEqual(selectable, [true, [], 'text', false], `the text under the finger could be selected. Before that: ${await fulano.js('shutBy.join()')}. ${JSON.stringify(selectable)}`);
   await fulano.tap('Mark as unread');
   await fulano.call('Emulation.setFocusEmulationEnabled', { enabled: false });
   await fulano.until(`document.querySelector('.row.unread .num')?.getAttribute('aria-label') === 'Unread'`, 'the mark');

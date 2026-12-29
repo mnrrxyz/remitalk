@@ -142,8 +142,8 @@ database. Until that person starts over, they could also pass for any of that pe
   beginning goes apart, locked like a photo, so that the message is no larger than one with words. The video only comes when it is tapped.
 - Each of them is locked with a key of its own, which goes inside the message with a hash of what it opens to, so not even whoever sent it
   can put something else in its place. Deleting the message deletes it from the server ([files.js](files.js)).
-- `**bold**`, `*italic*`, `_underline_` and `` `code` `` are shown as such, and so are the addresses in a text ([words.js](words.js)). What travels
-  is what was typed, and each app makes elements of it, never HTML.
+- `**bold**`, `*italic*`, `_underline_` and `` `code` `` are shown as such, and so are the addresses in a text ([words.js](words.js)). It is seen while it
+  is written, with the signs in grey. What travels is what was typed, and each app makes elements of it, never HTML.
 - A file is never opened in the app: it is only kept, under a name with nothing in it that cannot be seen or that turns the letters around.
 - What a person blocked or muted, how far they read, what their devices are and the last day each was used goes in locked notes to their
   own devices. Two devices can write at once without losing anything. It is the day and not the hour, written once a day.
