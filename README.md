@@ -14,7 +14,7 @@ RemiTalk is an unofficial trial. It is not made, run or endorsed by Remilia Corp
 - **Stage 2, done.** The server on Cloudflare, RemiliaNET's own login, and a notice when a message arrives. By
   invitation, for a handful of people.
 - **This tree.** The server does not keep who talks to whom, or when. A login shows that its keys are one's own, and a message
-  cannot be rewritten or passed off as someone else's.
+  cannot be rewritten or passed off as someone else's. Groups of up to 30 people, held to the same rule.
 
 ## The rule
 
@@ -24,9 +24,10 @@ held to that before anything else. [test/rule.test.mjs](test/rule.test.mjs) chec
 
 - The server receives messages already locked, and never the keys. The test has people write marked words, then searches
   for them, plain and encoded, in the database file, in every byte that crossed the network and in whatever was printed.
-- The server is not told whose the messages are. It keeps them in boxes, at addresses only the two people can work out, with
+- The server is not told whose the messages are. It keeps them in boxes, at addresses only the people in each chat know, with
   no names and no times. The test hands an accuser the whole database and everything each line to the server carried, and has
-  it try to say who talked to whom, and when. Eight more tests put a mistake back, and check that the accuser notices.
+  it try to say who talked to whom, and when. Eight more tests put a mistake back, and check that the accuser notices. It does the
+  same with a group: who is in it, who made it, who came in or left, and when.
 - The server cannot pass its own key for someone else's. Each browser checks people's keys against RemiliaNET's
   signature, with public keys asked from RemiliaNET itself ([proof.js](proof.js)). It remembers the keys it has checked,
   and does not go back to one that was replaced ([client.js](client.js)).
@@ -38,7 +39,8 @@ held to that before anything else. [test/rule.test.mjs](test/rule.test.mjs) chec
   ([vault.js](vault.js)).
 
 **What the server keeps.** Who is here, with their public RemiliaNET profile and their last login; how many devices each has; and boxes, by how
-many messages each holds and their size in steps of 512 bytes. Photos, voices and files, in locked parts of 96 KB, with nothing that says who sent
+many messages each holds and their size in steps of 512 bytes. How many devices each bell rings, and not whose. Photos,
+voices and files, in locked parts of 96 KB, with nothing that says who sent
 them, when, or with which message they go. What a notice says is locked for the phone that gets it, and always of the same size, so Apple and
 Google learn only that something arrived.
 
@@ -56,6 +58,18 @@ Google learn only that something arrived.
 - While a photo, a voice or a file goes or comes, the server can tell that it is not words, because of what it weighs, and on which of its
   nameless lines. With
   words it cannot tell a message from a reaction.
+- A copy of the database shows which boxes are of groups, because their messages are larger, and which of those messages changed the
+  group, because nobody can erase them. A group's bell leads to more devices, which gives an idea of how many people there are. It does
+  not show whose groups they are, nor which bell goes with which box.
+- If the server was changed to find out who talks to whom, groups give away a little more than chats of two: only the people in a
+  group listen to its box, so it would show even while nobody writes.
+- Whoever left a group, or was taken out, reads nothing that is written later. With an app that was changed they could still see that there is
+  activity, who comes in and who leaves, and the group's name and photo. They could also leave rubbish there and make phones ring. A new
+  group with everyone else puts an end to it.
+- Anyone in a group, with an app that was changed, can fill it with rubbish or spoil its notices, and nobody can tell who it was. They cannot
+  write as someone else, or change who is in it.
+- A server that was changed could keep from someone that another person was taken out. What they wrote until they found out could be read by
+  whoever left.
 - "~x has poked you" in a chat comes from your notifications on RemiliaNET. The app asks for all of them, keeps only the pokes of
   people here, on the device, and tells RemiTalk's server nothing. While a chat is in sight it asks every half minute, the same
   whichever chat it is.
@@ -68,14 +82,16 @@ Google learn only that something arrived.
 - RemiliaNET is asked about a handle the first time you write to its owner, so it can know who you looked up. The app asks for
   everyone's picture, so that pictures do not say who you talk to.
 - Cloudflare lets the owner of the account take the database back to any moment of the last 30 days. Whatever is deleted takes
-  that long to go. Comparing one moment with another would show when each box was used, though not, by itself, whose it is.
+  that long to go. Comparing one moment with another would show when each box was used, though not, by itself, whose it is. When a
+  group is made, the boxes its invitations go through grow at the same time.
 - The server can hold messages back, damage them, or change the order in which one person's arrived. The next one then shows that
   one is missing. If it does it to the last ones, nobody can tell until another arrives.
 - The person you talk to can say that they had not seen your last answers when they wrote. Their message then goes above those
   answers, but not above one of their own.
 
 **What is not claimed.** The cryptography has not been reviewed by anyone outside the project. Whoever gets a person's
-account key can read all of that person's messages, old ones included, if they also have a device let in or a copy of the
+account key can read all of that person's messages, old ones included, and those of their groups since they came
+in, if they also have a device let in or a copy of the
 database. Until that person starts over, they could also pass for any of that person's contacts in front of them.
 
 ## Architecture
@@ -86,6 +102,16 @@ database. Until that person starts over, they could also pass for any of that pe
 - Messages are not signed. The reader knows who wrote, and cannot prove it to anyone else, since the reader could have
   locked the same message. Inside each one goes a mark that only its writer can make and check, so nobody can leave a message
   in your name on your own devices.
+- A group has no key of its own. Each message is locked with a key that is used once, and that key goes with it in up to 30 copies, one
+  for each person, locked with the secret they already share with whoever wrote. To take someone out is to stop making their copy. The
+  empty places are filled with noise, so the size does not say how many people there are ([seats.js](seats.js)).
+- Each group has one admin, who brings people in and takes them out, and can give the place to someone else. The admin signs each change of the
+  list of people, with a key made for that group. Everyone reads the same changes in the same order, and the server lets nobody erase them.
+- An invitation goes as a hidden message in the chat of two. From a friend on RemiliaNET, one is in; from anyone else, one has to accept
+  ([groups.js](groups.js)). Whoever comes in reads from there on, and not what was said before.
+- In a group nobody sees what someone they blocked writes there, and the others do. Everyone can delete only what they wrote.
+- A group holds 30 people, and one can be in 40 groups. Chats of two go first: if there is no room to listen to everything, it is
+  groups that wait.
 - An answer carries the name of the message it answers, and not what that one said. Each app shows what it has, so nobody can be
   quoted saying something they did not say.
 - The name of a message is a hash of what it says. Whatever its writer puts in its place later only deletes it.
@@ -118,7 +144,7 @@ database. Until that person starts over, they could also pass for any of that pe
 - A file is never opened in the app: it is only kept, under a name with nothing in it that cannot be seen or that turns the letters around.
 - What a person blocked or muted, how far they read, what their devices are and the last day each was used goes in locked notes to their
   own devices. Two devices can write at once without losing anything. It is the day and not the hour, written once a day.
-- A push address is kept locked, with a code that only the two people can work out. Whoever writes sends the code along; the
+- A push address is kept locked, with a code that only the people in that chat have. Whoever writes sends the code along; the
   server opens the address, rings, and forgets it ([bells.js](bells.js)).
 - A notice says who wrote and how many messages are unread. The server only says which bell rang and how many times, locked for that phone
   (RFC 8291, [server/push.js](server/push.js)); whose bell it is, only the phone knows ([sw.js](sw.js)). The first message rings at once. If
@@ -149,9 +175,9 @@ node test/browser.mjs
 node test/browser-groups.mjs
 ```
 
-The second walks two people through the app in a separate Chrome, with a temporary profile and virtual passkeys, and
-ends with `no errors in the console`. Neither touches RemiliaNET. With `TALK=ws://localhost:8787` it uses the server that
-`wrangler dev` runs there.
+The second walks people through the app in a separate Chrome, with a temporary profile and virtual passkeys, and
+ends with `no errors in the console`. The third does the same with four people in a group. None of them touches RemiliaNET. With
+`TALK=ws://localhost:8787` they use the server that `wrangler dev` runs there.
 
 `node tools/serve.mjs` runs RemiTalk on this computer with made-up people. Open `http://fulano.localhost:3000`, who lets
 people in, and `http://mengana.localhost:3000`.
@@ -165,6 +191,7 @@ people in, and `http://mengana.localhost:3000`.
 | `line.js`, `permits.js` | A connection to the server, and how to use one without a name |
 | `proof.js`, `keys.js`, `vault.js`, `bytes.js` | Whose key it is, messages, the vault |
 | `order.js`, `bells.js`, `sw.js` | The order and time of messages, notices, and how they are shown |
+| `groups.js`, `seats.js` | Groups: which ones there are and who is in them, and how a message is locked for several people |
 | `files.js` | How photos, voices and files are locked |
 | `video.js` | How a video is made smaller |
 | `photos.js`, `voice.js` | What is taken off a photo or a recording, and how a voice is recorded |
