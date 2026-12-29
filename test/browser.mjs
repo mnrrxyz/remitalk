@@ -6,7 +6,7 @@ import { events, noErrors, person, PORT, send, step, tell, wait } from './chrome
 
 await tell(async () => {
   const [fulano, mengana] = await Promise.all([person('fulano'), person('mengana')]);
-  assert.deepEqual(await mengana.js(`(async () => { await document.fonts.load('15px Remilia-Mincho'); const b = document.querySelector('.remilia-login'); const m = b.querySelector('img'); const s = getComputedStyle(b);
+  assert.deepEqual(await mengana.js(`(async () => { await document.fonts.load('15px Remilia-Mincho'); const b = document.querySelector('.remilia-login'); const m = b.querySelector('img'); await m.decode(); const s = getComputedStyle(b);
     return [b.textContent, m.naturalWidth > 0, m.offsetWidth >= 20, document.fonts.check('15px Remilia-Mincho'), s.fontFamily.includes('Remilia-Mincho'), b.offsetHeight, b.offsetWidth <= 320, s.borderRadius]; })()`),
   ['Log in with RemiliaNET', true, true, true, true, 40, true, '8px']);
   await mengana.shot('1-login');
@@ -416,6 +416,13 @@ await tell(async () => {
   await fulano.until(`document.querySelectorAll('.bubble a').length === 2`, 'two addresses');
   assert.deepEqual(await fulano.js(`[...document.querySelectorAll('.bubble a')].map((a) => [a.textContent, a.href, a.target, a.rel])`), [['https://remilia.net/a_(b)', 'https://remilia.net/a_(b)', '_blank', 'noopener noreferrer'], ['www.miladymaker.net', 'https://www.miladymaker.net/', '_blank', 'noopener noreferrer']]);
   assert.equal((await fulano.said()).at(-1), '< look (https://remilia.net/a_(b)), www.miladymaker.net. not javascript:alert(1) nor remilia.net <a href="x">x</a>');
+  // Bold and the others: made of elements, and without the signs in the list and in an answer.
+  await lost.say('**bold** *italic* _under_ `npm_run *x*` and a_file_name <b>no</b>');
+  await fulano.until(`document.querySelectorAll('#talk .bubble code').length === 1`, 'the code');
+  assert.deepEqual(await fulano.js(`[...[...document.querySelectorAll('#talk .bubble')].at(-1).children].map((e) => [e.localName, e.textContent])`), [['b', 'bold'], ['i', 'italic'], ['u', 'under'], ['code', 'npm_run *x*']]);
+  assert.equal((await fulano.said()).at(-1), '< bold italic under npm_run *x* and a_file_name <b>no</b>');
+  assert.deepEqual(await fulano.js(`(() => { const [b, i, u, c] = ['b', 'i', 'u', 'code'].map((q) => getComputedStyle([...document.querySelectorAll('#talk .bubble')].at(-1).querySelector(q))); return [+b.fontWeight >= 600, i.fontStyle, u.textDecorationLine, c.backgroundColor !== 'rgba(0, 0, 0, 0)']; })()`), [true, 'italic', 'underline', true]);
+  await fulano.shot('19-words');
   await fulano.sees('Today');
   step('addresses in a message can be tapped, and nothing else');
 
@@ -507,6 +514,7 @@ await tell(async () => {
   const spot = (name) => fulano.js(`(() => { const r = [...document.querySelectorAll('.row')].find((r) => r.textContent.includes('${name}')).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, height: r.height, top: r.y }; })()`);
   const menu = () => fulano.js(`[...document.querySelectorAll('.menu button')].map((b) => b.textContent)`);
   const quiet = await spot('Mengana');
+  await fulano.call('Emulation.setFocusEmulationEnabled', { enabled: true });      // another Chrome that comes to the front would close the menu
   await fulano.touch('touchStart', { x: quiet.x, y: quiet.y });
   await fulano.until(`!!document.querySelector('.menu')`, 'the menu');
   await fulano.touch('touchEnd');
@@ -519,6 +527,7 @@ await tell(async () => {
   await fulano.call('Emulation.setTouchEmulationEnabled', { enabled: false });
   assert.deepEqual(selectable, [true, [], 'text', false]);
   await fulano.tap('Mark as unread');
+  await fulano.call('Emulation.setFocusEmulationEnabled', { enabled: false });
   await fulano.until(`document.querySelector('.row.unread .num')?.getAttribute('aria-label') === 'Unread'`, 'the mark');
   const right = async () => { await fulano.until(`!document.querySelector('.over-all')`, 'the one before to go'); const at = await spot('Mengana'); await fulano.mouse('mousePressed', at, 'right'); await fulano.mouse('mouseReleased', at, 'right'); await fulano.until(`!!document.querySelector('.menu')`, 'the menu'); };
   await right();

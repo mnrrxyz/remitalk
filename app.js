@@ -10,6 +10,7 @@ import { versionOf } from './version.js';
 import { isName, looksSigned, SEATS } from './seats.js';
 import { canSqueeze, squeeze } from './video.js';
 import { canRecord, isWebm, record, soundOnly, spoken } from './voice.js';
+import { partsOf, plainOf } from './words.js';
 
 const agent = navigator.userAgent;
 const isApplePhone = /iPhone|iPad|iPod/.test(agent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -295,23 +296,10 @@ function when(at) {
   const days = daysAgo(at);
   return days < 1 ? clock(at) : days === 1 ? 'Yesterday' : days < 7 ? written(at, { weekday: 'short' }) : written(at, { month: 'numeric', day: 'numeric' });
 }
-const gist = (m) => (m.deleted ? 'Message deleted' : m.content.type === 'text' ? m.content.text : m.content.type === 'photo' ? `📷 ${m.content.text || 'Photo'}` : m.content.type === 'video' ? `🎥 ${m.content.text || 'Video'}` : m.content.type === 'voice' ? `🎤 ${spoken(m.content.seconds)}` : m.content.type === 'file' ? `📎 ${m.content.name}` : 'Update RemiTalk to see this message');
+const gist = (m, words = plainOf) => (m.deleted ? 'Message deleted' : m.content.type === 'text' ? words(m.content.text) : m.content.type === 'photo' ? `📷 ${words(m.content.text ?? '') || 'Photo'}` : m.content.type === 'video' ? `🎥 ${words(m.content.text ?? '') || 'Video'}` : m.content.type === 'voice' ? `🎤 ${spoken(m.content.seconds)}` : m.content.type === 'file' ? `📎 ${m.content.name}` : 'Update RemiTalk to see this message');
 
-// The addresses in a text can be tapped. Only what is one beyond doubt, and never as HTML.
-function linked(text) {
-  const parts = [];
-  let from = 0;
-  for (const { 0: found, index } of text.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"]+/gi)) {
-    let address = found;
-    // What closes the sentence is not part of it: a full stop, or a bracket that was opened before.
-    while (/[.,;:!?'’”)\]}…]$/.test(address) && !(address.endsWith(')') && address.split('(').length >= address.split(')').length)) address = address.slice(0, -1);
-    let url;
-    try { url = new URL(/^www\./i.test(address) ? `https://${address}` : address); } catch { continue; }
-    parts.push(text.slice(from, index), h('a', { href: url.href, target: '_blank', rel: 'noopener noreferrer' }, address));
-    from = index + address.length;
-  }
-  return [...parts, text.slice(from)].filter(Boolean);
-}
+// A text as it is read: see words.js. Always as elements, never as HTML.
+const worded = (text) => { const made = (parts) => parts.map((one) => (typeof one === 'string' ? one : h(one.as, one.as === 'a' ? { href: one.to, target: '_blank', rel: 'noopener noreferrer' } : {}, made(one.of)))); return made(partsOf(text)); };
 
 // --- getting in. One window, after the one RemiliaNET logs people in with: the bar says where one is, the title what it is about. One blue button on
 // each screen, for what there is to do; a silver one for the other way; and small, whatever leads out.
@@ -932,11 +920,11 @@ async function exportChats(subs) {
   for (const sub of subs) {
     if (isGroup(sub)) {
       const [group, exact] = [await client.groupOf(sub), (one) => (isMe(one) ? 'you' : handleOf(one))];
-      parts.push(`${group.name}\n${(await client.everything(sub)).map((m) => `${new Date(m.when).toISOString()}  ${isNote(m) ? told(m, exact) : `${exact(m.from)}: ${gist(m)}`}`).join('\n')}`);
+      parts.push(`${group.name}\n${(await client.everything(sub)).map((m) => `${new Date(m.when).toISOString()}  ${isNote(m) ? told(m, exact) : `${exact(m.from)}: ${gist(m, String)}`}`).join('\n')}`);
       continue;
     }
     const [who, all] = [await client.person(sub), await client.everything(sub)];
-    parts.push(`~${who.person.handle}\n${all.map((m) => `${m.when ? new Date(m.when).toISOString() : 'no time'}  ${m.from === client.me.sub ? 'you' : `~${who.person.handle}`}: ${gist(m)}${(m.reactions ?? []).map((r) => `  [${r.emoji} ${r.from === client.me.sub ? 'you' : `~${who.person.handle}`}]`).join('')}`).join('\n')}`);
+    parts.push(`~${who.person.handle}\n${all.map((m) => `${m.when ? new Date(m.when).toISOString() : 'no time'}  ${m.from === client.me.sub ? 'you' : `~${who.person.handle}`}: ${gist(m, String)}${(m.reactions ?? []).map((r) => `  [${r.emoji} ${r.from === client.me.sub ? 'you' : `~${who.person.handle}`}]`).join('')}`).join('\n')}`);
   }
   save(`remitalk-${new Date().toISOString().slice(0, 10)}.txt`, parts.join('\n\n'));
 }
@@ -1361,8 +1349,8 @@ function chatView(sub) {
       const thing = brings(m.content) && thingOf(m);
       // What did not go says so under it; a photo, on top of itself.
       const again = m.failed && ['photo', 'video'].includes(m.content.type) && h('button', { type: 'button', className: 'btn again', onclick: () => deliver(m) }, icon('M19 12a7 7 0 1 1-2.1-5', 'M17.5 3.5v4h-4'), 'Retry');
-      const bubble = () => (thing ? h('div', { className: `bubble ${m.content.type}`, tabIndex: 0 }, again ? h('div', { className: 'unsent' }, thing.show(false), again) : thing.show(here.shy && !own), m.content.text && h('div', { className: 'words-of' }, linked(m.content.text)))
-        : h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? linked(m.content.text) : gist(m)));
+      const bubble = () => (thing ? h('div', { className: `bubble ${m.content.type}`, tabIndex: 0 }, again ? h('div', { className: 'unsent' }, thing.show(false), again) : thing.show(here.shy && !own), m.content.text && h('div', { className: 'words-of' }, worded(m.content.text)))
+        : h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? worded(m.content.text) : gist(m)));
       const { to } = m.content ?? {};
       if (many && !own && previous?.from !== m.from) parts.push(h('button', { type: 'button', className: 'author', onclick: () => aboutMember(here.group, here.group.members.find((x) => x.sub === m.from) ?? { sub: m.from }) }, face(someoneCalled(m.from)), h('b', { hue: someoneCalled(m.from).profile?.hue ?? 0 }, called(m.from)), called(m.from) !== handleOf(m.from) && h('span', { className: 'handle' }, handleOf(m.from))));
       if (to) parts.push(quote(quoted(to), () => show(to), own ? 'mine' : ''));
