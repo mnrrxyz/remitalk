@@ -216,6 +216,7 @@ function groupFace({ photo, members }, size = '') {
   if (!some.length) return h('span', { className: `face ${size}`, 'aria-hidden': 'true' }, icon(...GROUP));
   return h('span', { className: `face mosaic of${some.length} ${size}`, 'aria-hidden': 'true' }, some.map((who) => face(who)));
 }
+const PLUS = ['M12 5v14', 'M5 12h14'];
 const GROUP = ['M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7', 'M2.5 19.5c0-3.6 2.8-5.5 6.5-5.5s6.5 1.9 6.5 5.5', 'M16 4.9a3.5 3.5 0 0 1 0 6.2', 'M18 14.4c2.2.7 3.5 2.4 3.5 5.1'];
 const looks = (c, size) => (c.group ? groupFace(c.group, size) : face(c, size));
 const chatName = (c) => (c.group ? c.group.name : nameOf(c));
@@ -474,7 +475,8 @@ const askDelete = (sub, name) => ask('Delete this chat?', isGroup(sub) ? '' : `$
 function list() {
   // One's own picture leads to one's settings, which begin with it.
   const mine = h('button', { type: 'button', className: 'btn icon self', 'aria-label': 'Settings', onclick: () => go({ name: 'settings' }) });
-  const head = top('私信', orConnecting('Messages'), mine);
+  const begin = button(icon(...PLUS), () => { leaveSearch(); go({ name: 'newchat' }); }, { className: 'btn icon', 'aria-label': 'New chat', hidden: client.me.status !== 'in' });
+  const head = top('私信', orConnecting('Messages'), begin, mine);
   head.classList.add('joined');
   const shown = win(head, finder.bar, h('div', { id: 'around' }), h('div', { className: 'scroll dots', id: 'chats' }));
   fillList(shown);
@@ -491,10 +493,15 @@ function fillList(shown = root.querySelector('#chats')?.closest('.win')) {
   const looks = JSON.stringify([client.me.profile?.picture, client.me.profile?.hue]);
   if (self.dataset.looks !== looks) { self.dataset.looks = looks; fill(self, face({ person: client.me, profile: client.me.profile })); }
   fill(shown.querySelector('#around'), searching ? null : around());
-  fill(shown.querySelector('#chats'), text ? found(text) : [searching && client.me.status === 'in' && newGroup(), chatList()]);
+  fill(shown.querySelector('#chats'), text ? found(text) : chatList());
 }
-// Whatever is new begins in the same place, with a person or with several.
-const newGroup = () => h('button', { type: 'button', className: 'row add', onclick: () => { leaveSearch(); state.making = null; go({ name: 'pick' }); } }, h('span', { className: 'face' }, icon(...GROUP)), h('span', {}, 'New group'));
+// Everyone there is to choose from, those who are friends first.
+function everybody(all, text, one) {
+  const those = all.filter(({ person, profile }) => [person.handle, profile.name].some((s) => s.toLowerCase().includes(text)));
+  const part = (title, some) => some.length > 0 && [heading(title), some.map(one)];
+  return those.length > 0 && [part('Friends', those.filter((w) => client.isFriend(w.person.sub))), part('People', those.filter((w) => !client.isFriend(w.person.sub)))];
+}
+const byName = (people) => people.sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
 function found(text) {
   const mine = state.chats.filter(({ person, profile, group }) => (group ? [group.name] : [person.handle, profile?.name ?? '']).some((s) => s.toLowerCase().includes(text)));
   const others = finder.asked === text ? finder.people.filter(({ person }) => !state.chats.some((c) => c.with === person.sub)) : [];
@@ -508,7 +515,7 @@ const asking = () => state.chats.filter((c) => c.asks);
 function chatList() {
   const [chats, strangers] = [state.chats.filter((c) => !c.stranger), asking()];
   return [strangers.length > 0 && h('button', { type: 'button', className: `opt goes ${state.view.name === 'strangers' ? 'open' : ''}`, onclick: () => go({ name: 'strangers' }) }, h('span', {}, 'Message requests'), h('span', { className: 'now' }, String(strangers.length))),
-    chats.length ? chats.map((c) => row(c)) : h('div', { className: 'empty' }, 'No messages yet', client.me.status === 'in' && button('New message', () => finder.typed.focus()))];
+    chats.length ? chats.map((c) => row(c)) : h('div', { className: 'empty' }, 'No messages yet', client.me.status === 'in' && button('New chat', () => go({ name: 'newchat' })))];
 }
 // What there is to know, above the chats.
 function around() {
@@ -670,6 +677,27 @@ function friendship(sub) {
 }
 
 const views = {
+  // Whatever is new begins in the same place, with a person or with several. One touch on a person is enough.
+  newchat() {
+    const [body, wrong] = [h('div', { className: 'scroll dots', id: 'who' }), h('p', { className: 'small wrong', role: 'alert' })];
+    const typed = h('input', { className: 'field', placeholder: 'Search', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, enterKeyHint: 'search', 'aria-label': 'Search' });
+    const group = h('button', { type: 'button', className: 'row add', onclick: () => { state.making = null; go({ name: 'pick' }); } }, h('span', { className: 'face' }, icon(...GROUP)), h('span', {}, 'New group'));
+    const start = (who) => someone(who, act(async () => { const { person } = await client.find(who.person.handle); go({ name: 'chat', with: person.sub }, true); }, wrong));
+    const invite = button('Copy invite link', () => copy(location.origin, invite), { className: 'btn' });
+    let all = null;
+    function paint() {
+      const text = typed.value.trim().replace(/^~/, '').toLowerCase();
+      fill(body, wrong, !text && group, all && (everybody(all, text, start) || h('div', { className: 'empty' }, h('span', {}, text ? `No results for “${typed.value.trim()}”` : 'No one here yet'), invite)));
+    }
+    typed.addEventListener('input', paint);
+    typed.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && typed.value.trim()) body.querySelector('.row')?.click(); });
+    client.everyone().then((people) => { all = byName(people); paint(); });
+    paint();
+    const bar = topBack('新聊天', 'New chat', { name: 'list' });
+    bar.classList.add('joined');
+    return win(bar, h('div', { className: 'finder' }, icon('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13', 'M15.5 15.5 20 20'), typed), body);
+  },
+
   // Who goes in: for a new group, or (`with`) for one that is there.
   pick({ with: id }) {
     const now = state.making ??= { subs: [], name: '', photo: null };
@@ -686,18 +714,16 @@ const views = {
     };
     function paint() {
       const text = typed.value.trim().replace(/^~/, '').toLowerCase();
-      const found = all.filter(({ person, profile }) => !there.includes(person.sub) && [person.handle, profile.name].some((s) => s.toLowerCase().includes(text)));
       const one = (who) => Object.assign(someone(who, () => pick(who.person.sub)), { role: 'checkbox', ariaChecked: String(now.subs.includes(who.person.sub)) });
-      const part = (title, some) => some.length > 0 && [heading(title), some.map(one)];
       fill(chosen, now.subs.map((sub) => h('button', { type: 'button', 'aria-label': `Take out ${called(sub)}`, onclick: () => pick(sub) }, face(someoneCalled(sub)), h('i', {}, icon('M6 6l12 12', 'M18 6 6 18')), h('small', {}, called(sub)))));
       chosen.classList.toggle('none', !now.subs.length);
-      fill(body, found.length ? [part('Friends', found.filter((w) => client.isFriend(w.person.sub))), part('People', found.filter((w) => !client.isFriend(w.person.sub)))] : h('div', { className: 'empty' }, text ? `No results for “${typed.value.trim()}”` : 'Everyone is already here'));
+      fill(body, everybody(all.filter((w) => !there.includes(w.person.sub)), text, one) || h('div', { className: 'empty' }, text ? `No results for “${typed.value.trim()}”` : 'Everyone is already here'));
       count.textContent = now.subs.length ? `${now.subs.length}/${room()}` : '';
       next.disabled = !now.subs.length;
     }
     typed.addEventListener('input', paint);
-    Promise.all([client.everyone(), id ? client.groupOf(id) : null]).then(([people, group]) => { all = people.sort((a, b) => nameOf(a).localeCompare(nameOf(b))); there = group?.members.map((m) => m.sub) ?? []; paint(); });
-    const bar = barEnd(topBack(id ? '添加' : '新群', id ? 'Add people' : 'New group', id ? { name: 'group', with: id } : { name: 'list' }), count, next);
+    Promise.all([client.everyone(), id ? client.groupOf(id) : null]).then(([people, group]) => { all = byName(people); there = group?.members.map((m) => m.sub) ?? []; paint(); });
+    const bar = barEnd(topBack(id ? '添加' : '新群', id ? 'Add people' : 'New group', id ? { name: 'group', with: id } : { name: 'newchat' }), count, next);
     bar.classList.add('joined');
     // Those chosen go at the bottom: over the list, the first one would move everybody else under the finger.
     return win(bar, h('div', { className: 'finder' }, icon('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13', 'M15.5 15.5 20 20'), typed), body, chosen);
@@ -750,7 +776,7 @@ const views = {
         lines(able && toggle('Mute', muted, async (on) => { await client.mute(id, on); await refreshList(); }),
           line('Export chat', { run: () => ask('Export this chat?', 'Anyone who has the file can read it.', 'Export', () => exportChats([id]), '') })),
         heading('Members'),
-        h('div', { className: 'people' }, able && mine && h('button', { type: 'button', className: 'row add', onclick: add }, h('span', { className: 'face' }, icon('M12 5v14', 'M5 12h14')), h('span', {}, 'Add people')), people.filter((m) => !m.invited).map(one)),
+        h('div', { className: 'people' }, able && mine && h('button', { type: 'button', className: 'row add', onclick: add }, h('span', { className: 'face' }, icon(...PLUS)), h('span', {}, 'Add people')), people.filter((m) => !m.invited).map(one)),
         people.some((m) => m.invited) && [heading('Invited'), h('div', { className: 'people' }, people.filter((m) => m.invited).map(one))],
         lines(!group.admin && there && line('New group with everyone', { run: () => ask('Make a new group?', 'With the same people, and you as the admin. This one stays as it is.', 'Next', async () => { const here = new Set((await client.everyone()).map((w) => w.person.sub)); state.making = { subs: group.members.filter((m) => !isMe(m.sub) && here.has(m.sub)).map((m) => m.sub), name: group.name, photo: group.photo }; go({ name: 'newgroup' }); }, '') }),
           there ? line('Leave group', { look: 'danger', run: () => askLeave(group) }) : line('Delete chat', { look: 'danger', run: () => askDelete(id, group.name) })));
@@ -1730,7 +1756,7 @@ for (const type of ['click', 'change', 'cancel', 'pointerdown']) addEventListene
 const isCalm = () => {
   const [chat, talk] = [inChat(state.view.with), root.querySelector('#talk')];
   if (talk && talk.scrollHeight - talk.scrollTop - talk.clientHeight > 240) return false;      // reading further up: that place would be lost
-  if (['pick', 'newgroup', 'editgroup'].includes(state.view.name)) return false;
+  if (['newchat', 'pick', 'newgroup', 'editgroup'].includes(state.view.name)) return false;
   return root.classList.contains('two') && !document.querySelector('dialog, .menu') && !choosing && !chat?.voice && !chat?.thing && !finder.typed.value && (speaking?.paused ?? true)
     && ![...state.waiting.values()].some((all) => all.length) && Date.now() - touched > (document.hidden || touched < came ? 1 : 5) * 60_000;
 };

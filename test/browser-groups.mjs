@@ -53,7 +53,7 @@ await tell(async () => {
   await mengana.sees('Friends');
   await mengana.tap('Back'); await mengana.tap('Back'); await fulano.tap('Back'); await fulano.tap('Back');
 
-  await search(fulano);
+  await fulano.tap('New chat');
   await fulano.tap('New group');
   await fulano.until(`document.querySelectorAll('#who .row').length > 1`, 'people to pick');
   const second = () => fulano.js(`Math.round([...document.querySelectorAll('#who .row')][1].getBoundingClientRect().top)`);
@@ -81,7 +81,7 @@ await tell(async () => {
   await shows(fulano, 'You created the group');
   await shows(fulano, 'You added Mengana and Zutano');
   assert.ok(await fulano.js(`(() => { const n = document.querySelector('.bar .who .chip'); return n.scrollHeight <= n.clientHeight && n.clientHeight >= 20; })()`), 'the letters that go down are not cut in the bar');
-  step('a group is made from the search box, with people and a name that cannot look like a handle');
+  step('a group is made from New chat, with people and a name that cannot look like a handle');
 
   await shows(mengana, 'Fulano added you and Zutano');
   await drawn(mengana, '.bar .who img.face');      // without going out and in again
