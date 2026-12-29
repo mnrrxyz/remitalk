@@ -321,13 +321,13 @@ given('B3: what is written down is always of one moment', async (w) => {
   for (const { seq } of changes) assert.equal(moments.get(seq), seq, 'the list was there before saying that it had been read');
 });
 
-given('B4: an invitation rings nowhere; who comes back misses nothing; and what is unread stays so', async (w) => {
+given('B4: an invitation does not ring as a message; who comes back misses nothing; and what is unread stays so', async (w) => {
   const [a, b, c] = await four(w);
   await b.notify(JSON.stringify({ endpoint: 'https://web.push.apple.com/b', p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) }));
   await b.watching(false);
   await calm();
   const id = await group(w, [a, b, c]);
-  assert.deepEqual(w.pushed, []);
+  assert.deepEqual([w.pushed.length, (await b.store.get('callers')).get(w.said[0].bell)], [1, { sub: a.me.sub, handle: 'fulano', door: true }]);
   for (let i = 0; i < 3; i++) await a.send(id, `${i}`);
   await a.takeOut(id, c.me.sub);
   await quiet(a, c);

@@ -174,7 +174,7 @@ given('with messages only from friends, the others are put apart, and do not rin
   await a.refreshFriends(true);
   await a.notify('https://web.push.apple.com/fulano');
   await a.setOnly(true);
-  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells').n, 1);
+  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells').n, 2);      // two of each person: for messages, and for being added to a group
   await a.watching(false);
   await b.send(a.me.sub, 'from a friend');
   await c.send(a.me.sub, 'from someone else');
@@ -196,7 +196,7 @@ given('with messages only from friends, the others are put apart, and do not rin
   await a.letIn(c.me.sub);
   await calm(80);
   assert.deepEqual((await apart(a)).map((x) => x[1]), [false, false, false]);
-  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells').n, 3);
+  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells').n, 6);
   assert.deepEqual((await c.history(a.me.sub)).messages.map((m) => m.content.text), ['from someone else']);      // nothing tells them
   await a.setOnly(false);
   assert.equal(a.only, false);

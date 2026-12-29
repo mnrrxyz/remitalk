@@ -371,6 +371,29 @@ given('a bell for all: not for whoever writes, nor who has it muted, nor who lef
   assert.deepEqual(await rings(a), ['b']);
 });
 
+given('whoever is added hears of it, closed or not a friend; not from someone muted or blocked', async (w) => {
+  const [a, b, c, d] = await four(w);
+  c.isFriend = () => false;
+  for (const [one, name] of [[b, 'b'], [c, 'c'], [d, 'd']]) await one.notify(JSON.stringify({ endpoint: `https://web.push.apple.com/${name}`, p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) }));
+  await d.mute(a.me.sub, true);
+  await calm(80);
+  for (const one of [b, c, d]) one.stop();
+  await calm(60);
+  const added = async (subs) => { w.pushed.length = w.said.length = 0; w.hub.rung.clear(); const id = await a.makeGroup({ name: 'films', subs }); await quiet(a); await calm(60); return [id, w.pushed.map((p) => p.split('/').pop()).sort()]; };
+  const [id, rang] = await added([b.me.sub, c.me.sub, d.me.sub]);
+  assert.deepEqual(rang, ['b', 'c']);
+  for (const said of w.said) assert.deepEqual(Object.keys(said), ['bell', 'n']);
+  assert.equal((await b.store.get('callers')).get(w.said[w.pushed.findIndex((p) => p.endsWith('/b'))].bell).door, true);
+  await again(b); await again(c);
+  // Who added them, until they look at it.
+  const [inB, inC] = [(await b.chats()).find((x) => x.with === id), (await c.chats()).find((x) => x.with === id)];
+  assert.deepEqual([inB.fresh, inB.asks, inC.asks, inC.group.by], [a.me.sub, false, true, a.me.sub]);
+  await b.seen(id);
+  assert.equal((await b.chats()).find((x) => x.with === id).fresh, null);
+  await b.block(a.me.sub, true); await b.watching(false); await c.watching(false); await calm(60);
+  assert.deepEqual((await added([b.me.sub, c.me.sub]))[1], ['c']);
+});
+
 given('many pushes go in turns, and none is lost', async (w) => {
   const a = await w.join('fulano');
   await a.chats();

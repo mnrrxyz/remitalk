@@ -196,7 +196,7 @@ async function talk(wrong = async () => {}) {
     const rowids = Object.keys(after).filter((table) => !PERSONAL.includes(table) && !['state', 'seals'].includes(table)).filter((table) => { try { w.hub.rows(`SELECT rowid FROM ${table}`); return true; } catch { return false; } });
     assert.deepEqual(w.errors, []);
     assert.equal(after.boxes.length, 5);
-    assert.ok(w.pushed.length > 0 && after.bells.length === all.length * 3, `${after.bells.length} bells`);
+    assert.ok(w.pushed.length > 0 && after.bells.length === all.length * 3 * 2, `${after.bells.length} bells`);
     // What goes in a push, before it is locked: a bell, which is in the database too, and a number.
     for (const one of w.said) { assert.deepEqual(Object.keys(one), ['bell', 'n']); assert.ok(after.bells.some(({ bell }) => bell === one.bell) && Number.isSafeInteger(one.n)); }
     return { ...(await accuse({ before, after, lines: w.lines, from, to, rowids })), pair: [toA, toB].sort(), lines: w.lines };

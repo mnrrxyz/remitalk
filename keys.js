@@ -51,12 +51,13 @@ const codeFor = async (secret, name) => toB64(await crypto.subtle.deriveBits(use
 export const together = (two) => JSON.stringify(two.map((one) => JSON.stringify(one)).sort());
 
 // What two people share. `box` is where the server keeps their messages: it looks like chance, and nobody else can work it
-// out, not even knowing who the two are. `bell(keyId)` calls the devices of one of them: see bells.js. It comes from their keys
+// out, not even knowing who the two are. `bell(keyId)` calls the devices of one of them: see bells.js. `door(keyId)` is another
+// bell, that rings when one adds the other to a group: which of the two rang is all that tells one thing from the other. All of it comes from their keys
 // and also from their accounts: the same key in another account would lead somewhere else.
 export async function pairOf(myPrivateKey, theirPublicKey, two) {
   const [secret, both] = [await secretWith(myPrivateKey, theirPublicKey), together(two)];
   const [key, box] = await Promise.all([lockFor(secret, `message|${both}`), codeFor(secret, `box|${both}`)]);
-  return { key, box, bell: (keyId) => codeFor(secret, `bell|${both}|${keyId}`) };
+  return { key, box, bell: (keyId) => codeFor(secret, `bell|${both}|${keyId}`), door: (keyId) => codeFor(secret, `door|${both}|${keyId}`) };
 }
 // To show that one has the private half of an account key, which is not for signing. For each login the server makes a key that
 // is used once: only the two private halves arrive at the same code, and the account's does not travel.

@@ -751,7 +751,7 @@ export class Client extends EventTarget {
       const message = { ...locked, eraser: await sha256(await this.own.eraser(content.once)) };
       try {
         // A reaction rings on nobody's phone. So that it does not show, it goes with a bell too: one that leads nowhere.
-        const bell = ['react', 'invite'].includes(content.type) ? toB64(random(16)) : await box.pair.bell(person.keyId);
+        const bell = content.type === 'react' ? toB64(random(16)) : await box.pair[content.type === 'invite' ? 'door' : 'bell'](person.keyId);
         const sent = await this.quiet('post', { box: box.box, message, bell, turn });
         if (this.only) this.hook();      // whoever one writes to is not a stranger any more, and may ring
         return await this.arrived(box, sent);
@@ -881,10 +881,13 @@ export class Client extends EventTarget {
         const key = !person.gone && !person.stale && person.keys.get(person.keyId);
         const { blocked, mute, downs } = (await this.about(sub)).data;
         if (!key || blocked || mute || await this.isStranger(sub)) continue;
-        const code = await (await this.pair(sub, person.keyId, key.publicKey)).bell(this.account.keyId);
-        const bell = await bellOf(code);
-        wanted.set(bell, { code, hung: `${held.address}${downs ? `#${downs}` : ''}` });
-        callers.set(bell, { sub, handle: person.handle });
+        const pair = await this.pair(sub, person.keyId, key.publicKey);
+        for (const kind of ['bell', 'door']) {
+          const code = await pair[kind](this.account.keyId);
+          const bell = await bellOf(code);
+          wanted.set(bell, { code, hung: `${held.address}${downs ? `#${downs}` : ''}` });
+          callers.set(bell, { sub, handle: person.handle, ...(kind === 'door' && { door: true }) });
+        }
       }
       for (const { code, id, name, downs } of this.groups.bells()) {
         const bell = await bellOf(code);
@@ -909,7 +912,7 @@ export class Client extends EventTarget {
   // closed all along may still have them.
   async unhook(some, subs = [...this.people.keys()], codes = subs.length === this.people.size ? [...this.groups.all.values()].map((g) => g.room.bell) : []) {
     const [bells, ears] = [[], some ?? [...new Set([this.ear, ...Object.values(this.book.data.devices ?? {}).map((d) => d.ear)])]];
-    for (const sub of subs) for (const [id, { publicKey }] of this.people.get(sub).person.keys) bells.push(await bellOf(await (await this.pair(sub, id, publicKey)).bell(this.account.keyId)));
+    for (const sub of subs) for (const [id, { publicKey }] of this.people.get(sub).person.keys) for (const kind of ['bell', 'door']) bells.push(await bellOf(await (await this.pair(sub, id, publicKey))[kind](this.account.keyId)));
     for (const code of codes) bells.push(await bellOf(code));
     const slots = (await Promise.all(ears.map((e) => this.slots(bells.sort(), e)))).flat();
     for (let i = 0; i < slots.length; i += 200) await this.quiet('unhook', { bells: slots.slice(i, i + 200) });

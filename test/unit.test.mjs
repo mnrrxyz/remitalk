@@ -101,9 +101,9 @@ test('the same key in another account leads to another box, and to another lock'
 });
 test('the box, the lock and the bells of two people say nothing about each other or about their keys', async () => {
   const { fromA, fromB, ids } = await pair();
-  const codes = [fromA.box, await fromA.bell(ids[0]), await fromA.bell(ids[1])];
-  assert.equal(new Set(codes).size, 3);
-  assert.deepEqual([await fromB.bell(ids[0]), await fromB.bell(ids[1])], codes.slice(1));
+  const codes = [fromA.box, await fromA.bell(ids[0]), await fromA.bell(ids[1]), await fromA.door(ids[0]), await fromA.door(ids[1])];
+  assert.equal(new Set(codes).size, 5);
+  assert.deepEqual([await fromB.bell(ids[0]), await fromB.bell(ids[1]), await fromB.door(ids[0]), await fromB.door(ids[1])], codes.slice(1));
   for (const code of codes) assert.match(code, /^[\w-]{22}$/);
   for (const list of [ids, [...ids].reverse()]) for (const name of ['', 'box|', 'message|', 'remitalk/v2/box|', 'remitalk/v1/box|']) assert.ok(!codes.includes((await sha256(name + list.join('|'))).slice(0, 22)));
 });

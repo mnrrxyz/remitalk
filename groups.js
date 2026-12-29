@@ -494,7 +494,7 @@ export class Groups {
     // On the way it turned out that one cannot tell who is in charge: this same invitation says it, if whoever got it says yes to it.
     if (g.state.stale && !again && await this.follows(ask)) return asked ? this.enter(ask, asked, true) : this.keepAsk(ask);
     if (g.state.out || !g.state.list) { g.left = false; this.soon(g); if (asked) throw new Error('That invitation is not good any more.'); return; }
-    Object.assign(g, { left: false, told: null });
+    Object.assign(g, { left: false, told: null, fresh: asked ? null : ask.sub });      // `fresh`: who added this person, until it is looked at
     await this.save(g);
     this.soon(g);
     await client.hook();
@@ -625,7 +625,7 @@ export class Groups {
       let { all, more, latest } = await this.view(g);
       while (!all.length && more && !g.reading) { await this.goBack(g); ({ all, more, latest } = await this.view(g)); }
       const { mute, unread: marked } = g.slip.data;
-      list.push({ with: g.id, group: this.group(g), last: all.at(-1) ?? { id: g.id, from: '', when: 0, content: { type: 'note', what: 'created', by: this.sub(g, g.state.list.admin) } }, latest, unread: this.unread(g, all).length, muted: !!mute, marked: !!marked, blocked: false, stranger: false, asks: false });
+      list.push({ with: g.id, group: this.group(g), last: all.at(-1) ?? { id: g.id, from: '', when: 0, content: { type: 'note', what: 'created', by: this.sub(g, g.state.list.admin) } }, latest, unread: this.unread(g, all).length, muted: !!mute, marked: !!marked, blocked: false, stranger: false, asks: false, fresh: g.fresh });
     }
     return list;
   }
@@ -646,7 +646,7 @@ export class Groups {
       this.client.emit('key', { with: g.id });
     }).catch(() => {});
   }
-  async seen(id) { const g = this.all.get(id); if (g?.state?.list && !g.reading) await this.save(g, (note) => { delete note.unread; note.seen = Math.max(note.seen ?? 0, g.last); }); }
+  async seen(id) { const g = this.all.get(id); if (g) g.fresh = null; if (g?.state?.list && !g.reading) await this.save(g, (note) => { delete note.unread; note.seen = Math.max(note.seen ?? 0, g.last); }); }
   async markUnread(id) { await this.save(await this.open(id), (note) => { note.unread = true; }); }
   isMuted(id) { return !!this.all.get(id)?.slip.data.mute; }
   async mute(id, on) {

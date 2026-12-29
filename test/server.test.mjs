@@ -393,14 +393,14 @@ given('the first message rings at once; the rest, once a minute at most, all cou
   await b.mute(a.me.sub, true);
   await pass(60_000);
   assert.deepEqual(await says(), []);
-  assert.deepEqual([...(await b.store.get('callers')).values()].map((who) => who.handle), ['zutano']);
+  assert.deepEqual([...(await b.store.get('callers')).values()].map((who) => who.handle), ['zutano', 'zutano']);
 });
 given('who each bell is, only their own device knows, and it says today’s handle', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   await b.notify(PHONE);
   const callers = await b.store.get('callers');
-  assert.deepEqual([...callers.values()], [{ sub: a.me.sub, handle: 'fulano' }]);
+  assert.deepEqual([...callers.values()], [{ sub: a.me.sub, handle: 'fulano' }, { sub: a.me.sub, handle: 'fulano', door: true }]);
   for (const bell of callers.keys()) assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells WHERE bell = ?', bell).n, 1);
   const kept = JSON.stringify(w.hub.rows('SELECT * FROM bells'));
   for (const word of ['fulano', a.me.sub, b.me.sub, 'web.push']) assert.ok(!kept.includes(word));
@@ -435,17 +435,17 @@ given('the server only calls push services, and drops the addresses that are gon
   const bells = () => w.hub.row('SELECT COUNT(*) AS n FROM bells').n;
   for (const address of ['http://web.push.apple.com/x', 'https://example.com/x', 'https://web.push.apple.com.example.com/x', 'https://web.push.apple.com:8443/x', 'nonsense']) {
     await b.notify(address);
-    assert.equal(bells(), 1);
+    assert.equal(bells(), 2);
     await a.send(sub, 'x');
     await calm();
-    assert.deepEqual([w.pushed, bells()], [[], 0], address);
+    assert.deepEqual([w.pushed, bells()], [[], 1], address);      // the one that rang
     w.hub.rung.clear();
     await b.notify(null);
   }
   await b.notify('https://web.push.apple.com/gone');
   await a.send(sub, 'x');
   await calm();
-  assert.deepEqual([w.pushed.length, bells()], [1, 0]);
+  assert.deepEqual([w.pushed.length, bells()], [1, 1]);
 });
 
 given('someone new is heard too, once the app was open after they came', async (w) => {
@@ -639,12 +639,12 @@ given('logging out all the other devices leaves this one, and nothing rings on t
   await stranger.start();
   await w.login(stranger, 'fulano');
   await calm();
-  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells').n, 3);
+  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells').n, 6);
   await a.forgetOthers();
   await calm();
   assert.deepEqual((await a.devices()).map((d) => [d.here, d.name]), [[true, 'test']]);
   assert.deepEqual(Object.keys(a.book.data.devices), [(await a.store.get('device')).id]);
-  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells').n, 1);
+  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM bells').n, 2);
   for (const one of [...others, stranger]) { one.stop(); assert.equal(await w.device(a.keys, one.store).start(), 'login'); }
   await a.watching(false);
   await b.send(a.me.sub, 'hi');

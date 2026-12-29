@@ -20,7 +20,7 @@ function database(all) {
 }
 // tagWorks: false on an iPhone. closes: whether close() does something, which on iPhone takes 30 seconds.
 function phone({ tagWorks = false, closes = true, page } = {}) {
-  const [store, heard] = [new Map([['callers', new Map([['bell-m', { sub: 'sub-m', handle: 'mengana' }], ['bell-z', { sub: 'sub-z', handle: 'zutano' }]])]]), {}];
+  const [store, heard] = [new Map([['callers', new Map([['bell-m', { sub: 'sub-m', handle: 'mengana' }], ['bell-z', { sub: 'sub-z', handle: 'zutano' }], ['door-m', { sub: 'sub-m', handle: 'mengana', door: true }]])]]), {}];
   const [opened, told] = [[], []];
   let there = [];
   const self = {
@@ -50,6 +50,17 @@ test('a notice says who wrote and how many are unread, one for each person', asy
     await p.push({ bell: 'bell-m', n: 1 });
     assert.deepEqual(p.seen, ['~zutano: New message', '~mengana: 3 new messages']);
   }
+});
+test('being added to a group has a notice of its own, that is no message', async () => {
+  const p = phone();
+  await p.push({ bell: 'bell-m', n: 1 });
+  await p.push({ bell: 'door-m', n: 1 });
+  await p.push({ bell: 'door-m', n: 1 });
+  assert.deepEqual(p.seen, ['~mengana: New message', '~mengana: Added you to a group']);
+  assert.equal(p.store.get('rang').get('sub-m'), 1);
+  await p.tap(p.all[1]);
+  assert.equal(p.store.get('tapped').sub, 'added:sub-m');
+  assert.deepEqual(p.seen, ['~mengana: New message']);
 });
 test('two at once are both counted', async () => {
   const p = phone();

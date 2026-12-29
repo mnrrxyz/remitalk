@@ -205,7 +205,9 @@ function called(sub, first) {
 const handleOf = (sub) => `~${someoneCalled(sub).person.handle}`;
 const listed = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 const calledAll = (subs, more = 0, name = called) => listed(more ? [...subs.slice(0, 2).map((s) => name(s)), `${subs.length - 2 + more} others`] : subs.map((s) => name(s)));
-const howMany = (group) => `${group.members.length} member${group.members.length === 1 ? '' : 's'}`;
+// Whoever was added and has not come in yet does not count.
+const inside = (group) => group.members.filter((m) => !m.invited).length;
+const howMany = (group) => `${inside(group)} member${inside(group) === 1 ? '' : 's'}`;
 // Without a photo, those of up to four of its people, without one's own.
 function groupFace({ photo, members }, size = '') {
   if (photo) return h('img', { className: `face ${size}`, src: photo, alt: '' });
@@ -472,7 +474,7 @@ finder.typed.addEventListener('keydown', (e) => {
 
 // `found`: among what was looked for, where it matters more whether someone is blocked than when they last wrote.
 const row = (c, found) => holdable(h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
-  looks(c), h('span', {}, c.group ? [groupChip(c.group), h('span', { className: 'handle crowd', role: 'img', 'aria-label': howMany(c.group) }, icon(...GROUP), String(c.group.members.length))] : [chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)]), found && c.blocked ? badge('Blocked', 'bad') : h('time', {}, c.last.when ? when(c.latest?.when ?? c.last.when) : ''),
+  looks(c), h('span', {}, c.group ? [groupChip(c.group), h('span', { className: 'handle crowd', role: 'img', 'aria-label': howMany(c.group) }, icon(...GROUP), String(inside(c.group)))] : [chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)]), found && c.blocked ? badge('Blocked', 'bad') : h('time', {}, c.last.when ? when(c.latest?.when ?? c.last.when) : ''),
   h('span', { className: 'last' }, h('span', {}, preview(c)), c.muted && h('span', { className: 'hush', role: 'img', 'aria-label': 'Muted' }, icon('M6 17v-6a6 6 0 0 1 12 0v6', 'M4 17h16', 'M10.5 21h3', 'M3.5 3.5l17 17')),
     (c.unread > 0 || c.marked) && h('i', { className: 'num', 'aria-label': c.unread ? undefined : 'Unread' }, c.unread ? String(c.unread) : ''))), () => real([
   !c.stranger && (c.unread || c.marked ? item('Mark as read', act(async () => { await client.seen(c.with); await refreshList(); })) : item('Mark as unread', act(async () => { await client.markUnread(c.with); await refreshList(); }))),
@@ -598,8 +600,19 @@ const notices = {
   async follow() {
     if (!this.possible || document.hidden || !root.classList.contains('two')) return;
     const sub = await this.tapped();
+    if (sub?.startsWith('added:')) { this.added = { by: sub.slice(6), at: Date.now() }; return this.toAdded(); }
     if (!sub || inChat(sub) || !(isGroup(sub) ? state.chats.some((c) => c.with === sub) : client.people.has(sub)) || state.chat?.voice || choosing || document.querySelector('dialog')) return;
     go({ name: 'chat', with: sub });
+  },
+  // The group someone added this person to, or the invitation. It may take a little to come: unless they do something else meanwhile, it opens when it does.
+  toAdded() {
+    if (!this.added) return;
+    const { by, at } = this.added;
+    if (Date.now() - at > 20_000 || touched > at) { this.added = null; return; }
+    const [group] = state.chats.filter((c) => c.group && by === (c.asks ? c.group.by : c.fresh)).sort((a, b) => b.last.when - a.last.when);
+    if (!group || document.querySelector('dialog')) return;
+    this.added = null;
+    if (!inChat(group.with)) go({ name: 'chat', with: group.with });
   },
 };
 const whereToAllow = isApplePhone ? 'Open Settings, then Notifications, then RemiTalk, and allow them.' : installed ? 'Allow them for RemiTalk in this device’s settings.' : 'Allow them for this site in your browser’s settings.';
@@ -613,7 +626,7 @@ function timeToRemind() {
 async function refreshList() {
   state.chats = await client.chats();
   bringPictures();
-  if (root.classList.contains('two')) fillList();
+  if (root.classList.contains('two')) { fillList(); notices.toAdded(); }
   notices.count().catch(() => {});
 }
 
@@ -734,22 +747,23 @@ const views = {
     const head = topBack('群组', 'Group', { name: 'chat', with: id });
     Promise.all([client.groupOf(id), client.isMuted(id)]).then(([group, muted]) => {
       // `stale`: one cannot write there, but is still in it, and can leave.
-      const [inside, there, mine] = [group.status === 'in', ['in', 'stale'].includes(group.status), isMe(group.admin)];
-      if (inside && mine) barEnd(head, button('Edit', () => go({ name: 'editgroup', with: id })));
-      const order = (m) => (isMe(m.sub) ? 0 : m.sub === group.admin ? 1 : m.invited ? 3 : 2);
+      const [able, there, mine] = [group.status === 'in', ['in', 'stale'].includes(group.status), isMe(group.admin)];
+      if (able && mine) barEnd(head, button('Edit', () => go({ name: 'editgroup', with: id })));
+      const order = (m) => (isMe(m.sub) ? 0 : m.sub === group.admin ? 1 : 2);
       const people = [...group.members].sort((a, b) => order(a) - order(b) || called(a.sub).localeCompare(called(b.sub)));
       const one = (m) => {
         const who = isMe(m.sub) ? { person: client.me, profile: client.me.profile } : someoneCalled(m.sub);
-        const row = h(isMe(m.sub) ? 'div' : 'button', { ...(!isMe(m.sub) && { type: 'button', onclick: () => aboutMember(group, m) }), className: 'row' }, face(who), h('span', {}, chip(who)), h('span', {}, m.invited ? badge('Invited') : m.sub === group.admin && badge('Admin')), h('span', { className: 'last' }, h('span', { className: 'handle' }, `~${who.person.handle}`)));
+        const row = h(isMe(m.sub) ? 'div' : 'button', { ...(!isMe(m.sub) && { type: 'button', onclick: () => aboutMember(group, m) }), className: 'row' }, face(who), h('span', {}, chip(who)), h('span', {}, m.sub === group.admin && badge('Admin')), h('span', { className: 'last' }, h('span', { className: 'handle' }, `~${who.person.handle}`)));
         return row;
       };
       const add = () => (group.members.length >= SEATS ? tell('This group is full', `Up to ${SEATS} people.`) : (state.making = null, go({ name: 'pick', with: id })));
       fill(body,
         h('div', { className: 'portrait' }, groupFace(group, 'large'), groupChip(group), h('span', { className: 'handle' }, howMany(group)), group.bio && h('p', {}, group.bio)),
-        lines(inside && toggle('Mute', muted, async (on) => { await client.mute(id, on); await refreshList(); }),
+        lines(able && toggle('Mute', muted, async (on) => { await client.mute(id, on); await refreshList(); }),
           line('Export chat', { run: () => ask('Export this chat?', 'Anyone who has the file can read it.', 'Export', () => exportChats([id]), '') })),
         heading('Members'),
-        h('div', { className: 'people' }, inside && mine && h('button', { type: 'button', className: 'row add', onclick: add }, h('span', { className: 'face' }, icon('M12 5v14', 'M5 12h14')), h('span', {}, 'Add people')), people.map(one)),
+        h('div', { className: 'people' }, able && mine && h('button', { type: 'button', className: 'row add', onclick: add }, h('span', { className: 'face' }, icon('M12 5v14', 'M5 12h14')), h('span', {}, 'Add people')), people.filter((m) => !m.invited).map(one)),
+        people.some((m) => m.invited) && [heading('Invited'), h('div', { className: 'people' }, people.filter((m) => m.invited).map(one))],
         lines(!group.admin && there && line('New group with everyone', { run: () => ask('Make a new group?', 'With the same people, and you as the admin. This one stays as it is.', 'Next', async () => { const here = new Set((await client.everyone()).map((w) => w.person.sub)); state.making = { subs: group.members.filter((m) => !isMe(m.sub) && here.has(m.sub)).map((m) => m.sub), name: group.name, photo: group.photo }; go({ name: 'newgroup' }); }, '') }),
           there ? line('Leave group', { look: 'danger', run: () => askLeave(group) }) : line('Delete chat', { look: 'danger', run: () => askDelete(id, group.name) })));
     }, (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));

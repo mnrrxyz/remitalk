@@ -26,7 +26,14 @@ const noticesOf = async (sub) => (await self.registration.getNotifications()).fi
 async function show(said) {
   const who = said && (await change('callers', (all) => all))?.get(said.bell);
   if (!who || !(said.n > 0)) return null;
-  const { sub, handle, name } = who;      // `name`: of a group
+  const { sub, handle, name, door } = who;      // `name`: of a group
+  // They added this person to a group. Which one, only the app will know.
+  if (door) {
+    const added = `added:${sub}`;
+    await change('shown', (all) => new Map(all).set(added, true));
+    for (const old of await noticesOf(added).catch(() => [])) old.close();
+    return [`~${handle}`, { body: 'Added you to a group', icon: '/icon-192.png', tag: added, renotify: true, data: { sub: added } }];
+  }
   // How many are unread. The app writes it every time it is looked at.
   const n = (await change('rang', (all) => new Map(all).set(sub, (all?.get(sub) ?? 0) + said.n))).get(sub);
   await change('shown', (all) => new Map(all).set(sub, true));

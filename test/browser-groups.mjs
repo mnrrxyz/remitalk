@@ -35,7 +35,10 @@ await tell(async () => {
   const pick = (p, name) => p.until(`[...document.querySelectorAll('#who .row')].some((r) => r.textContent.includes('~${name}'))`, name).then(() => p.js(`[...document.querySelectorAll('#who .row')].find((r) => r.textContent.includes('~${name}')).click()`));
   const row = async (p, name) => { const found = `[...document.querySelectorAll('.scroll:not([hidden]) .row')].filter((r) => r.offsetParent).find((r) => r.textContent.includes(${JSON.stringify(name)}))`; await p.until(`!!${found}`, `row ${name}`); await p.js(`${found}.click()`); };
   const search = (p) => p.js(`document.querySelector('.finder input').focus()`);
-  const members = (p) => p.js(`[...document.querySelectorAll('.people .row:not(.add)')].map((r) => r.querySelector('.last').textContent + (r.querySelector('.state') ? ' ' + r.querySelector('.state').textContent : ''))`);
+  // Each with the title it is under, if it is not the first.
+  const members = (p) => p.js(`[...document.querySelectorAll('.people')].flatMap((all) => [...(all.previousElementSibling.textContent === 'Members' ? [] : [all.previousElementSibling.textContent + ':']), ...[...all.querySelectorAll('.row:not(.add)')].map((r) => r.querySelector('.last').textContent + (r.querySelector('.state') ? ' ' + r.querySelector('.state').textContent : ''))])`);
+  // As if they had tapped the notice of who added them. The app waits until it is looked at, and Chrome takes a window behind the others for hidden.
+  const tapped = (p) => p.call('Emulation.setFocusEmulationEnabled', { enabled: true }).then(() => p.js(`(async () => { const { store } = await import('/store.js'); await store.set('tapped', { sub: 'added:00000000-0000-4000-8000-000000000000', at: Date.now() }); })()`));
   const open = async (p) => { await p.js(`document.querySelector('.bar .who').click()`); await p.until(`!!document.querySelector('.people .row')`, 'the group'); };
 
   // Fulano and Mengana are friends.
@@ -73,13 +76,13 @@ await tell(async () => {
   assert.ok(await fulano.js(`(() => { const [f, b] = ['.form .field', '.form .group-photo'].map((q) => document.querySelector(q).getBoundingClientRect()); const top = document.querySelector('.bar').getBoundingClientRect().bottom; return f.left >= 10 && innerWidth - f.right >= 10 && b.top - top >= 10; })()`), 'the form does not touch the edges');
   await fulano.shot('71-name');
   await fulano.tap('Create');
+  await tapped(mengana); await mengana.visit();      // the group opens by itself, as soon as it is there
   await drawn(fulano, '.bar .who img.face');
   await shows(fulano, 'You created the group');
   await shows(fulano, 'You added Mengana and Zutano');
   assert.ok(await fulano.js(`(() => { const n = document.querySelector('.bar .who .chip'); return n.scrollHeight <= n.clientHeight && n.clientHeight >= 20; })()`), 'the letters that go down are not cut in the bar');
   step('a group is made from the search box, with people and a name that cannot look like a handle');
 
-  await row(mengana, 'thursday films');
   await shows(mengana, 'Fulano added you and Zutano');
   await drawn(mengana, '.bar .who img.face');      // without going out and in again
   await zutano.line('Message requests', '1');
@@ -115,7 +118,9 @@ await tell(async () => {
   await pick(fulano, 'perengano');
   await fulano.tap('Add');
   await fulano.until(`document.querySelectorAll('.people .row:not(.add)').length === 4`, 'four people');
-  assert.deepEqual(await members(fulano), ['~fulano Admin', '~mengana', '~zutano', '~perengano Invited']);
+  assert.deepEqual(await members(fulano), ['~fulano Admin', '~mengana', '~zutano', 'Invited:', '~perengano']);
+  assert.equal(await fulano.js(`document.querySelector('.portrait .handle').textContent`), '3 members');
+  await fulano.shot('74-invited');
   await fulano.tap('Edit');
   await fulano.until(`!!document.querySelector('.form textarea')`, 'what it is about');
   assert.ok(await fulano.js(`(() => { const f = document.querySelector('.form textarea'); const had = [f.value, f.offsetHeight]; f.value = 'one line\\n'.repeat(7); f.dispatchEvent(new Event('input')); const fits = f.offsetHeight > had[1] && f.scrollHeight <= f.clientHeight; f.value = had[0]; f.dispatchEvent(new Event('input')); return fits && f.offsetHeight === had[1]; })()`), 'the field grows with what is written');
@@ -125,8 +130,7 @@ await tell(async () => {
   await fulano.sees('One each week.');
   await shows(mengana, 'Fulano named the group “friday films”');
   await mengana.until(`document.querySelector('.bar .who .chip').textContent === 'friday films'`, 'the new name on top');
-  await perengano.line('Message requests', '1');
-  await row(perengano, 'films');
+  await tapped(perengano); await perengano.visit();      // the invitation opens by itself
   await perengano.sees('One each week.').catch(() => {});      // the invitation is to how it was then
   await perengano.tap('Join');
   await perengano.until(`document.querySelector('.bar .who .chip')?.textContent === 'friday films'`, 'in, with how it is now');
