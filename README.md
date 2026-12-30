@@ -134,6 +134,9 @@ database. Until that person starts over, they could also pass for any of that pe
   here, and not only about the people they talk to.
 - Words are looked for in one chat at a time, and in one's own app ([find.js](find.js)): it brings the whole conversation, still locked,
   and looks in it there. The server sees that a box was read from its end to its beginning, as when it is exported, and not why.
+- What was sent in a chat, photos, videos, files and links, is put together in one's own app, going over the whole conversation as when words are looked
+  for. The small photos that are near what is seen are brought, and not the rest. The server sees that a box was read whole, and then that many old
+  small things were taken on that same nameless line. An address is shown as it is: the app does not go to any site to say what is there.
 - A reaction is a message that names another one, and it is seen on that one. Only a few emojis count, whatever the other side sends.
   It rings nowhere, and the server cannot tell it from any other message ([order.js](order.js)).
 - A photo is drawn again before it goes, smaller, and then everything in the file that is not the picture is taken off: the place, the date,
@@ -183,6 +186,7 @@ node --test test/*.test.mjs
 node test/browser.mjs
 node test/browser-groups.mjs
 node test/browser-find.mjs
+node test/browser-media.mjs
 ```
 
 The second walks people through the app in a separate Chrome, with a temporary profile and virtual passkeys, and
