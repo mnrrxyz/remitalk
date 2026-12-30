@@ -10,6 +10,7 @@ import { versionOf } from './version.js';
 import { isName, looksSigned, SEATS } from './seats.js';
 import { canSqueeze, squeeze } from './video.js';
 import { canRecord, isWebm, record, soundOnly, spoken } from './voice.js';
+import { fits, flatten, partOf, placesOf, wordsOf } from './find.js';
 import { partsOf, plainOf, typedOf } from './words.js';
 
 const agent = navigator.userAgent;
@@ -132,7 +133,7 @@ function stayFor(picker) {
 function h(tag, props = {}, ...children) {
   const element = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
-    if (value === undefined || value === null || value === false) continue;
+    if (value === undefined || value === null || value === false && key !== 'spellcheck') continue;
     if (key === 'hue') element.style.setProperty('--h', value);
     else if (key.startsWith('on')) element.addEventListener(key.slice(2), value);
     else if (key in element && key !== 'list') element[key] = value;
@@ -385,15 +386,30 @@ function showBackup(key) {
 // --- the app
 // Each screen remembers which one it was opened from.
 const place = ({ name, with: sub = '' }) => `${name} ${sub}`;
+// Looking for something in a chat is a step further, and the list of what was found is another: the phone's own way back leaves them one at a
+// time, and whatever goes somewhere else leaves them first. `then`: what to do once they were left.
+const STEPS = { find: 1, all: 2 };
+const deep = () => STEPS[history.state?.step] ?? 0;
+let afterwards = null;
+function stepOut(then = null, all = true) { afterwards = then; history.go(all ? -deep() : -1); }
 function go(view, replace) {
+  if (deep()) return stepOut(() => go(view, replace));
   const under = replace ? history.state?.under : place(state.view);
   state.view = view;
   history[replace ? 'replaceState' : 'pushState']({ ...view, under }, '');
   draw();
 }
 // The arrow on the screen does the same as the phone's own way back. If one got here some other way, it goes there all the same.
-const up = (to) => (history.state?.under === place(to) ? history.back() : go(to, true));
-addEventListener('popstate', (event) => { shutAll(); state.view = event.state ?? { name: 'list' }; draw(); });
+const up = (to) => (history.state?.under === place(to) ? history.go(-1 - deep()) : go(to, true));
+addEventListener('popstate', ({ state: now }) => {
+  const then = afterwards;
+  afterwards = null;
+  shutAll();
+  const chat = now?.name === 'chat' && inChat(now.with);
+  state.view = now ?? { name: 'list' };
+  if (chat) chat.step(STEPS[now.step] ?? 0); else draw();
+  then?.();
+});
 wide.addEventListener('change', () => { if (root.classList.contains('two')) draw(); });
 
 async function show() {
@@ -1267,7 +1283,8 @@ function zoomable(stage, image) {
 }
 const dispatch = (sub, m) => (m.packed ? client.sendFile(sub, m.packed, m.content.text, m.id, m.content.to, thingOf(m).far) : client.send(sub, m.content.text, m.id, m.content.to));
 
-// --- a conversation
+// --- a conversation. `DRAWN`: how many messages when it is opened. `MORE`: how many each time one goes further.
+const [DRAWN, MORE] = [100, 60];
 function chatView(sub) {
   const many = isGroup(sub);
   const talk = h('div', { className: `scroll dots talk ${many ? 'many' : ''}`, id: 'talk' });
@@ -1314,13 +1331,80 @@ function chatView(sub) {
   foot.addEventListener('transitionend', (e) => { if (e.propertyName === 'width') grow(); });      // the words may fit in fewer lines now
   const shut = h('p', { className: 'shut', hidden: true });
   const below = h('i', { className: 'num', hidden: true });
-  const down = h('button', { type: 'button', className: 'down', hidden: true, 'aria-label': 'Go to the last message', onclick: () => talk.scrollTo({ top: talk.scrollHeight, behavior: 'smooth' }) }, icon('M12 5v14', 'M5.5 12.5 12 19l6.5-6.5'), below);
+  const down = h('button', { type: 'button', className: 'down', hidden: true, 'aria-label': 'Go to the last message', onclick: () => { if (far()) paint(); else talk.scrollTo({ top: talk.scrollHeight, behavior: 'smooth' }); } }, icon('M12 5v14', 'M5.5 12.5 12 19l6.5-6.5'), below);
   // `quotes`: messages that others answer and are further back than what was brought. `fresh`: how many came while looking up.
-  const here = { sub, who: null, messages: [], more: false, newFrom: null, to: null, quotes: new Map(), fresh: 0, picked: new Map(), thing: null, voice: null, shy: false };
+  const here = { sub, who: null, messages: [], more: false, top: null, end: null, going: null, can: false, newFrom: null, to: null, quotes: new Map(), fresh: 0, picked: new Map(), thing: null, voice: null, shy: false };
   state.chat = here;
   // What was not sent yet outlives this screen.
   const waiting = () => state.waiting.get(sub) ?? [];
   const whose = (m) => (m.from === client.me.sub ? 'You' : many ? called(m.from) : nameOf(here.who));
+
+  // Only a stretch of the conversation is on the screen: with thousands of messages, each one that came would hold the app for seconds. `top` and `end`: the
+  // first and the last that are drawn, by their names; without an end, it goes on to the last one there is, and grows with what comes.
+  const placeOf = (id) => here.messages.findIndex((m) => m.id === id);
+  const far = () => !!here.end;      // whether the end is not on the screen
+  function stretch() {
+    const last = here.messages.length - 1;
+    let end = here.end ? placeOf(here.end) : last;
+    if (end < 0) [end, here.end] = [last, null];
+    let top = here.top ? placeOf(here.top) : -1;
+    if (top < 0 || top > end) top = Math.max(0, end - DRAWN + 1);
+    here.top = here.messages[top]?.id ?? null;
+    return [top, end];
+  }
+  // Puts on the screen what is around that one, if it is not.
+  async function near(id) {
+    if (placeOf(id) < 0) take(await client.history(sub));      // it was brought for something else
+    const [at, [top, end]] = [placeOf(id), stretch()];
+    if (at < 0 || at >= top && at <= end && end - top < 3 * DRAWN) return;      // someone going one by one makes it longer and longer
+    here.top = here.messages[Math.max(0, at - MORE)].id;
+    here.end = at + MORE >= here.messages.length - 1 ? null : here.messages[at + MORE].id;
+    paint('keep');
+  }
+  // On iPhone, a list that is still going after the finger left goes on to where it was going, whatever it is told. Held for a moment, it stops.
+  function putAt(y) {
+    if (isApplePhone) { talk.style.overflowY = 'hidden'; talk.scrollTop = y; void talk.offsetHeight; talk.style.overflowY = ''; }
+    talk.scrollTop = y;
+  }
+  // The stretch grows before one gets to where it ends, and while nothing moves: if it is all still going, it waits, unless that is as far as it goes.
+  let [growing, finger, moved] = [false, false, 0];
+  for (const type of ['touchstart', 'touchend', 'touchcancel']) talk.addEventListener(type, (e) => { finger = type === 'touchstart' || e.touches.length > 0; }, { passive: true });
+  const rest = async (up) => { while (state.chat === here && (finger || performance.now() - moved < 120) && (up ? talk.scrollTop : talk.scrollHeight - talk.scrollTop - talk.clientHeight) > 60) await new Promise((ok) => setTimeout(ok, 40)); };
+  async function further(up) {
+    if (growing || !here.messages.length) return;
+    growing = true;
+    try {
+      if (up && !placeOf(here.top) && here.more) { here.more = false; take(await client.older(sub).catch((error) => { here.more = true; throw error; })); }
+      if (up ? !stretch()[0] : !far()) return;
+      await rest(up);
+      if (state.chat !== here) return;
+      const [top, end] = stretch();
+      if (up) here.top = here.messages[Math.max(0, top - MORE)].id;
+      else here.end = end + MORE >= here.messages.length - 1 ? null : here.messages[end + MORE].id;
+      paint(up ? 'top' : 'keep');
+      if (here.going) centre(true);      // on its way to a message, and there is more above it now
+    } finally { growing = false; }
+  }
+  // Leaves it in the middle. From far away it does not fly over all there is in between: it comes from near.
+  function centre(now) {
+    const one = here.going && talk.querySelector(`[data-id="${here.going}"]`);
+    if (!one) return;
+    const [r, t] = [one.getBoundingClientRect(), talk.getBoundingClientRect()];
+    const to = Math.max(0, Math.min(talk.scrollHeight - talk.clientHeight, talk.scrollTop + r.top + r.height / 2 - t.top - t.height / 2));
+    const left = to - talk.scrollTop;
+    if (now) return putAt(to);
+    if (Math.abs(left) > t.height * 1.2) talk.scrollTop = to - Math.sign(left) * t.height * .5;
+    talk.scrollTo({ top: to, behavior: swift ? 'smooth' : 'instant' });
+  }
+  let arriving;
+  async function goTo(id, now) {
+    here.going = id;
+    clearTimeout(arriving);
+    arriving = setTimeout(() => { here.going = null; }, 900);
+    atEnd = false;
+    await near(id);
+    if (here.going === id) centre(now);
+  }
 
   // The message another one answers. It always says what that message says, and not what whoever answers says it said.
   function quoted(id) {
@@ -1334,10 +1418,9 @@ function chatView(sub) {
   // As in RemiliaNET's global chat: an arrow goes up from the answer to a smaller line, with who said it and what.
   const quote = (m, onclick, look = '') => h('button', { type: 'button', className: `quote ${look}`, onclick }, icon('M4 21V8h13', 'M16 4.5 21 8l-5 3.5z'), h('span', {}, m && h('b', {}, `${whose(m)}: `), h('i', {}, m ? gist(m) : m === false ? 'Message not available' : '…')));
   async function show(id) {
-    if (!talk.querySelector(`[data-id="${id}"]`)) await update(true);      // it was brought to be quoted
+    await goTo(id);
     const found = talk.querySelector(`[data-id="${id}"]`);
     if (!found) return;
-    found.scrollIntoView({ block: 'center', behavior: 'smooth' });
     found.classList.remove('shown');
     void found.offsetWidth;      // so that it starts again if it was already lit
     found.classList.add('shown');
@@ -1368,7 +1451,7 @@ function chatView(sub) {
     if (wrong) tell('That didn’t work', plain(wrong));
   }
   const strip = (m) => h('div', { className: 'strip', role: 'group', 'aria-label': 'React' }, REACTIONS.map((emoji) => felt(h('button', { type: 'button', 'aria-label': `React with ${emoji}`, 'aria-pressed': String(reactions(m).mine === emoji), onclick: () => { closeMenu(); react(m, emoji); } }, h('span', {}, emoji)))));
-  const canReact = (m) => m.seq && !m.deleted && !foot.hidden;
+  const canReact = (m) => m.seq && !m.deleted && here.can;
   // In a group a tap says whose they are, and one's own goes from there.
   function whoReacted(m) {
     const close = open(h('h2', {}, 'Reactions'), h('div', { className: 'choices tall' }, m.reactions.map(({ from, emoji }) => {
@@ -1401,9 +1484,12 @@ function chatView(sub) {
     const about = held?.closest('[data-id]')?.dataset.id;
     const [height, at] = [talk.scrollHeight, talk.scrollTop];
     const [parts, mine] = [[], client.me.sub];
-    const all = [...here.messages, ...waiting()];
+    if (!stay) here.top = here.end = null;      // to the end
+    const [top, end] = stretch();
+    const all = [...here.messages.slice(top, end + 1), ...(far() ? [] : waiting())];
+    const after = far() ? here.messages[end + 1] : null;
     // Their pokes go among the messages, each at its time. Those from before the oldest one brought wait for it.
-    const pokes = client.friends.pokesFrom(sub).filter((at) => here.who && (!here.more || at > here.messages[0]?.when));
+    const pokes = client.friends.pokesFrom(sub).filter((at) => here.who && (!top && !here.more || at > all[0]?.when) && (!after || at < after.when));
     let previous, dated;
     const date = (at) => { if (at && dated !== day(at)) parts.push(h('div', { className: 'cut' }, dated = day(at))); };
     const poked = (until) => { while (pokes[0] < until) { date(pokes.shift()); parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} has poked you`)); } };
@@ -1414,7 +1500,7 @@ function chatView(sub) {
       if (previous?.theirKey && m.theirKey && previous.theirKey !== m.theirKey) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)}’s safety code changed`));
       if (m.id === here.newFrom) parts.push(h('div', { className: 'cut new' }, 'New'));
       if (m.missing) parts.push(h('div', { className: 'told' }, 'A message is missing'));
-      const [own, next] = [m.from === mine, isNote(all[i + 1]) ? null : all[i + 1]];
+      const [own, next] = [m.from === mine, isNote(all[i + 1] ?? after) ? null : all[i + 1] ?? after];
       const thing = brings(m.content) && thingOf(m);
       // What did not go says so under it; a photo, on top of itself.
       const again = m.failed && ['photo', 'video'].includes(m.content.type) && h('button', { type: 'button', className: 'btn again', onclick: () => deliver(m) }, icon('M19 12a7 7 0 1 1-2.1-5', 'M17.5 3.5v4h-4'), 'Retry');
@@ -1426,7 +1512,7 @@ function chatView(sub) {
       parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, 'data-id': m.id, hue: own ? here.hue : undefined },
         m.deleted ? h('div', { className: 'bubble gone' }, gist(m))
           : holdable(`${m.from}|${m.once ?? m.id}`, bubble(), () => real([
-            m.seq && !foot.hidden && item('Reply', () => answer(m)),
+            m.seq && here.can && item('Reply', () => (find.on ? stepOut(() => answer(m)) : answer(m))),
             thing && thing.bytes && m.content.type !== 'voice' && item('Save', () => keep(thing)),
             m.content.text && item('Copy', () => navigator.clipboard.writeText(m.content.text)),
             own && m.seq && item('Delete', () => ask('Delete this message?', many ? 'It will be deleted for everyone.' : `It will be deleted for you and ${nameOf(here.who)}.`, 'Delete', async () => { await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger' }),
@@ -1441,35 +1527,37 @@ function chatView(sub) {
       previous = m;
     });
     poked(Infinity);
-    const last = previous?.theirKey;
-    if (last && here.who?.person.keys.has(here.who.person.keyId) && last !== here.who.person.keyId && !here.who.person.gone) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)}’s safety code changed`));
-    if (here.who && !here.who.person.settled && !waiting().some((m) => m.failed) && !here.who.person.keys.has(here.who.person.keyId)) parts.push(h('div', { className: 'told' }, 'Waiting for RemiliaNET. Some messages may not show yet.'));
-    if (here.lost) parts.push(h('div', { className: 'told' }, 'A message is missing'));
-    if (here.group?.apart) parts.push(h('div', { className: 'told' }, 'Someone may be missing from this group. You can make a new one with everyone.'));
+    if (!far()) {
+      const last = previous?.theirKey;
+      if (last && here.who?.person.keys.has(here.who.person.keyId) && last !== here.who.person.keyId && !here.who.person.gone) parts.push(h('div', { className: 'told' }, `${nameOf(here.who)}’s safety code changed`));
+      if (here.who && !here.who.person.settled && !waiting().some((m) => m.failed) && !here.who.person.keys.has(here.who.person.keyId)) parts.push(h('div', { className: 'told' }, 'Waiting for RemiliaNET. Some messages may not show yet.'));
+      if (here.lost) parts.push(h('div', { className: 'told' }, 'A message is missing'));
+      if (here.group?.apart) parts.push(h('div', { className: 'told' }, 'Someone may be missing from this group. You can make a new one with everyone.'));
+    }
     talk.replaceChildren(...real(parts));
+    light();
     // The menu stays open while more arrives, unless what it is about was deleted.
     if (about) { const again = talk.querySelector(`[data-id="${about}"] .bubble:not(.gone)`); if (again) (held = again).classList.add('held'); else closeMenu(); }
-    if (stay === 'top') talk.scrollTop = at + talk.scrollHeight - height;
-    else if (stay && height - at - talk.clientHeight > 80) talk.scrollTop = at;
+    if (stay === 'top') putAt(at + talk.scrollHeight - height);
+    else if (stay === 'keep' || stay && (far() || height - at - talk.clientHeight > 80)) talk.scrollTop = at;
     else talk.scrollTop = talk.scrollHeight;
     measure();
   }
   // What does not scroll by itself would move the page under the keyboard: see style.css.
   function measure() { talk.classList.toggle('short', talk.scrollHeight <= talk.clientHeight); }
   // What the app has of this conversation now, in order. Whatever was waiting and arrived stops waiting.
-  async function update(stay, past) {
-    const { messages, more, lost } = past ?? await client.history(sub);
+  function take({ messages, more, lost }) {
     Object.assign(here, { messages, more, lost });
     state.waiting.set(sub, waiting().filter((w) => !messages.some((m) => m.once === w.id)));
-    paint(stay);
   }
+  async function update(stay, past) { take(past ?? await client.history(sub)); paint(stay); bars(); if (find.on && find.words) count(here.messages, find.more || here.more); }
   // They may have left meanwhile and come back, and then this conversation is on another screen like this one.
-  async function deliver(m) {
+  async function deliver(m, stay) {
     const now = () => inChat(sub) ?? here;
     m.failed = false;
-    now().paint();
+    now().paint(stay);
     try { await dispatch(sub, m); localStorage.setItem('sent', Number(localStorage.getItem('sent') ?? 0) + 1); } catch (error) { m.failed = true; m.reason = /connection/i.test(error.message) ? null : plain(error); }
-    await now().update(now() !== here).catch(() => now().paint());
+    await now().update(stay || now() !== here).catch(() => now().paint(stay));
     refreshList().catch(() => {});      // without a line, it is done when it is back
   }
   function write() {
@@ -1555,6 +1643,7 @@ function chatView(sub) {
   // heard takes the place of the field, and the bin that of the clip.
   let changed = 0;
   function bar() {
+    bars();
     const [{ voice, thing }, full] = [here, !!input.value.trim() || !!here.thing];
     const free = voice && !voice.held;
     const was = mic.inert;
@@ -1646,16 +1735,17 @@ function chatView(sub) {
     // If the keyboard has just taken its part, this is not someone scrolling: what is below handles it.
     if (talk.clientHeight !== tall) return;
     const left = talk.scrollHeight - talk.scrollTop - tall;
-    const arrived = !atEnd && left < 40;
-    atEnd = left < 40;
+    const now = !far() && left < 40;
+    const arrived = !atEnd && now;
+    atEnd = now;
     if (atEnd) here.fresh = 0;
     if (arrived) seen();
-    down.hidden = left < 240 && !here.fresh;
+    down.hidden = !far() && left < 240 && !here.fresh;
     below.hidden = !here.fresh;
     below.textContent = here.fresh;
   }
   talk.addEventListener('scroll', look, { passive: true });
-  new ResizeObserver(() => { tall = talk.clientHeight; if (atEnd) talk.scrollTop = talk.scrollHeight; measure(); }).observe(talk);
+  new ResizeObserver(() => { tall = talk.clientHeight; if (find.on && find.now && !find.moved) goTo(find.now, true); else if (atEnd) talk.scrollTop = talk.scrollHeight; measure(); }).observe(talk);
 
   const seen = () => { if (here.messages.length && !document.hidden && atEnd) client.seen(sub).then(refreshList, () => {}); };
   async function load() {
@@ -1670,10 +1760,13 @@ function chatView(sub) {
       const why = stranger ? `Let ${nameOf(who)} message you?` : client.me.status !== 'in' ? 'You can’t send messages any more' : past.blocked ? `You blocked ${nameOf(who)}` : who.person.gone ? `${nameOf(who)} left RemiTalk` : null;
       fill(shut, why, stranger && h('span', { className: 'two-buttons' }, button('Block', () => ask(`Block ${nameOf(who)}?`, 'You won’t get their messages, and they won’t know.', 'Block', async () => { await client.block(sub, true); await refreshList(); go({ name: 'list' }); }), { className: 'btn danger' }),
         button('Accept', act(async () => { await client.letIn(sub); await load(); refreshList(); }))), past.blocked && client.me.status === 'in' && button('Unblock', act(async () => { await client.block(sub, false); await load(); refreshList(); })));
-      [foot.hidden, shut.hidden, here.shy] = [!!why, !why, !!stranger];
-      await update(false, past);
+      Object.assign(here, { can: !why, shy: !!stranger });
+      bars();
+      await update(here.loaded, past);      // whoever is reading further up stays there
+      here.loaded = true;
       seen();
       pokes();
+      if (find.on && find.more) seek();      // it was cut half way
     } catch (error) { talk.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))); }
   }
   async function loadGroup() {
@@ -1685,10 +1778,12 @@ function chatView(sub) {
     if (invited) head.replaceChildren(title('邀请', 'Invitation')); else head.replaceChildren(groupFace(group, 'small'), h('span', {}, groupChip(group), h('span', { className: 'handle' }, orConnecting(howMany(group)))));
     fill(shut, invited ? h('span', { className: 'two-buttons' }, button('Decline', () => askDecline(group), { className: 'btn danger' }), button('Join', act(async () => { await client.joinGroup(sub); await load(); refreshList(); })))
       : group.status === 'left' ? 'You left this group' : group.status === 'removed' ? 'You’re not in this group any more' : group.status === 'stale' ? 'This group changed while you were away. Ask to be invited again.' : client.me.status !== 'in' ? 'You can’t send messages any more' : null);
-    [foot.hidden, shut.hidden] = [!can, can];
-    await update(here.loaded, past);      // whoever is reading further up stays there
+    Object.assign(here, { can, asked: invited });
+    bars();
+    await update(here.loaded, past);
     here.loaded = true;
     if (!invited) seen();
+    if (find.on && find.more) seek();
   }
   // Whether they poked me. It is not waited for: the line shows up when RemiliaNET answers.
   const pokes = () => !many && client.refreshPokes().then((more) => more && inChat(sub)?.paint(true), () => {});
@@ -1701,25 +1796,177 @@ function chatView(sub) {
     const to = draft.to && await client.message(sub, draft.to).catch(() => null);
     if (to && !to.deleted && !here.to) answer(to);
   }
-  talk.addEventListener('scroll', async () => {
-    if (talk.scrollTop > 60 || !here.more) return;
-    here.more = false;
-    await update('top', await client.older(sub));
-  });
+  talk.addEventListener('scroll', () => {
+    moved = performance.now();
+    if (talk.scrollTop < 800) further(true).catch(() => {});
+    else if (far() && talk.scrollHeight - talk.scrollTop - talk.clientHeight < 800) further(false).catch(() => {});
+  }, { passive: true });
   // Something came by itself.
   async function heard(message) {
     const [own, up, quiet] = [message.from === client.me.sub, !atEnd, message.deleted || message.content.type === 'react'];
-    await update(quiet || !own);
+    await update(quiet || !own || far() || find.on);
     if (up && !own && !quiet) here.fresh++;
     look();
     seen();
   }
-  const retry = () => waiting().filter((m) => m.failed).forEach((m) => deliver(m));
-  Object.assign(here, { paint, update, load, seen, heard, pokes, retry, quit: () => { hush(); here.thing?.stop?.(); } });
+  // --- looking for words in this chat. The field comes out from under the name, and the arrows take the place of what is written. See find.js.
+  // `hits`: the messages that have them, the newest first. `now`: which one is being looked at, by its name: its place changes when more arrive. `more`:
+  // there may be more further back. `known`: what each message says, ready to be looked in.
+  const find = { on: false, words: null, hits: [], now: null, more: false, known: new Map(), stop: null, moved: false, rows: 0 };
+  const glass = ['M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13', 'M15.5 15.5 20 20'];
+  find.open = h('button', { type: 'button', className: 'btn icon', hidden: true, 'aria-label': 'Search in this chat', onclick: () => deeper('find', 1) }, icon(...glass));
+  find.typed = focusStill(h('input', { className: 'field', placeholder: 'Search', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: false, enterKeyHint: 'search', maxLength: 100, 'aria-label': 'Search in this chat' }));
+  find.bar = h('div', { className: 'finder within', hidden: true }, icon(...glass), find.typed, h('button', { type: 'button', className: 'close', 'aria-label': 'Close search', onclick: () => stepOut() }, icon('M6 6l12 12', 'M18 6 6 18')));
+  const [tally, dated] = [h('span', { role: 'status' }), h('small')];
+  // With a finger, the keyboard goes: what was found needs the room.
+  const quietly = () => { if (matchMedia('(pointer: coarse)').matches) find.typed.blur(); };
+  const arrow = (label, by, path) => h('button', { type: 'button', className: 'btn icon tool', 'aria-label': label, onclick: () => { quietly(); reach(whereNow() + by); } }, icon(path));
+  const [older, later] = [arrow('Older', 1, 'M6 15l6-6 6 6'), arrow('Newer', -1, 'M6 9l6 6 6-6')];
+  const listIt = h('button', { type: 'button', className: 'btn icon tool', 'aria-label': 'Show all', 'aria-pressed': 'false', onclick: () => { quietly(); if (find.list.hidden) deeper('all', 2); else stepOut(null, false); } }, icon('M9 6h11', 'M9 12h11', 'M9 18h11', 'M4.5 6h.01', 'M4.5 12h.01', 'M4.5 18h.01'));
+  find.list = h('div', { className: 'scroll dots found', hidden: true });
+  find.foot = h('div', { className: 'steps', hidden: true }, listIt, h('span', { className: 'count' }, tally, dated), older, later);
+  const whereNow = () => find.hits.findIndex((m) => m.id === find.now);
+  // What can be found of a message: what it says, what goes with a photo, or the name of a file.
+  const saidIn = (m) => (m.deleted || isNote(m) ? '' : m.content.type === 'file' ? String(m.content.name) : typeof m.content.text === 'string' ? plainOf(m.content.text) : '');
+  const has = (m) => {
+    if (m.deleted) return false;
+    if (!find.known.has(m.id)) find.known.set(m.id, flatten(saidIn(m)));
+    return fits(find.known.get(m.id), find.words);
+  };
+  // Marks them in what is on the screen. A word may be in parts, half of it in bold.
+  function light() {
+    talk.querySelectorAll('mark').forEach((m) => { const p = m.parentNode; m.replaceWith(...m.childNodes); p.normalize(); });
+    talk.querySelector('.said.at')?.classList.remove('at');
+    if (!find.on || !find.words) return;
+    const those = new Set(find.hits.map((m) => m.id));
+    for (const said of talk.querySelectorAll('.said')) if (those.has(said.dataset.id)) {
+      said.classList.toggle('at', said.dataset.id === find.now);
+      const [walk, texts] = [document.createTreeWalker(said.querySelector('.words-of') ?? said.querySelector('.bubble'), NodeFilter.SHOW_TEXT), []];
+      let [text, block] = ['', null];
+      while (walk.nextNode()) {
+        const [node, its] = [walk.currentNode, walk.currentNode.parentElement.closest('li, blockquote, pre, div')];
+        if (block && its !== block) text += '\n';
+        block = its;
+        texts.push({ node, from: text.length });
+        text += node.data;
+      }
+      const places = placesOf(flatten(text), find.words);
+      for (const { node, from } of texts.reverse()) for (const [a, b] of places.toReversed()) {
+        const [start, end] = [Math.max(0, a - from), Math.min(node.length, b - from)];
+        if (start >= end) continue;
+        node.splitText(end);
+        const part = node.splitText(start);
+        const mark = h('mark');
+        part.replaceWith(mark);
+        mark.append(part);
+      }
+    }
+  }
+  function tellWhere() {
+    const [at, all, listed] = [whereNow(), find.hits.length, !find.list.hidden];
+    const plus = find.more ? '+' : '';
+    tally.textContent = !find.words ? '' : !all ? (find.more ? 'Searching…' : 'No results') : listed ? `${all}${plus} ${all === 1 && !plus ? 'message' : 'messages'}` : `${at + 1} of ${all}${plus}`;
+    dated.textContent = !listed && at >= 0 ? day(find.hits[at].when) : '';
+    [older.disabled, later.disabled, listIt.disabled] = [at < 0 || at >= all - 1, at < 1, !all];
+    older.hidden = later.hidden = listed;
+    if (listed) fillFound();
+  }
+  // All of them together, by month, to go straight to one. As many rows as were asked for by going down.
+  function fillFound() {
+    let month;
+    fill(find.list, find.hits.slice(0, find.rows).map((m, i) => {
+      const its = written(m.when, { month: 'long', year: 'numeric' });
+      const [who, sign] = [isMe(m.from) ? { person: client.me, profile: client.me.profile } : many ? someoneCalled(m.from) : here.who, { photo: '📷 ', video: '🎥 ', file: '📎 ' }[m.content.type]];
+      return [its !== month && heading(month = its), h('button', { type: 'button', className: `row hit ${m.id === find.now ? 'open' : ''}`, onclick: () => stepOut(() => reach(i, true), false) },
+        face(who), h('span', {}, h('b', {}, whose(m))), h('time', {}, when(m.when)), h('span', { className: 'last' }, h('span', {}, sign, partOf(saidIn(m), find.words).map((p) => (p.found ? h('mark', {}, p.text) : p.text)))))];
+    }));
+  }
+  find.list.addEventListener('scroll', () => { if (find.rows < find.hits.length && find.list.scrollHeight - find.list.scrollTop - find.list.clientHeight < 400) { find.rows += 100; fillFound(); } }, { passive: true });
+  // `all`: what there is of the conversation until now. Whoever is on a message that still has the words stays on it; if it was deleted, the one next to it.
+  function count(all, more, again) {
+    const before = whereNow();
+    Object.assign(find, { hits: all.filter(has).reverse(), more });
+    if (whereNow() >= 0) { light(); return tellWhere(); }
+    find.now = null;
+    if (find.hits.length) return reach(again || before < 0 ? 0 : Math.min(before, find.hits.length - 1));
+    light();
+    tellWhere();
+  }
+  // What is here at once, and what is further back as it comes.
+  async function seek() {
+    find.stop?.abort();
+    const { signal } = find.stop = new AbortController();
+    const words = wordsOf(find.typed.value);
+    state.sought = { sub, typed: find.typed.value };
+    const again = String(words) !== String(find.words);
+    find.words = words;
+    find.rows = 100;
+    if (!words) { Object.assign(find, { hits: [], now: null, more: false }); light(); return tellWhere(); }
+    count(here.messages, here.more, again);
+    if (here.more) await client.whole(sub, (all, more) => { if (!signal.aborted) count(all, more); }, signal).catch(() => {});      // without a line it goes on when it is back: see load
+  }
+  async function reach(i, now) {
+    const m = find.hits[i];
+    if (!m) return;
+    Object.assign(find, { now: m.id, moved: false });
+    tellWhere();
+    light();
+    await goTo(m.id, now);
+  }
+  for (const type of ['touchmove', 'wheel']) talk.addEventListener(type, () => { find.moved = true; }, { passive: true });
+  find.typed.addEventListener('input', seek);
+  find.typed.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); stepOut(); }
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    if (matchMedia('(pointer: fine)').matches) reach(whereNow() + (e.shiftKey ? -1 : 1)); else find.typed.blur();
+  });
+  // Which bar goes at the bottom, and whether there is anything to look in.
+  function bars() {
+    [foot.hidden, shut.hidden, find.foot.hidden] = [find.on || !here.can, find.on || here.can || !shut.hasChildNodes(), !find.on];
+    find.open.hidden = !here.messages.length || !!here.asked || here.shy || !!here.voice;
+  }
+  function deeper(step, n) { history.pushState({ ...history.state, step }, ''); stepTo(n); }
+  // 0: just the chat. 1: looking for something. 2: the list of what was found.
+  function stepTo(n) {
+    if (n > 0 !== find.on) {
+      find.on = n > 0;
+      find.open.classList.toggle('taken', find.on);      // the field has its own way out
+      find.bar.hidden = false;
+      const tucked = { marginTop: `${-find.bar.offsetHeight}px` };
+      const moved = find.bar.animate(find.on ? [tucked, { marginTop: 0 }] : [{ marginTop: 0 }, tucked], { duration: 220 * swift, easing: 'cubic-bezier(.45, 0, .2, 1)' });
+      if (!find.on) {
+        find.stop?.abort();
+        find.typed.value = '';
+        Object.assign(find, { words: null, hits: [], now: null, more: false });
+        find.known.clear();
+        find.typed.blur();
+        light();
+        moved.finished.then(() => { find.bar.hidden = !find.on; look(); }, () => {});
+      }
+      bars();
+      if (find.on) find.typed.focus({ preventScroll: true }); else if (matchMedia('(pointer: fine)').matches && here.can) input.focus({ preventScroll: true });
+    }
+    find.list.hidden = n < 2;
+    talk.classList.toggle('still', n === 2);      // what is behind the list does not move
+    listIt.ariaPressed = String(n === 2);
+    if (n === 2) find.rows = Math.max(100, whereNow() + 50); else find.list.replaceChildren();
+    tellWhere();
+    if (n === 2) find.list.querySelector('.open')?.scrollIntoView({ block: 'center' });
+  }
+
+  const retry = () => waiting().filter((m) => m.failed).forEach((m) => deliver(m, true));
+  Object.assign(here, { paint, update, load, seen, heard, pokes, retry, step: stepTo, busy: () => far() || find.on, quit: () => { find.stop?.abort(); hush(); here.thing?.stop?.(); } });
   bar();
-  const view = win(h('header', { className: 'bar back chat' }, back(history.state?.under?.startsWith('strangers') ? { name: 'strangers' } : undefined), head), talk, h('div', { className: 'float' }, down), foot, shut);
-  for (const type of ['dragover', 'drop']) view.addEventListener(type, (e) => { e.preventDefault(); if (type === 'drop' && !foot.hidden && thingIn(e.dataTransfer)) attach(thingIn(e.dataTransfer)); });
-  view.addEventListener('shown', () => { load().then(resume); if (matchMedia('(pointer: fine)').matches) input.focus(); });
+  const view = win(h('header', { className: 'bar back chat' }, back(history.state?.under?.startsWith('strangers') ? { name: 'strangers' } : undefined), head, h('span', { className: 'end' }, find.open)), find.bar, h('div', { className: 'pile' }, talk, find.list), h('div', { className: 'float' }, down), foot, find.foot, shut);
+  for (const type of ['dragover', 'drop']) view.addEventListener(type, (e) => { e.preventDefault(); if (type === 'drop' && here.can && !find.on && thingIn(e.dataTransfer)) attach(thingIn(e.dataTransfer)); });
+  view.addEventListener('shown', () => {
+    // The screen may be made again with someone looking for something: a window that gets wide, for one.
+    const sought = deep() && state.sought?.sub === sub ? state.sought.typed : null;
+    if (deep()) history.replaceState({ ...history.state, step: sought === null ? undefined : 'find' }, '');
+    load().then(resume);
+    if (sought !== null) { find.typed.value = sought; stepTo(1); seek(); } else if (matchMedia('(pointer: fine)').matches) input.focus();
+  });
   return view;
 }
 
@@ -1777,7 +2024,7 @@ const isCalm = () => {
   const [chat, talk] = [inChat(state.view.with), root.querySelector('#talk')];
   if (talk && talk.scrollHeight - talk.scrollTop - talk.clientHeight > 240) return false;      // reading further up: that place would be lost
   if (['newchat', 'pick', 'newgroup', 'editgroup'].includes(state.view.name)) return false;
-  return root.classList.contains('two') && !document.querySelector('dialog, .menu') && !choosing && !chat?.voice && !chat?.thing && !finder.typed.value && (speaking?.paused ?? true)
+  return root.classList.contains('two') && !document.querySelector('dialog, .menu') && !choosing && !chat?.busy() && !chat?.voice && !chat?.thing && !finder.typed.value && (speaking?.paused ?? true)
     && ![...state.waiting.values()].some((all) => all.length) && Date.now() - touched > (document.hidden || touched < came ? 1 : 5) * 60_000;
 };
 async function keepUp(every = 10 * 60_000) {

@@ -132,6 +132,8 @@ database. Until that person starts over, they could also pass for any of that pe
 - Someone can choose to get messages only from their friends on RemiliaNET. The server does not know who writes to whom, so it is
   their own app that puts the others apart, without a notice and without telling whoever wrote. It asks RemiliaNET about everyone
   here, and not only about the people they talk to.
+- Words are looked for in one chat at a time, and in one's own app ([find.js](find.js)): it brings the whole conversation, still locked,
+  and looks in it there. The server sees that a box was read from its end to its beginning, as when it is exported, and not why.
 - A reaction is a message that names another one, and it is seen on that one. Only a few emojis count, whatever the other side sends.
   It rings nowhere, and the server cannot tell it from any other message ([order.js](order.js)).
 - A photo is drawn again before it goes, smaller, and then everything in the file that is not the picture is taken off: the place, the date,
@@ -179,6 +181,7 @@ Node 22 and Chrome. There is nothing to install.
 node --test test/*.test.mjs
 node test/browser.mjs
 node test/browser-groups.mjs
+node test/browser-find.mjs
 ```
 
 The second walks people through the app in a separate Chrome, with a temporary profile and virtual passkeys, and
@@ -199,6 +202,7 @@ people in, and `http://mengana.localhost:3000`.
 | `order.js`, `bells.js`, `sw.js` | The order and time of messages, notices, and how they are shown |
 | `groups.js`, `seats.js` | Groups: which ones there are and who is in them, and how a message is locked for several people |
 | `files.js` | How photos, voices and files are locked |
+| `find.js` | Finding words in what was said in a chat |
 | `video.js` | How a video is made smaller |
 | `photos.js`, `voice.js` | What is taken off a photo or a recording, and how a voice is recorded |
 | `words.js` | Bold, italic, lists and the others, and addresses, in what is written |

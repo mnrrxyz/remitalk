@@ -19,6 +19,7 @@ import { cover, sealId, uncover } from './permits.js';
 import { backupSecret, createPasskey, makeBackupKey, makeBox, makeVault, openBox, openVault, usePasskey } from './vault.js';
 
 const [PAGE, STOCK] = [60, 5];
+const [LARGE, AT_ONCE] = [100, 4];      // for a whole conversation: as many as the server gives, and several pages at a time
 const NOT_YOU = 'The server says you are someone else. Nothing was sent.';
 const NOT_HERE = 'That person is not here any more.';
 
@@ -632,13 +633,22 @@ export class Client extends EventTarget {
       for (const m of messages) { const opened = await this.unlock(box, m); if (opened) this.invitation(box, opened); }
     });
   }
-  goBack(box) {
+  // `fast`: for whoever wants all of it.
+  goBack(box, fast) {
     return this.inTurn(box, async () => {
-      const { messages, more } = await this.quiet('read', { box: box.box, before: box.first, limit: PAGE });
+      const { messages, more } = fast ? await this.pages(box.box, box.first) : await this.quiet('read', { box: box.box, before: box.first, limit: PAGE });
       const opened = (await Promise.all(messages.map((m) => this.unlock(box, m)))).filter(Boolean);
       box.first = more ? messages[0].seq : 1;
       for (const m of opened) if (!box.messages.has(m.id)) box.messages.set(m.id, m);
     });
+  }
+  // Several pages of a box at the same time, as if they were one. Its messages are numbered one by one, so it is known where each page begins.
+  async pages(box, before) {
+    const from = Array.from({ length: AT_ONCE }, (_, i) => before - i * LARGE).filter((one) => one > 1);
+    const rows = new Map();
+    for (const { messages } of await Promise.all(from.map((one) => this.quiet('read', { box, before: one, limit: LARGE })))) for (const m of messages) rows.set(m.seq, m);
+    const messages = [...rows.values()].sort((a, b) => a.seq - b.seq);
+    return { messages, more: messages.length > 0 && messages[0].seq > 1 };
   }
   // What this person may see: not what they deleted for themselves, nor what came while the other person was blocked.
   async view(sub) {
@@ -701,7 +711,20 @@ export class Client extends EventTarget {
     }
   }
   async older(sub) { return isGroup(sub) ? this.groups.older(sub) : this.history(sub, (await this.view(sub)).all.length + PAGE); }
-  async everything(sub) { return (await this.history(sub, Infinity)).messages; }
+  // All of it. `tell(all, more)`: what there is until then, each time more comes. `signal`: to stop.
+  async whole(sub, tell = () => {}, signal) {
+    await this.talk();
+    await this.settle();
+    if (isGroup(sub)) return this.groups.every(sub, tell, signal);
+    for (;;) {
+      const { all, more } = await this.view(sub);
+      if (signal?.aborted) return all;
+      tell(all, !!more);
+      if (!more) return all;
+      await this.goBack(more, true);
+    }
+  }
+  async everything(sub) { return this.whole(sub); }
 
   // One at a time in each conversation: the place of each one depends on the one before. `once` tells this message from any
   // other: if there is no way to know whether it arrived, it can be sent again with the same one. `to`: the message it answers, by

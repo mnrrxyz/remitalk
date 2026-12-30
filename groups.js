@@ -192,11 +192,11 @@ export class Groups {
     if (who() !== before) g.behind = true;
   }
   put(g, m) { g.messages.set(m.id, m); }
-  goBack(g) {
+  goBack(g, fast) {
     return this.inTurn(g, async () => {
       const since = g.slip.data.since ?? 1;
       if (g.first <= since) return;
-      const { messages } = await this.client.quiet('read', { box: g.room.box, before: g.first, limit: PAGE });
+      const { messages } = fast ? await this.client.pages(g.room.box, g.first) : await this.client.quiet('read', { box: g.room.box, before: g.first, limit: PAGE });
       const { shown, expect } = await readBack(this.ctx(), g.state, messages.filter((m) => m.seq >= since), g.trail);
       g.trail = expect;
       g.first = Math.max(since, messages[0]?.seq ?? since);
@@ -594,6 +594,17 @@ export class Groups {
     return { messages: all, more, lost, newFrom: this.unread(g, all)[0]?.id ?? null, blocked: false, stranger: false };
   }
   async older(id) { return this.history(id, (await this.view(await this.open(id))).all.length + 60); }
+  async every(id, tell, signal) {
+    await this.ready;
+    const g = await this.open(id);
+    for (;;) {
+      const { all, more } = await this.view(g);
+      if (signal?.aborted) return all;
+      tell(all, more);
+      if (!more) return all;
+      await this.goBack(g, true);
+    }
+  }
   async message(id, name) {
     const g = await this.open(id);
     for (;;) {

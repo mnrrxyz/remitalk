@@ -72,7 +72,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .talk { padding: 10px 12px 12px; display: flex; flex-direction: column; }
 .talk > :first-child { margin-top: auto; }
 /* With a keyboard, iPhone lets a finger move the whole page. Only what has something to scroll. */
-.typing .bar, .typing .foot, .typing .talk.short { touch-action: none; }
+.typing .bar, .typing :is(.foot, .steps, .within), .typing .talk.short { touch-action: none; }
 .cut { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 12px; color: var(--soft); } .cut::before, .cut::after { content: ""; flex: 1; border-top: 1px solid #cfcfcf; }
 .cut.new { color: var(--mark); } .cut.new::before, .cut.new::after { border-color: var(--mark); opacity: .45; }
 .told { padding: 8px 20px; text-align: center; font-style: italic; font-size: 13px; color: var(--soft); }
@@ -179,6 +179,12 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 .group > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; } .group > .card { justify-content: flex-start; } .group small { display: block; font-size: 12px; line-height: 16px; color: var(--soft); }
 .bar.joined { border-bottom: 0; }
 .finder { flex: none; position: relative; padding: 2px 10px 10px; background: var(--bar); border-bottom: 1.5px solid var(--line); color: var(--soft); } .finder > svg { position: absolute; left: 20px; top: 12px; width: 18px; height: 18px; stroke-width: 2; pointer-events: none; } .finder .field { min-height: 38px; padding: 7px 10px 7px 34px; border-radius: 6px; color: var(--ink); } .searching .finder .field { padding-right: 38px; } .finder .close { color: var(--ink); } .finder .close { position: absolute; right: 17px; top: 9px; } .finder .close[hidden] { display: none; }
+/* Looking for words in a chat. The field comes out from under the bar, and what was found goes over the conversation. */
+mark { color: inherit; background: #ccd0f2; border-radius: 3px; box-shadow: 0 0 0 1.5px #ccd0f2; } .at mark { color: #fff; background: var(--title); box-shadow: 0 0 0 1.5px var(--title); } .said.at .bubble { border-color: var(--title); }
+.finder.within .field { padding-right: 38px; } .bar.chat:has(~ .within:not([hidden])) { border-bottom-color: transparent; } .bar .taken { visibility: hidden; }
+.pile { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); } .pile > .scroll { grid-area: 1 / 1; } .pile > .found { padding-bottom: 0; z-index: 1; } .win:has(> .steps:not([hidden])) .float { display: none; }
+.row.hit { align-items: start; } .row.hit > span:nth-child(2) b { font-weight: 400; color: var(--title); } .row.hit .last span { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.steps { flex: none; position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-top: 1px solid #d5d5d5; background: #fff; } .steps .count { flex: 1; min-width: 0; display: grid; padding-left: 4px; line-height: 17px; color: var(--soft); font-size: 14px; } .steps small { font-size: 12px; } .steps .tool { flex: none; width: 40px; height: 40px; display: grid; place-items: center; } .steps .tool[hidden] { display: none; } .steps .tool:disabled { opacity: .4; } .steps [aria-pressed="true"] { background: var(--title); border-color: var(--title); color: #fff; }
 /* Lines that lead somewhere or do something, in groups. */
 .opts { background: #fff; border-block: 1px solid #ddd; margin-block: 12px; } .opts + .opts { margin-top: 0; } .heading { margin: 14px 14px 6px; font: inherit; font-size: 13px; color: var(--soft); } .heading + .opts { margin-top: 0; }
 /* Something to do with all of a list, under it and in no box: it is not one more of them. */
@@ -256,7 +262,8 @@ body:has(#app.from-two) { background: url(/paper.png) 50% 0 / 44px 44px, linear-
   .talk { padding: 10px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left)); }
   .scroll:last-child { padding-bottom: env(safe-area-inset-bottom); }
   .write { padding: 9px max(12px, env(safe-area-inset-right)) max(9px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
-  .bar + .write, .typing .write { padding-bottom: 9px; }      /* the search field, or the keyboard is there */
+  .steps { padding: 9px max(12px, env(safe-area-inset-right)) max(9px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+  .bar + .write, .typing :is(.write, .steps) { padding-bottom: 9px; }      /* the search field, or the keyboard is there */
   .shut { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 }
 /* A finger is not a mouse: what it was over is not chosen, and there is no key to say where one is. */

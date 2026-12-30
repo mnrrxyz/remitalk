@@ -64,9 +64,9 @@ export async function person(handle, { context, keys = true } = {}) {
 }
 
 export const step = (text) => console.log(`ok  ${text}`);
-export function noErrors() {
+export function noErrors(but = /^$/) {
   const problems = events.filter((e) => (e.method === 'Log.entryAdded' && e.params.entry.level === 'error') || e.method === 'Runtime.exceptionThrown').map((e) => e.params.entry?.text ?? e.params.exceptionDetails.exception?.description ?? e.params.exceptionDetails.text);
-  assert.deepEqual(problems.filter((t) => !/404|ERR_BLOCKED_BY_CLIENT/.test(t)), []);
+  assert.deepEqual(problems.filter((t) => !/404|ERR_BLOCKED_BY_CLIENT/.test(t) && !but.test(t)), []);
 }
 // Runs `story`, and leaves nothing open behind it.
 export async function tell(story) {
