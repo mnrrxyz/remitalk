@@ -800,6 +800,34 @@ await tell(async () => {
     await fulano.js(`window.WebSocket = wire`);
     await fulano.js(`document.querySelector('.again').click()`);
     await fulano.until(`!document.querySelector('.again') && !document.querySelector('.sending')`, 'gone out');
+    // One that weighs takes a small one with it, which fits in one part and has nothing but the picture either. What fits in one part goes alone.
+    const packs = (w, h, busy) => fulano.js(`(async () => {
+      const c = Object.assign(document.createElement('canvas'), { width: ${w}, height: ${h} }), p = c.getContext('2d'), all = p.createImageData(${w}, ${h});
+      for (let i = 0, n = 7; i < all.data.length; i++) { n = n * 16807 % 2147483647; all.data[i] = i % 4 === 3 ? 255 : 90 + (${busy} ? n % 80 : 0); }
+      p.putImageData(all, 0, 0);
+      const { encrypt } = crypto.subtle, clear = [];
+      crypto.subtle.encrypt = function (how, key, data) { if (data.byteLength === 98304) clear.push(new Uint8Array(data)); return encrypt.call(this, how, key, data); };
+      const d = new DataTransfer();
+      d.items.add(new File([await new Promise((ok) => c.toBlob(ok, 'image/jpeg', .9)), 'MotionPhoto_Data'], 'IMG.jpg', { type: 'image/jpeg' }));
+      const f = document.querySelector('input[type=file]');
+      f.files = d.files;
+      f.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 200 && document.querySelector('.send').disabled; i++) await new Promise((ok) => setTimeout(ok, 25));
+      crypto.subtle.encrypt = encrypt;
+      const sizes = [];
+      for (const part of clear) if (part[4] === 0xff && part[5] === 0xd8 && new DataView(part.buffer).getUint32(0) <= 98300) {
+        const jpeg = part.slice(4, 4 + new DataView(part.buffer).getUint32(0)), image = await createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' }));
+        sizes.push([image.width, image.height, /Exif|Motion/.test(new TextDecoder('latin1').decode(jpeg))]);
+      }
+      return { parts: clear.length, alone: sizes };
+    })()`);
+    const heavy = await packs(1600, 1200, true);
+    assert.deepEqual(heavy.alone, [[640, 480, false]]);
+    assert.ok(heavy.parts > 2, `the photo is in ${heavy.parts - 1} parts`);
+    await fulano.tap('Send');
+    await fulano.until(`!document.querySelector('.sending') && !document.querySelector('.answering:not([hidden])')`, 'the one that weighs, gone out');
+    assert.deepEqual(await packs(1600, 1200, false), { parts: 1, alone: [[1600, 1200, false]] });
+    await fulano.tap('Remove');
     await fulano.tap('Back');
     step('a photo goes with nothing on it but the picture, opens by itself, and has its menu; a file goes as it is');
 

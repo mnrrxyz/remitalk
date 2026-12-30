@@ -1,8 +1,10 @@
 // Photos. They are made smaller, and everything that is not the picture is taken off them.
 
 import { must } from './bytes.js';
+import { ONE } from './files.js';
 
 const [SIDE, HEAVY] = [1600, 1_200_000];      // pixels, bytes
+const LITTLE = 640;      // of the small one, which always fits in one part: see files.js
 
 // --- what a JPEG is made of. Each piece says what it is: the picture itself, or things about it, like the place, the date, the phone or a
 // smaller copy. `each(kind, from, to)`. Whatever comes after the end is not looked at.
@@ -38,7 +40,24 @@ export function sizeOf(jpeg) {
   must(size && size.w > 0 && size.h > 0 && Math.max(size.w, size.h) <= 2 * SIDE, 'That is not a photo.');
   return size;
 }
-// Drawn again, smaller: only what is seen goes on.
+// What was drawn, as a JPEG with nothing else in it, as good as fits.
+async function written(canvas, heavy, quality) {
+  for (; ; quality -= 0.14) {
+    const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', quality));
+    if (blob && (blob.size <= heavy || quality < 0.2)) return bare(new Uint8Array(await blob.arrayBuffer()));
+  }
+}
+// A small one of a photo, or of what a video shows, to be seen among many without bringing the whole of it. It is drawn before anything is waited for:
+// the picture of a video goes on.
+export function littleOf(picture, w, h) {
+  const scale = Math.min(1, LITTLE / Math.max(w, h));
+  const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) });
+  const pen = canvas.getContext('2d');
+  pen.imageSmoothingQuality = 'high';
+  pen.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  return written(canvas, ONE, 0.7);
+}
+// Drawn again, smaller: only what is seen goes on. Gives { bytes, little }.
 export async function shrink(file) {
   const address = URL.createObjectURL(file);
   try {
@@ -52,9 +71,7 @@ export async function shrink(file) {
     pen.fillRect(0, 0, canvas.width, canvas.height);
     pen.imageSmoothingQuality = 'high';
     pen.drawImage(image, 0, 0, canvas.width, canvas.height);
-    for (let quality = 0.82; ; quality -= 0.14) {
-      const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', quality));
-      if (blob && (blob.size <= HEAVY || quality < 0.4)) return bare(new Uint8Array(await blob.arrayBuffer()));
-    }
+    const little = littleOf(canvas, canvas.width, canvas.height);
+    return { bytes: await written(canvas, HEAVY, 0.82), little: await little };
   } finally { URL.revokeObjectURL(address); }
 }

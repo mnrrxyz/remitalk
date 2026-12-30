@@ -734,7 +734,7 @@ export class Client extends EventTarget {
   // in files.js. If it is tried again, it goes on from the part that was missing. `far(share)`: how much of it has gone, or come.
   async sendFile(sub, packed, text, once, to, far = () => {}) {
     await this.talk();
-    if (packed.poster) await this.upload(packed.poster);      // of a video: see files.js
+    if (packed.poster) await this.upload(packed.poster);      // the small photo of a photo or a video: see files.js
     await this.upload(packed, far);
     return this.queue(sub, { ...packed.said, ...(text && { text }), once, ...(to && { to }) });
   }

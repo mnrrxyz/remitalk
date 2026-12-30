@@ -3,8 +3,8 @@ import * as config from './config.js';
 import { fromB64, random, toB64 } from './bytes.js';
 import { Client } from './client.js';
 import { REACTIONS } from './order.js';
-import { brings, LARGEST, nameOf as fileName, pack } from './files.js';
-import { bare, shrink, sizeOf } from './photos.js';
+import { brings, LARGEST, nameOf as fileName, ONE, pack, packWith } from './files.js';
+import { shrink, sizeOf } from './photos.js';
 import { store } from './store.js';
 import { versionOf } from './version.js';
 import { isName, looksSigned, SEATS } from './seats.js';
@@ -937,7 +937,7 @@ function groupForm(now, members, withBio) {
 }
 // The middle of a photo, small.
 async function square(file) {
-  const image = await createImageBitmap(new Blob([await shrink(file)], { type: 'image/jpeg' }));
+  const image = await createImageBitmap(new Blob([(await shrink(file)).bytes], { type: 'image/jpeg' }));
   const [side, size] = [Math.min(image.width, image.height), 320];
   const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
   canvas.getContext('2d').drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, size, size);
@@ -1590,11 +1590,8 @@ function chatView(sub) {
     thing.stop = () => over.abort();
     try {
       const made = await squeeze(file, (done) => share.replaceChildren(`${Math.round(done * 100)}%`), { signal: over.signal });
-      thing.poster = bare(made.poster);
-      const poster = await pack(thing.poster, { type: 'photo' });
-      const { type, ...where } = poster.said;
-      thing.bytes = made.bytes;
-      thing.packed = { ...await pack(made.bytes, { type: 'video', w: made.w, h: made.h, seconds: made.seconds, poster: { file: where.file, key: where.key, parts: where.parts, sum: where.sum } }), poster };
+      [thing.bytes, thing.poster] = [made.bytes, made.poster];
+      thing.packed = await packWith(made.bytes, { type: 'video', w: made.w, h: made.h, seconds: made.seconds }, made.poster);
       image.src = URL.createObjectURL(new Blob([thing.poster], { type: 'image/jpeg' }));
       share.replaceChildren(spoken(made.seconds));
     } catch (error) {
@@ -1624,9 +1621,11 @@ function chatView(sub) {
       if (shrunk) {
         // done
       } else if (picture) {
-        thing.bytes = await shrink(file);
+        const { bytes, little } = await shrink(file);
+        thing.bytes = bytes;
         thumb.src = URL.createObjectURL(new Blob([thing.bytes], { type: 'image/jpeg' }));
-        thing.packed = await pack(thing.bytes, { type: 'photo', ...sizeOf(thing.bytes) });
+        const said = { type: 'photo', ...sizeOf(bytes) };
+        thing.packed = await (bytes.length > ONE ? packWith(bytes, said, little) : pack(bytes, said));      // in one part, a small one would save nothing
       } else {
         if (file.size > LARGEST) throw new Error('Files can be up to 10 MB.');
         if (!file.size) throw new Error('This file is empty.');

@@ -3,6 +3,7 @@
 // says nothing else: no place, no date, no phone.
 
 import { must } from './bytes.js';
+import { littleOf } from './photos.js';
 
 const LARGEST = 10 * 2 ** 20;
 export const LONGEST = 180;      // seconds
@@ -265,7 +266,7 @@ async function once(file, { video, sound, seconds }, plan, far, signal) {
       pen.setTransform(1, 0, 0, 1, plan.w / 2, plan.h / 2);
       pen.rotate(video.turn * Math.PI / 180);
       pen.drawImage(frame, -w / 2, -h / 2, w, h);
-      poster ??= posterOf(canvas);
+      poster ??= littleOf(canvas, canvas.width, canvas.height);
       if (!encoder) return;
       const next = new VideoFrame(canvas, { timestamp: Math.round((at + video.delay) * 1e6), duration: Math.round(1e6 / 30) });
       const keyFrame = at - lastKey >= 2;
@@ -327,11 +328,4 @@ async function soundOf(file, { samples, scale, start, delay, end, esds, channels
   if (delay && kept.length) kept.at(0).long += Math.round(delay * scale);
   const skip = Math.max(0, Math.round(from - samples[first].dts));
   return { scale, skip, samples: kept, entry: box('mp4a', new Uint8Array(6), u(2, 1), new Uint8Array(8), u(2, channels, 16, 0, 0), u(4, scale < 65536 ? scale * 65536 : 0), box('esds', esds)) };
-}
-async function posterOf(canvas) {
-  const scale = Math.min(1, 640 / Math.max(canvas.width, canvas.height));
-  const small = Object.assign(document.createElement('canvas'), { width: Math.round(canvas.width * scale), height: Math.round(canvas.height * scale) });
-  small.getContext('2d').drawImage(canvas, 0, 0, small.width, small.height);
-  const blob = await new Promise((ok) => small.toBlob(ok, 'image/jpeg', .7));
-  return new Uint8Array(await blob.arrayBuffer());
 }

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sha256, toB64, utf8 } from '../bytes.js';
-import { nameOf, pack as lock, unpack } from '../files.js';
+import { filesOf, isWhole, nameOf, ONE, pack as lock, packWith, unpack } from '../files.js';
 import { bare, sizeOf } from '../photos.js';
 import { world } from './helpers.mjs';
 
@@ -70,6 +70,35 @@ given('a photo arrives, says what was written with it, and goes from the server 
   assert.deepEqual(kept(), [0, 0]);
   await assert.rejects(b.file(got.content), { code: 'gone' });
   assert.equal((await b.history(a.me.sub)).messages.at(-1).deleted, true);
+});
+
+given('a photo goes with a small one, which comes by itself, and both go from the server when it is deleted', async (w) => {
+  const [a, b] = await two(w);
+  const [photo, little] = [jpeg({ much: 250_000 }), jpeg({ w: 64, h: 48, much: 900 })];
+  const packed = await packWith(photo, { type: 'photo', ...sizeOf(photo) }, little);
+  assert.deepEqual([packed.said.parts, packed.said.poster.parts, Object.keys(packed.said.poster).sort()], [3, 1, ['file', 'key', 'parts', 'sum']]);
+  assert.ok(packed.said.key !== packed.said.poster.key);
+  assert.deepEqual(filesOf(packed.said), [packed.said.file, packed.said.poster.file]);
+  const sent = await a.sendFile(b.me.sub, packed, 'two of them', 'x');
+  await calm();
+  const { content } = (await b.history(a.me.sub)).messages[0];
+  const taken = () => w.lines.flatMap((l) => l.said).filter((s) => s.up).map((s) => JSON.parse(s.text)).filter((s) => s.ask === 'take').length;
+  assert.deepEqual(await b.file({ type: 'photo', ...content.poster }), little);
+  assert.equal(taken(), 1, 'the small one comes without the other');
+  assert.deepEqual(await b.file(content), photo);
+  const heard = w.log.join('\n');
+  for (const secret of [content.poster.key, content.poster.sum, 'poster']) assert.ok(!heard.includes(secret), secret);
+  assert.equal(w.hub.row('SELECT COUNT(*) AS n FROM files').n, 4);
+  await a.erase(b.me.sub, sent.id);
+  assert.deepEqual([w.hub.row('SELECT COUNT(*) AS n FROM files').n, w.hub.row(`SELECT value FROM state WHERE name = 'files'`).value], [0, 0]);
+});
+
+test('a photo without a small one is still one, and with nonsense for one it is not', async () => {
+  const { said } = await packWith(jpeg({ much: 200_000 }), { type: 'photo', w: 640, h: 480 }, jpeg());
+  const { poster, ...before } = said;
+  assert.ok(isWhole(said) && isWhole(before));
+  for (const bad of [null, 'x', {}, { ...poster, file: '../x' }, { ...poster, key: 7 }, { ...poster, parts: 3 }, { ...poster, parts: 0 }]) assert.ok(!isWhole({ ...said, poster: bad }), JSON.stringify(bad));
+  for (const [much, parts] of [[ONE, 1], [ONE + 1, 2]]) assert.equal((await lock(new Uint8Array(much))).said.parts, parts);
 });
 
 given('if the line falls halfway it goes on from there, and it is not sent twice', async (w) => {

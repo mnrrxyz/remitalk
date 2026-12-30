@@ -5,6 +5,7 @@ import { fromB64, must, random, sha256, toB64, utf8 } from './bytes.js';
 
 const [PART, MOST] = [98_304, 107];      // bytes of a part, and parts
 export const LARGEST = 10 * 2 ** 20;
+export const ONE = PART - 4;      // the most that fits in one part, with its length
 
 // The first four bytes say how long it is, and the rest is filled up: the server sees how many parts there are and nothing else.
 const about = (file, part, parts) => utf8(`remitalk/v1/file|${file}|${part}|${parts}`);
@@ -21,6 +22,11 @@ export async function pack(bytes, more) {
     return toB64(new Uint8Array([...iv, ...new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: about(file, i, parts) }, lock, all.subarray(i * PART, (i + 1) * PART)))]));
   }));
   return { said: { ...more, file, key: toB64(key), parts, sum: await sha256(bytes) }, locked };
+}
+// The same, with a small photo of it, which goes on its own: `poster` is another one like this.
+export async function packWith(bytes, more, little) {
+  const poster = await pack(little);
+  return { ...await pack(bytes, { ...more, poster: poster.said }), poster };
 }
 // `take(part)` brings one. `sum`: nobody can put something else in the place of what was sent, not even whoever sent it.
 const no = () => { throw new Error('This can’t be opened.'); };
@@ -42,11 +48,13 @@ export async function unpack({ file, key, parts, sum }, take) {
 const count = (n, most) => Number.isSafeInteger(n) && n > 0 && n <= most;
 // Where something is and how it opens.
 const isPlace = (c) => /^[\w-]{22}$/.test(c?.file) && [c.key, c.sum].every((s) => /^[\w-]{43}$/.test(s)) && count(c.parts, MOST);
+const isLittle = (c) => isPlace(c) && c.parts <= 2;
 const KINDS = {
-  photo: (c) => count(c.w, 3200) && count(c.h, 3200) && c.parts <= 16,
+  // `poster`: a small photo of what is brought, for where there are many. Photos did not always come with one.
+  photo: (c) => count(c.w, 3200) && count(c.h, 3200) && c.parts <= 16 && (c.poster === undefined || isLittle(c.poster)),
   voice: (c) => Number.isFinite(c.seconds) && c.seconds > 0 && c.seconds <= 3600 && Array.isArray(c.wave) && c.wave.length > 0 && c.wave.length <= 64 && c.wave.every((n) => Number.isSafeInteger(n) && n >= 0 && n < 32),
-  // A video comes with a small photo of its beginning, which is kept apart: the message stays as small as the others.
-  video: (c) => count(c.w, 1280) && count(c.h, 1280) && Number.isFinite(c.seconds) && c.seconds > 0 && c.seconds <= 181 && isPlace(c.poster) && c.poster.parts <= 2,
+  // Of a video, it is of its beginning. It is kept apart: the message stays as small as the others.
+  video: (c) => count(c.w, 1280) && count(c.h, 1280) && Number.isFinite(c.seconds) && c.seconds > 0 && c.seconds <= 181 && isLittle(c.poster),
   file: (c) => typeof c.name === 'string' && c.name === nameOf(c.name) && count(c.size, LARGEST),
 };
 export const brings = (c) => Object.hasOwn(KINDS, c?.type);

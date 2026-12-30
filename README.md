@@ -56,7 +56,7 @@ Google learn only that something arrived.
   two lines have in common is the one those two share. The address of a notice says the same to them. Nobody outside can check
   which version the server is running. Reading would still not be possible.
 - While a photo, a voice or a file goes or comes, the server can tell that it is not words, because of what it weighs, and on which of its
-  nameless lines. With
+  nameless lines. A photo or a video goes as two things, one of them small, so it can also tell it from a voice or a file. With
   words it cannot tell a message from a reaction.
 - A copy of the database shows which boxes are of groups, because their messages are larger, and which of those messages changed the
   group, because nobody can erase them. A group's bell leads to more devices, which gives an idea of how many people there are. It does
@@ -137,7 +137,8 @@ database. Until that person starts over, they could also pass for any of that pe
 - A reaction is a message that names another one, and it is seen on that one. Only a few emojis count, whatever the other side sends.
   It rings nowhere, and the server cannot tell it from any other message ([order.js](order.js)).
 - A photo is drawn again before it goes, smaller, and then everything in the file that is not the picture is taken off: the place, the date,
-  the phone, small copies, whatever is stuck at the end ([photos.js](photos.js)). A voice does not say when it was recorded nor with what,
+  the phone, small copies, whatever is stuck at the end ([photos.js](photos.js)). A small one goes with it, apart and locked in the same way, so that where many are seen
+  the whole of each does not have to come. A voice does not say when it was recorded nor with what,
   and a video does not say where it was taken ([voice.js](voice.js)). Any other file goes as it is, with whatever it says inside.
 - A video is made smaller before it goes, on the phone, to fit in 10 MB: the picture is decoded and encoded again with what the browser
   has, the sound goes as it was, and the file is written anew, so it says nothing else ([video.js](video.js)). A still photo of its
