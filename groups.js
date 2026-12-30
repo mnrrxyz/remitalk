@@ -408,6 +408,7 @@ export class Groups {
   async answer() {
     const { client } = this;
     if (!this.index) return;
+    let unknown = false;
     for (const ask of this.came.splice(0)) {
       const { sub, seq } = ask;
       if ((this.bad.get(sub) ?? 0) >= EACH || (await client.about(sub)).data.blocked) continue;
@@ -417,7 +418,20 @@ export class Groups {
       if ((this.index.data.done?.[`${gid}|${sub}`] ?? 0) >= seq || this.isHere(gid)) continue;
       if (client.isFriend(sub) && this.count() < MOST && !this.all.get(`g:${gid}`)?.state?.stale) { await this.enter(found, false).catch((error) => { this.wrong = error; }); continue; }
       await this.keepAsk(found);
+      unknown ||= !client.isFriend(sub);
     }
+    // They may have become friends since RemiliaNET was last asked. It is asked about everyone, as when a profile is opened, so it is not told who
+    // this is about. Nobody waits for it.
+    if (unknown) client.refreshFriends('soon').catch(() => {});
+  }
+  // Once it is known who one's friends are: an invitation of theirs that was waiting for a yes does not need it.
+  async answerFriends() {
+    await this.ready;
+    const waiting = Object.entries(this.index?.data.asks ?? {}).map(([gid, asks]) => [gid, asks.filter(({ sub }) => this.client.isFriend(sub))]).filter(([, asks]) => asks.length);
+    if (!waiting.length) return;
+    this.came.push(...waiting.flatMap(([, asks]) => asks));
+    await this.answer();
+    for (const [gid] of waiting) this.client.emit('key', { with: `g:${gid}` });      // the invitation may be on the screen
   }
   async keepAsk({ gid, room, seq, print, sub, keyId, at }) {
     await this.client.change(this.index, (index) => {

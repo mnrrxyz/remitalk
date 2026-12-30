@@ -552,10 +552,12 @@ await tell(async () => {
   const menu = () => fulano.js(`[...document.querySelectorAll('.menu button')].map((b) => b.textContent)`);
   const quiet = await spot('Mengana');
   await fulano.call('Emulation.setFocusEmulationEnabled', { enabled: true });
-  // This step fails now and then, and it is not known why. If it does, it says what may have closed the menu.
-  await fulano.js(`(() => { window.shutBy = []; for (const type of ['resize', 'blur', 'popstate', 'wheel', 'pointerdown', 'keydown']) addEventListener(type, () => shutBy.push(type), true); })()`);
+  // The list is painted again with the finger on it, as when a message arrives: the menu is that of the row that is there now. It was left on
+  // the screen, and nothing took it away.
+  await fulano.js(`window.under = [...document.querySelectorAll('.row')].find((r) => r.textContent.includes('Mengana')); under.addEventListener('touchstart', () => document.querySelector('.finder input').dispatchEvent(new Event('focus')), { once: true })`);
   await fulano.touch('touchStart', { x: quiet.x, y: quiet.y });
   await fulano.until(`!!document.querySelector('.menu')`, 'the menu');
+  assert.deepEqual(await fulano.js(`[under.isConnected, document.querySelectorAll('.row.held').length]`), [false, 1]);
   await fulano.touch('touchEnd');
   await wait(100);
   assert.deepEqual([await menu(), await fulano.js(`history.state.name`)], [['Mark as unread', 'Mute', 'Delete'], 'list']);      // and the chat does not open
@@ -564,7 +566,7 @@ await tell(async () => {
   await fulano.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   const selectable = await fulano.js(`(() => { const all = [...document.querySelectorAll('body *')].filter((e) => e.offsetParent && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())); return [matchMedia('(pointer: coarse)').matches, all.filter((e) => getComputedStyle(e).webkitUserSelect !== 'none').map((e) => e.textContent), getComputedStyle(document.querySelector('.field')).webkitUserSelect, document.querySelector('.menu button').dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }))]; })()`);
   await fulano.call('Emulation.setTouchEmulationEnabled', { enabled: false });
-  assert.deepEqual(selectable, [true, [], 'text', false], `the text under the finger could be selected. Before that: ${await fulano.js('shutBy.join()')}. ${JSON.stringify(selectable)}`);
+  assert.deepEqual(selectable, [true, [], 'text', false]);
   await fulano.tap('Mark as unread');
   await fulano.call('Emulation.setFocusEmulationEnabled', { enabled: false });
   await fulano.until(`document.querySelector('.row.unread .num')?.getAttribute('aria-label') === 'Unread'`, 'the mark');

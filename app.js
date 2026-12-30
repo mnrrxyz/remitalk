@@ -470,7 +470,7 @@ finder.typed.addEventListener('keydown', (e) => {
 });
 
 // `found`: among what was looked for, where it matters more whether someone is blocked than when they last wrote.
-const row = (c, found) => holdable(h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
+const row = (c, found) => holdable(c.with, h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
   looks(c), h('span', {}, c.group ? [groupChip(c.group), h('span', { className: 'handle crowd', role: 'img', 'aria-label': howMany(c.group) }, icon(...GROUP), String(inside(c.group)))] : [chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)]), found && c.blocked ? badge('Blocked', 'bad') : h('time', {}, c.last.when ? when(c.latest?.when ?? c.last.when) : ''),
   h('span', { className: 'last' }, h('span', {}, preview(c)), c.muted && h('span', { className: 'hush', role: 'img', 'aria-label': 'Muted' }, icon('M6 17v-6a6 6 0 0 1 12 0v6', 'M4 17h16', 'M10.5 21h3', 'M3.5 3.5l17 17')),
     (c.unread > 0 || c.marked) && h('i', { className: 'num', 'aria-label': c.unread ? undefined : 'Unread' }, c.unread ? String(c.unread) : ''))), () => real([
@@ -1067,9 +1067,12 @@ function lift(layer, what, strip, menu, byTouch) {
   };
 }
 const HOLD = 420;
-function holdable(bubble, items, strip = () => null) {
-  let timer;
-  let from;
+// `name`: whose or what it is. A list is painted again when anything arrives, also while a finger is on it: then the menu is that of the one that took its
+// place, if there is one.
+function holdable(name, bubble, items, strip = () => null) {
+  let [timer, from, opened] = [];
+  bubble.dataset.holds = name;
+  bubble.hold = (at) => openMenu(bubble, at, items(), true, strip());
   const stop = () => clearTimeout(timer);
   bubble.addEventListener('contextmenu', (e) => {
     const text = getSelection();
@@ -1081,11 +1084,18 @@ function holdable(bubble, items, strip = () => null) {
   // iPhone does not turn a long press into a right click.
   bubble.addEventListener('touchstart', (e) => {
     if (e.touches.length > 1) return stop();
+    opened = false;
     from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-    timer = setTimeout(() => { buzz(18); openMenu(bubble, from, items(), true, strip()); }, HOLD);
+    timer = setTimeout(() => {
+      const now = bubble.isConnected ? bubble : [...root.querySelectorAll('[data-holds]')].find((b) => b.dataset.holds === name);
+      if (!now) return;
+      opened = true;
+      buzz(18);
+      now.hold(from);
+    }, HOLD);
   }, { passive: true });
   bubble.addEventListener('touchmove', (e) => { if (Math.hypot(e.touches[0].clientX - from.x, e.touches[0].clientY - from.y) > 9) stop(); }, { passive: true });
-  bubble.addEventListener('touchend', (e) => { stop(); if (bubble.classList.contains('held')) e.preventDefault(); });
+  bubble.addEventListener('touchend', (e) => { stop(); if (opened || bubble.classList.contains('held')) e.preventDefault(); });
   bubble.addEventListener('touchcancel', stop);
   return bubble;
 }
@@ -1413,7 +1423,7 @@ function chatView(sub) {
       if (to) parts.push(quote(quoted(to), () => show(to), own ? 'mine' : ''));
       parts.push(h('div', { className: `said ${own ? 'mine' : ''} ${previous?.from !== m.from ? 'first' : ''}`, 'data-id': m.id, hue: own ? here.hue : undefined },
         m.deleted ? h('div', { className: 'bubble gone' }, gist(m))
-          : holdable(bubble(), () => real([
+          : holdable(`${m.from}|${m.once ?? m.id}`, bubble(), () => real([
             m.seq && !foot.hidden && item('Reply', () => answer(m)),
             thing && thing.bytes && m.content.type !== 'voice' && item('Save', () => keep(thing)),
             m.content.text && item('Copy', () => navigator.clipboard.writeText(m.content.text)),

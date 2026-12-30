@@ -40,6 +40,7 @@ export async function person(handle, { context, keys = true } = {}) {
   const tap = async (label) => {
     const found = `[...(document.querySelector('dialog[open]') ?? document).querySelectorAll('button')].find((b) => !b.disabled && b.offsetParent && !b.closest('[inert]') && (b.textContent.trim() === ${JSON.stringify(label)} || b.ariaLabel === ${JSON.stringify(label)}))`;
     await until(`!!${found}`, `button ${label}`);
+    if (/passkey/i.test(label)) await call('Page.bringToFront');      // all of them are in one Chrome, which gives no passkeys to a page that is behind
     await js(`${found}.click()`);
   };
   // A line of Settings, by how it starts. `now` is what it says at the end.

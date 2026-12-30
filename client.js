@@ -859,6 +859,7 @@ export class Client extends EventTarget {
   async refreshFriends(now) {
     const people = await this.here();
     if (!(await this.friends.refresh(people, now))) return false;
+    this.groups.answerFriends().catch(() => {});
     if (this.only && String(this.theirs().sort()) !== String([...this.book.data.friends ?? []].sort())) { await this.change(this.book, (book) => { book.friends = this.theirs(); }); await this.hook(); }
     return true;
   }

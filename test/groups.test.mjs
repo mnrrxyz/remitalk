@@ -78,6 +78,64 @@ given('if someone who is not a friend adds them, they have to say yes', async (w
   assert.deepEqual(await said(b, id), ['hello']);
 });
 
+// Who is a friend comes here from RemiliaNET, as in the app: in the other tests it is just said.
+const friendsAre = (w, one, other) => w.remilia.friends.add([one, other].sort().join(' '));
+const waits = async (one, id) => (await one.chats()).find((c) => c.with === id).asks;
+
+given('an invitation read before knowing that it is from a friend lets them in as soon as it is known', async (w) => {
+  const a = await w.join('fulano');
+  friendsAre(w, 'fulano', 'mengana');
+  const b = await w.join('mengana', a);      // an account just made: nobody has asked RemiliaNET yet
+  const c = await w.join('zutano', a);
+  for (const one of [a, b, c]) await one.update();
+  const refresh = b.friends.refresh;
+  b.friends.refresh = async () => false;      // RemiliaNET takes long
+  const id = await group(w, [a, b, c]);
+  assert.deepEqual([await waits(b, id), await waits(c, id)], [true, true]);
+  b.friends.refresh = refresh;
+  let told = 0;
+  b.addEventListener('key', ({ detail }) => { if (detail.with === id) told++; });
+  await b.refreshFriends();
+  await quiet(a, b, c);
+  assert.deepEqual([await waits(b, id), await waits(c, id)], [false, true], 'whoever is not a friend still has to say yes');
+  assert.ok(told, 'and a screen with the invitation finds out');
+  assert.deepEqual((await a.groupOf(id)).members.filter((m) => m.invited).map((m) => m.sub), [c.me.sub]);
+  await a.send(id, 'hello');
+  assert.deepEqual(await said(b, id), ['hello']);
+});
+
+given('someone who became a friend after the last look: it is asked again when they add this person, about everyone', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  const c = await w.join('zutano', a);
+  for (const one of [a, b, c]) await one.update();
+  await b.refreshFriends();
+  friendsAre(w, 'fulano', 'mengana');
+  b.friends.kept.at -= 60_000;
+  assert.equal(await b.refreshFriends(), false, 'by itself it would take hours');
+  w.remilia.asked.length = 0;
+  const id = await group(w, [a, b]);
+  assert.equal(await waits(b, id), false);
+  assert.deepEqual(w.remilia.asked.filter((x) => x.startsWith('mengana ')).sort(), ['mengana fulano', 'mengana zutano']);
+});
+
+given('saying yes by hand at the same time as it is known, or having said no', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  for (const one of [a, b]) await one.update();
+  b.friends.refresh = async () => false;
+  const [one, other] = [await group(w, [a, b]), await group(w, [a, b], 'another')];
+  await b.declineGroup(other);
+  b.friends.refresh = async () => true;
+  b.isFriend = () => true;
+  await Promise.all([b.joinGroup(one), b.refreshFriends()]);
+  await quiet(a, b);
+  assert.deepEqual((await b.chats()).map((c) => [c.with, c.asks]), [[one, false]]);
+  assert.deepEqual(words(await a.history(one)).filter((x) => x === '[joined]').length <= 1, true);
+  await b.send(one, 'here');
+  assert.deepEqual(await said(a, one), ['here']);
+});
+
 given('someone who comes in later reads from there on, and nothing seems to be missing', async (w) => {
   const [a, b, c] = await four(w);
   const id = await group(w, [a, b]);
