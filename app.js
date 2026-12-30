@@ -969,6 +969,8 @@ let closeMenu = () => {};
 let held = null;      // what the menu that is open is about
 function openMenu(bubble, at, items, byTouch, strip) {
   closeMenu();
+  strip ||= null;      // none, where one cannot react
+  if (!items.length && !strip) return;      // a voice, where one cannot write either: there is nothing to do with it
   const menu = h('div', { className: 'menu', role: 'menu' }, items);
   const lifts = byTouch || bubble.matches('.bubble');      // with a mouse, the menu of a chat is next to it
   const layer = h('div', { className: `over-all ${lifts ? 'lift' : ''}`, onmousedown: (e) => e.preventDefault() }, strip, menu);

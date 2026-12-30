@@ -352,6 +352,19 @@ await tell(async () => {
   await fulano.sees('Unblock');
   await fulano.tap('Back');
   await fulano.sees('You blocked Mengana');
+  // Where one cannot write there are no reactions, and what is held has its menu all the same, that goes away. It was left on top of everything.
+  {
+    const at = await fulano.js(`(() => { const r = [...document.querySelectorAll('#talk .bubble')].at(-1).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    const away = async (how) => { await fulano.until(`!!document.querySelector('.over-all .menu')`, `the menu, ${how}`); assert.equal(await fulano.js(`document.querySelectorAll('.over-all .strip').length`), 0); await fulano.mouse('mousePressed', { x: 200, y: 20 }, 'left'); await fulano.mouse('mouseReleased', { x: 200, y: 20 }, 'left'); await fulano.until(`!document.querySelector('.over-all, .held')`, `the menu gone, ${how}`); };
+    await fulano.touch('touchStart', at);
+    await fulano.until(`!!document.querySelector('.over-all')`, 'something');
+    await fulano.touch('touchEnd');
+    await away('with a finger');
+    await fulano.mouse('mousePressed', at, 'right');
+    await fulano.mouse('mouseReleased', at, 'right');
+    await away('with a mouse');
+    assert.equal(await fulano.js('history.state.name'), 'chat');
+  }
   await fulano.shot('18-blocked');
   await lost.say('are you there?');
   await lost.sees('are you there?');
