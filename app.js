@@ -353,27 +353,63 @@ const shareIsHidden = system === 'iPhone' && Number(agent.match(/Version\/(\d+)/
 const isArc = () => system === 'iPhone' && 'onHeadAdded' in window;
 const [pageMenu, share, more, plus, arcMenu] = [['M4 7h16', 'M4 12h16', 'M4 17h11'], ['M12 14V3', 'M8.5 6.5 12 3l3.5 3.5', 'M8 10H6v11h12V10h-2'], ['M5 9l7 7 7-7'], ['M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z', 'M12 8.5v7', 'M8.5 12h7'], ['M5 15l7-7 7 7']];
 
+// Chrome on Android, and those like it, let the page put a button that installs. They say when they are ready, which is a moment after it opens.
+let installer = null;
+const canInstall = system === 'Android' && !installed && new Promise((ok) => {
+  addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); installer = event; ok(true); });
+  setTimeout(() => ok(false), 1500);
+});
+async function install() {
+  const { outcome } = await installer.prompt().then((said) => said ?? installer.userChoice);
+  installer = null;      // it is good for once
+  if (outcome === 'accepted') return doors.installed();
+  state.inBrowser = true;
+  await show();
+}
+
+// The invite someone came with: what goes after # in the address, which GitHub does not see. It is kept until it is used, because logging in
+// goes through another page. On iPhone it also stays in the address: Add to Home Screen takes it from there, and the app opens with it.
+const codeIn = (hash) => hash.match(/^#([0-9A-Z]{8})$/i)?.[1].toUpperCase();
+const invited = {
+  get code() { return localStorage.getItem('invite'); },
+  keep(code) { if (code) localStorage.setItem('invite', code); return code; },
+  drop() { localStorage.removeItem('invite'); },
+};
+const inviteAtStart = invited.keep(codeIn(location.hash));
+addEventListener('hashchange', () => {
+  if (!invited.keep(codeIn(location.hash))) return;
+  history.replaceState(history.state, '', isApplePhone && !installed ? location.hash : '/');
+  if (!root.matches('.two')) show();
+});
+
 const doors = {
   install() {
+    if (installer) return alone(top('安装', 'Install'), words(says('Install RemiTalk'), blue('Install', act(install)), small('Not now', () => { state.inBrowser = true; show(); })), true);
     const add = h('li', {}, 'Tap ', icon(...plus), ' Add to Home Screen');
     const through = (menu) => h('li', {}, 'Tap ', icon(...menu), ' then ', icon(...share), ' Share');
     const before = isArc() ? through(arcMenu) : shareIsHidden ? [through(pageMenu), h('li', {}, 'Tap ', icon(...more), ' View More')] : h('li', {}, 'Tap ', icon(...share), ' Share');
-    alone(top('安装', 'Install'), words(says('Get notifications'),
+    alone(top('安装', 'Install'), words(says('Install RemiTalk'),
       h('ol', {}, before, add),
       small('Not now', () => { state.inBrowser = true; show(); })), true);
   },
+  installed() { alone(top('安装', 'Install'), words(says('Installed'), h('p', {}, 'Open RemiTalk from your home screen.'), small('Stay here', () => { state.inBrowser = true; show(); })), true); },
   login() {
     const wrong = problem();
     if (state.wrong) wrong.append(state.wrong);
     state.wrong = null;
-    alone(top('登录', 'Log in'), words(h('p', {}, 'Private messages on RemiliaNET.'),
+    alone(top('登录', 'Log in'), words(state.open && says('You have an invite'), h('p', {}, 'Private messages on RemiliaNET.'),
       loginButton(act(async () => location.assign(await client.loginAddress()), wrong), 'remilia-login--classic-navy remilia-login--block remilia-login--logo-center'), wrong), true);
   },
   invite() {
     const wrong = problem();
-    alone(top('邀请', 'Invitation'), words(says('Invite-only for now'), passOut('You can log in again with RemiliaNET.'), blue('Request access', act(async () => { await client.request(); show(); }, wrong)), wrong));
+    alone(top('邀请', 'Invitation'), words(says(state.over === 'full' ? 'This invite is full' : state.over ? 'This invite has ended' : 'Invite-only for now'), passOut('You can log in again with RemiliaNET.'), blue('Request access', act(async () => { await client.request(); show(); }, wrong)), wrong));
   },
-  asked() { alone(top('邀请', 'Invitation'), words(says('Request sent'), passOut('You can log in again with RemiliaNET.'), h('p', {}, 'You’ll get in once it’s approved.'))); },
+  asked() {
+    const wrong = problem();
+    const told = notices.waits;
+    alone(top('邀请', 'Invitation'), words(says('Request sent'), passOut('You can log in again with RemiliaNET.'), h('p', {}, told ? 'You’ll get a notification once it’s approved.' : 'You’ll get in once it’s approved.'),
+      !told && notices.possible && Notification.permission !== 'denied' && blue('Notify me', act(async () => { await notices.wait(); show(); }, wrong)), wrong));
+  },
   lock() {
     const wrong = problem();
     alone(top('密钥', 'Passkey'), words(says('Protect your messages'), passOut('You can log in again with RemiliaNET.'), blue('Create passkey', act(async () => { await client.lock('passkey'); show(); }, wrong)), wrong,
@@ -490,7 +526,14 @@ async function show() {
 async function whereOneIs() {
   let where;
   try { where = await client.where(); } catch { where = 'login'; }
-  if (where === 'login' && isApplePhone && !installed && !state.inBrowser) return doors.install();
+  if (where === 'login' && !state.inBrowser && ((isApplePhone && !installed) || (canInstall && await canInstall && installer))) return doors.install();
+  state.open = state.over = null;
+  if (invited.code) {
+    if (where === 'login') state.open = await client.peek(invited.code).catch(() => false);
+    else if (['invite', 'asked'].includes(where)) { state.over = await client.join(invited.code); where = await client.where(); }
+    if (!['login', 'invite', 'asked'].includes(where)) invited.drop();      // they are in
+  }
+  if (where === 'asked') notices.waitOn().catch(() => {});
   if (where !== 'ready') { state.waiting.clear(); things.clear(); littles.clear(); state.chats = []; state.show = 'all'; return doors[where](); }
   // Whoever has just come in sees that something is going on, and has nothing to touch twice.
   if (!root.matches('.two') && !state.chats.length) comingUp();
@@ -614,7 +657,7 @@ function found(text) {
   const mine = state.chats.filter(({ person, profile, group }) => (group ? [group.name] : [person.handle, profile?.name ?? '']).some((s) => s.toLowerCase().includes(text)));
   const others = finder.asked === text ? finder.people.filter(({ person }) => !state.chats.some((c) => c.with === person.sub)) : [];
   const start = (who) => someone(who, act(async () => { const { person } = await client.find(who.person.handle); leaveSearch(); go({ name: 'chat', with: person.sub }); }, finder.wrong), finder.blocked.has(who.person.sub) && badge('Blocked', 'bad'));
-  const invite = button('Copy invite link', () => copy(location.origin, invite), { className: 'btn' });
+  const invite = button('Copy RemiTalk link', () => copy(location.origin, invite), { className: 'btn' });
   const nobody = !mine.length && !others.length && (text.length < 2 || finder.asked === text || client.me.status !== 'in');
   return [finder.wrong, mine.length > 0 && [heading('Chats'), mine.map((c) => row(c, true))], others.length > 0 && [heading('People'), others.map(start)], nobody && h('div', { className: 'empty' }, h('span', {}, `No results for “${text}”`), invite)];
 }
@@ -686,15 +729,26 @@ const notices = {
     await this.leave(await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64(config.PUSH_PUBLIC_KEY) }));
   },
   // The address, and the keys to lock what goes to it.
-  leave(held) {
-    const { endpoint, keys: { p256dh, auth } } = held.toJSON();
-    return client.notify(JSON.stringify({ endpoint, p256dh, auth }));
+  async leave(held) {
+    if (client.me.owner) client.ask('alert', { address: this.addressOf(held) }).catch(() => {});      // for when someone asks to be let in
+    return client.notify(this.addressOf(held));
   },
-  async stop() { localStorage.removeItem('notices'); await (await this.held())?.unsubscribe(); await client.notify(null); },
+  addressOf(held) { const { endpoint, keys: { p256dh, auth } } = held.toJSON(); return JSON.stringify({ endpoint, p256dh, auth }); },
+  async stop() { localStorage.removeItem('notices'); await (await this.held())?.unsubscribe(); if (client.me.owner) client.ask('alert', { address: null }).catch(() => {}); await client.notify(null); },
+  // For whoever waits to be let in. That address says who they are, so once in they get another one: see `refresh`.
+  get waits() { return !!localStorage.getItem('waits') && this.possible && Notification.permission === 'granted'; },
+  async wait() { if (await this.allow()) { localStorage.setItem('waits', 'on'); await this.waitOn(); } },
+  async waitOn() {
+    if (!this.waits) return;
+    const worker = await navigator.serviceWorker.ready;
+    const held = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64(config.PUSH_PUBLIC_KEY) });
+    await client.ask('alert', { address: this.addressOf(held) });
+  },
   // The address can change by itself, iPhone sometimes loses it, and it may have just been allowed in the phone's settings. So
   // every time one comes to the app, today's is left where it goes.
   async refresh() {
     if (!this.possible || Notification.permission !== 'granted') return;
+    if (localStorage.getItem('waits')) { await (await this.held())?.unsubscribe(); localStorage.removeItem('waits'); }
     const held = await this.held();
     if (held) localStorage.setItem('notices', 'on');
     if (held) await this.leave(held); else if (this.wanted) await this.subscribe();
@@ -725,6 +779,7 @@ const notices = {
   async follow() {
     if (!this.possible || document.hidden || !root.classList.contains('two')) return;
     const sub = await this.tapped();
+    if (sub === 'requests') { if (client.me.owner && !document.querySelector('dialog') && !choosing && !state.chat?.voice) go({ name: 'requests' }); return; }
     if (sub?.startsWith('added:')) { this.added = { by: sub.slice(6), at: Date.now() }; return this.toAdded(); }
     if (!sub || inChat(sub) || !(isGroup(sub) ? state.chats.some((c) => c.with === sub) : client.people.has(sub)) || state.chat?.voice || choosing || document.querySelector('dialog')) return;
     go({ name: 'chat', with: sub });
@@ -813,7 +868,7 @@ const views = {
     const typed = h('input', { className: 'field', placeholder: 'Search', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, enterKeyHint: 'search', 'aria-label': 'Search' });
     const group = newGroup();
     const start = (who) => someone(who, act(async () => { const { person } = await client.find(who.person.handle); go({ name: 'chat', with: person.sub }, true); }, wrong));
-    const invite = button('Copy invite link', () => copy(location.origin, invite), { className: 'btn' });
+    const invite = button('Copy RemiTalk link', () => copy(location.origin, invite), { className: 'btn' });
     let all = null;
     function paint() {
       const text = typed.value.trim().replace(/^~/, '').toLowerCase();
@@ -947,12 +1002,12 @@ const views = {
   },
 
   settings() {
-    const end = Object.fromEntries(['requests', 'devices', 'backup', 'blocked', 'from'].map((name) => [name, h('span', { className: 'now' })]));
+    const end = Object.fromEntries(['requests', 'invites', 'devices', 'backup', 'blocked', 'from'].map((name) => [name, h('span', { className: 'now' })]));
     const bell = toggle('Notifications', false, async (on) => { try { await (on ? notices.start() : notices.stop()); } finally { await state.ring(); } });
     state.ring = async () => { bell.ariaChecked = String(await notices.on()); };
     const body = h('div', { className: 'scroll dots' },
       h('div', { className: 'group' }, me()),
-      client.me.owner && lines(line('Requests', { to: { name: 'requests' }, end: end.requests })),
+      client.me.owner && lines(line('Requests', { to: { name: 'requests' }, end: end.requests }), line('Invites', { to: { name: 'invites' }, end: end.invites })),
       lines(line('Messages from', { end: end.from, run: () => choose('Messages from', ['Everyone', 'Friends'], client.only ? 'Friends' : 'Everyone', async (o) => {
         if (o === 'Friends') await withFriends({ what: 'only' }); else { await client.setOnly(false); await refreshList(); }
         from();
@@ -969,6 +1024,7 @@ const views = {
     from();
     const say = (where, what) => what().then((text) => where.replaceChildren(text), () => {});
     if (client.me.owner) say(end.requests, async () => String((await client.ask('requests')).filter((r) => r.status === 'asked').length || ''));
+    if (client.me.owner) say(end.invites, async () => String((await client.ask('invites')).all.filter((i) => !i.over).length || 'None'));
     if (notices.possible) state.ring().catch(() => {});
     say(end.devices, async () => String((await client.devices()).length));
     say(end.backup, async () => ((await client.ways()).includes('backup') ? 'Saved' : 'None'));
@@ -999,18 +1055,64 @@ const views = {
 
   requests() {
     return inner('请求', 'Requests', async () => {
-      const all = await client.ask('requests');
+      const [all, { members, cap }] = await Promise.all([client.ask('requests'), client.ask('invites')]);
+      const about = (r) => [r.at && when(r.at), r.came].filter(Boolean).join(' · ');
       const those = (status) => all.filter((r) => r.status === status);
       const letIn = (r) => async () => { await client.ask('approve', { sub: r.sub }); draw(); };
       const part = (title, list, make) => list.length > 0 && [heading(title), lines(list.map(make))];
       if (!all.length) return h('div', { className: 'empty' }, 'No requests');
       return [
-        part('Waiting', those('asked'), (r) => h('div', { className: 'opt' }, h('span', {}, `~${r.handle}`, h('small', {}, when(r.at))), button('Approve', act(letIn(r))))),
-        part('Members', those('in'), (r) => line(`~${r.handle}`, { look: 'goes', run: () => ask(`Remove ~${r.handle}?`, 'They’ll keep their chats, but won’t be able to write.', 'Remove', async () => { await client.ask('remove', { sub: r.sub }); draw(); }) })),
+        part('Waiting', those('asked'), (r) => h('div', { className: 'opt' }, h('span', {}, `~${r.handle}`, h('small', {}, about(r))), button('Approve', act(letIn(r))))),
+        part(`Members, ${members} of ${cap}`, those('in'), (r) => line(`~${r.handle}`, { look: 'goes', under: about(r), run: () => ask(`Remove ~${r.handle}?`, 'They’ll keep their chats, but won’t be able to write.', 'Remove', async () => { await client.ask('remove', { sub: r.sub }); draw(); }) })),
         part('Removed', those('removed'), (r) => line(`~${r.handle}`, { look: 'goes', run: () => ask(`Let ~${r.handle} back in?`, '', 'Let in', letIn(r), '') })),
       ];
     });
   },
+
+  // Links that let in a number of people, for some time. Only the owner has them.
+  invites() {
+    return inner('邀请', 'Invites', async () => {
+      const { all } = await client.ask('invites');
+      const part = (title, those) => those.length > 0 && [heading(title), lines(those.map((i) => line(i.name, { to: { name: 'invite', with: i.id }, under: howIsIt(i) })))];
+      return [h('button', { type: 'button', className: 'row add', onclick: () => go({ name: 'newinvite' }) }, h('span', { className: 'face' }, icon(...LINK)), h('span', {}, 'New invite')),
+        part('Open', all.filter((i) => !i.over)), part('Past', all.filter((i) => i.over))];
+    });
+  },
+  newinvite() {
+    const now = { spots: '20', lasts: '2 days' };
+    const name = h('input', { className: 'field', placeholder: 'Name', maxLength: 40, autocomplete: 'off', enterKeyHint: 'done', 'aria-label': 'Name' });
+    const wrong = problem();
+    const pick = (label, what, options) => { const end = h('span', { className: 'now' }, now[what]); return line(label, { end, run: () => choose(label, options, now[what], (o) => { now[what] = o; end.textContent = o; }) }); };
+    const make = button('Create', act(async () => { const { id } = await client.ask('invite', { name: name.value.trim(), spots: Number(now.spots), hours: LASTS[now.lasts] }); goInstead({ name: 'invite', with: id }); }, wrong), { className: 'btn main', disabled: true });
+    name.addEventListener('input', () => { make.disabled = !name.value.trim(); });
+    const view = win(barEnd(topBack('邀请', 'New invite', { name: 'invites' }), make), h('div', { className: 'scroll dots' }, h('div', { className: 'portrait form' }, name, wrong),
+      lines(pick('Spots', 'spots', ['10', '20', '30', '50']), pick('Lasts', 'lasts', Object.keys(LASTS)))));
+    view.addEventListener('shown', () => { if (matchMedia('(pointer: fine)').matches) name.focus(); });
+    return view;
+  },
+  invite({ with: id }) {
+    const body = h('div', { className: 'scroll dots' });
+    client.ask('invites').then(({ all }) => {
+      const i = all.find((one) => one.id === id);
+      if (!i) return up({ name: 'invites' });
+      const url = `${location.origin}/#${i.code}`;
+      const copyIt = button('Copy link', () => copy(url, copyIt));
+      fill(body, h('div', { className: 'portrait invite' }, h('strong', {}, i.name),
+        h('div', { className: 'spots', 'aria-hidden': 'true' }, Array.from({ length: i.spots }, (_, n) => h('i', { className: n < i.taken ? 'taken' : '' }))),
+        h('p', {}, howIsIt(i)),
+        !i.over && h('div', { className: 'code' }, url.replace('https://', '')),
+        !i.over && h('div', { className: 'two-buttons' }, copyIt, navigator.share && button('Share', () => navigator.share({ url }).catch(() => {}), { className: 'btn main' }))),
+      !i.over && h('button', { type: 'button', className: 'apart danger', onclick: () => ask('Close this invite?', 'The link will stop working.', 'Close', async () => { await client.ask('closeInvite', { id }); draw(); }) }, 'Close invite'),
+      i.joined.length > 0 && [heading('Joined'), i.joined.map(({ sub, handle }) => (client.people.has(sub) ? someone(client.people.get(sub), () => go({ name: 'profile', with: sub })) : lines(h('div', { className: 'opt' }, h('span', {}, `~${handle}`)))))]);      // without a passkey yet, there is no profile
+    }).catch((error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));
+    return win(topBack('邀请', 'Invite', { name: 'invites' }), body);
+  },
+};
+const LINK = ['M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1.2 1.2', 'M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1.2-1.2'];
+const LASTS = { '1 day': 24, '2 days': 48, '1 week': 168 };
+const howIsIt = ({ taken, spots, over, left }) => {
+  const hours = Math.ceil(left / 3_600_000);
+  return `${taken} of ${spots} joined · ${over ? { full: 'Full', ended: 'Ended', closed: 'Closed' }[over] : hours > 24 ? `${Math.ceil(hours / 24)} days left` : `${hours} ${hours === 1 ? 'hour' : 'hours'} left`}`;
 };
 
 // --- what there is to do with a group and its people
@@ -2408,7 +2510,7 @@ client.addEventListener('message', async ({ detail }) => {
 });
 client.addEventListener('seen', refreshList);
 client.addEventListener('key', ({ detail }) => { inChat(detail.with)?.load(); if (state.view.name === 'group' && state.view.with === detail.with) draw(); refreshList(); });
-client.addEventListener('request', () => { if (state.view.name === 'requests') draw(); });
+client.addEventListener('request', () => { if (['requests', 'invites', 'invite'].includes(state.view.name) && !document.querySelector('dialog')) draw(); });
 client.addEventListener('status', () => show());
 client.addEventListener('line', async ({ detail }) => {
   const returned = detail.up && !state.up;
@@ -2480,7 +2582,7 @@ if ('serviceWorker' in navigator) {
 const params = new URLSearchParams(location.search);
 const restarted = JSON.parse(sessionStorage.getItem('restarted'));
 if (restarted?.view) { state.view = restarted.view; sessionStorage.setItem('restarted', JSON.stringify({ at: restarted.at })); }
-history.replaceState(state.view, '', '/');        // the login code does not stay in the address or the history
+history.replaceState(state.view, '', inviteAtStart && isApplePhone && !installed ? `/#${inviteAtStart}` : '/');        // the login code does not stay in the address or the history
 state.starting = true;
 try {
   await client.start().catch((error) => {

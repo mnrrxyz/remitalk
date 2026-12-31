@@ -160,7 +160,7 @@ await tell(async () => {
   step('a new device opens the same messages with the backup key');
 
   await fulano.tap('Settings');
-  await fulano.until(`[...document.querySelectorAll('.now')].filter((n) => n.textContent).length === 4`, 'how things are');      // nobody is asking to get in
+  await fulano.until(`[...document.querySelectorAll('.now')].filter((n) => n.textContent).length === 5`, 'how things are');      // nobody is asking to get in
   await fulano.shot('12-settings');
   await fulano.line('Devices', '2');
   await fulano.sees('Last active today');
@@ -1117,7 +1117,7 @@ await tell(async () => {
   const invite = () => zutano.js(`document.querySelector('.empty .btn').getBoundingClientRect().width`);
   const wide = await invite();
   await zutano.js(`navigator.clipboard.writeText = async () => {}`);
-  await zutano.tap('Copy invite link');
+  await zutano.tap('Copy RemiTalk link');
   await zutano.sees('Copied');
   assert.equal(await invite(), wide);
   await zutano.tap('Clear');

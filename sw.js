@@ -24,6 +24,12 @@ function change(key, work) {
 const noticesOf = async (sub) => (await self.registration.getNotifications()).filter((n) => n.data?.sub === sub);
 
 async function show(said) {
+  // For a person, and not from a bell. Whoever waited is in; and the owner hears that someone asks.
+  if (said?.in) return ['You’re in', { body: 'Open RemiTalk to start', icon: '/icon-192.png', tag: 'in' }];
+  if (typeof said?.asked === 'string') {
+    await change('shown', (all) => new Map(all).set('requests', true));
+    return [`~${said.asked}`, { body: 'Asked to join', icon: '/icon-192.png', tag: `asked:${said.asked}`, data: { sub: 'requests' } }];
+  }
   const who = said && (await change('callers', (all) => all))?.get(said.bell);
   if (!who || !(said.n > 0)) return null;
   const { sub, handle, name, door } = who;      // `name`: of a group

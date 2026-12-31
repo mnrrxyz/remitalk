@@ -51,6 +51,15 @@ test('a notice says who wrote and how many are unread, one for each person', asy
     assert.deepEqual(p.seen, ['~zutano: New message', '~mengana: 3 new messages']);
   }
 });
+test('someone asks to be let in, and whoever waited is in: these say it without a bell', async () => {
+  const p = phone();
+  await p.push({ asked: 'zutano' });
+  await p.push({ in: true });
+  assert.deepEqual(p.seen, ['~zutano: Asked to join', 'You’re in: Open RemiTalk to start']);
+  await p.tap(p.all[0]);
+  assert.equal(p.store.get('tapped').sub, 'requests');
+  assert.equal(p.store.get('rang'), undefined);      // no message
+});
 test('being added to a group has a notice of its own, that is no message', async () => {
   const p = phone();
   await p.push({ bell: 'bell-m', n: 1 });

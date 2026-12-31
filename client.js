@@ -173,6 +173,9 @@ export class Client extends EventTarget {
     return true;
   }
   async request() { this.me = await this.ask('request'); return this.where(); }
+  // An invite lets in at once. If it does not, says why: 'full', 'ended' or 'closed'.
+  async join(code) { const { me, over } = await this.ask('join', { code }); this.me = me; return over ?? null; }
+  async peek(code) { return (await this.ask('peek', { code })).open; }
 
   // --- vault
   async hold(privateJwk) {
