@@ -223,9 +223,11 @@ export class Client extends EventTarget {
     await openVault(await this.vaultKey(vault, typed), vault.sealed);
   }
   async ways() { return (await this.ask('vault')).boxes.map((b) => b.kind); }
-  // The vault gets a new lock too: otherwise the backup key of before would still lead to it.
-  async addBackupKey() {
+  // The vault gets a new lock too: otherwise the backup key of before would still lead to it. `keep`: if there is one already, nothing
+  // is done, and there is no new one to give back.
+  async addBackupKey({ keep = false } = {}) {
     const vault = await this.ask('vault');
+    if (keep && vault.boxes.some((b) => b.kind === 'backup')) return null;
     const boxes = vault.boxes.filter((b) => b.kind === 'passkey');
     if (!boxes.length) throw new Error('This account has no passkey. Use the backup key.');
     const { id, secret } = await this.passkeys.use(boxes.map((b) => b.id));

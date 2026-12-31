@@ -401,6 +401,16 @@ function showBackup(key) {
   alone(top('密钥', 'Backup key'), words(says('Save your backup key'), h('p', {}, 'If you lose your passkey, this is the only way back to your messages. You won’t see it again.'),
     h('div', { className: 'code groups' }, key.split('-').map((group) => h('span', {}, group))), copyIt, done));
 }
+// Where there is no backup key one is made, and where there is one it is replaced only after asking. Which of the two is found out when
+// it is touched: what is on the screen may not be here yet, or be old by now.
+async function newBackupKey() {
+  const here = state.view;
+  const key = await client.addBackupKey({ keep: true });
+  if (key) return showBackup(key);
+  state.ways = [...new Set([...state.ways, 'backup'])];
+  fillList();      // the reminder to save one goes away
+  if (state.view === here) ask('Replace your backup key?', 'The old one will stop working.', 'Replace', async () => showBackup(await client.addBackupKey()));
+}
 
 // --- the app
 // Each screen remembers which one it was opened from.
@@ -588,7 +598,7 @@ function around() {
     offer && h('div', { className: 'notice' }, 'Get notified of new messages?',
       h('div', {}, button('Turn on', act(async () => { await notices.start(); draw(); }, wrong)), button('Not now', () => { localStorage.setItem('no notices', 1); draw(); })), wrong),
     !offer && remind && h('div', { className: 'notice' }, 'Save a backup key so you never lose your messages.',
-      h('div', {}, button('Save', act(async () => showBackup(await client.addBackupKey()), wrong)), button('Not now', () => { localStorage.setItem('later', Date.now() + 3 * 86_400_000); draw(); })), wrong)];
+      h('div', {}, button('Save', act(newBackupKey, wrong)), button('Not now', () => { localStorage.setItem('later', Date.now() + 3 * 86_400_000); draw(); })), wrong)];
 }
 // --- notifications. What a push says is locked, so Apple and Google learn only that something arrived. sw.js shows it.
 // Three things can happen. Never asked: the phone asks. Allowed: it is turned on and off here, and the phone does not ask again.
@@ -876,8 +886,6 @@ const views = {
     const end = Object.fromEntries(['requests', 'devices', 'backup', 'blocked', 'from'].map((name) => [name, h('span', { className: 'now' })]));
     const bell = toggle('Notifications', false, async (on) => { try { await (on ? notices.start() : notices.stop()); } finally { await state.ring(); } });
     state.ring = async () => { bell.ariaChecked = String(await notices.on()); };
-    let saved;
-    const newKey = async () => showBackup(await client.addBackupKey());
     const body = h('div', { className: 'scroll dots' },
       h('div', { className: 'group' }, me()),
       client.me.owner && lines(line('Requests', { to: { name: 'requests' }, end: end.requests })),
@@ -885,7 +893,7 @@ const views = {
         if (o === 'Friends') await withFriends({ what: 'only' }); else { await client.setOnly(false); await refreshList(); }
         from();
       }) }), notices.possible && bell, line('Devices', { to: { name: 'devices' }, end: end.devices }),
-        line('Backup key', { end: end.backup, run: (event) => (saved ? ask('Replace your backup key?', 'The old one will stop working.', 'Replace', newKey, '') : act(newKey)(event)) }),
+        line('Backup key', { end: end.backup, run: act(newBackupKey) }),
         line('Blocked', { to: { name: 'blocked' }, end: end.blocked })),
       lines(line('Export chats', { run: () => ask('Export all your chats?', 'Anyone who has the file can read them.', 'Export', () => exportChats(state.chats.map((c) => c.with)), '') }),
         h('a', { className: 'opt goes', href: 'https://github.com/mnrrxyz/remitalk#readme', target: '_blank', rel: 'noopener noreferrer' }, h('span', {}, 'About RemiTalk'))),
@@ -898,7 +906,7 @@ const views = {
     if (client.me.owner) say(end.requests, async () => String((await client.ask('requests')).filter((r) => r.status === 'asked').length || ''));
     if (notices.possible) state.ring().catch(() => {});
     say(end.devices, async () => String((await client.devices()).length));
-    say(end.backup, async () => ((saved = (await client.ways()).includes('backup')) ? 'Saved' : 'None'));
+    say(end.backup, async () => ((await client.ways()).includes('backup') ? 'Saved' : 'None'));
     say(end.blocked, async () => String((await client.blocked()).length || 'None'));
     return win(topBack('设置', 'Settings'), body);
   },

@@ -188,6 +188,7 @@ node test/browser-groups.mjs
 node test/browser-find.mjs
 node test/browser-media.mjs
 node test/browser-opening.mjs
+node test/browser-settings.mjs
 ```
 
 The second walks people through the app in a separate Chrome, with a temporary profile and virtual passkeys, and
