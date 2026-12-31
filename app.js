@@ -1133,17 +1133,19 @@ function lift(layer, what, strip, menu, byTouch) {
 }
 const HOLD = 420;
 // `name`: whose or what it is. A list is painted again when anything arrives, also while a finger is on it: then the menu is that of the one that took its
-// place, if there is one.
-function holdable(name, bubble, items, strip = () => null) {
+// place, if there is one. `instead`: what to do, if it is not to open a menu. That one is also tapped, and a tap would be lost in the same way.
+function holdable(name, bubble, items, strip = () => null, instead) {
   let [timer, from, opened] = [];
   bubble.dataset.holds = name;
-  bubble.hold = (at) => openMenu(bubble, at, items(), true, strip());
+  bubble.hold = (at) => (instead ? instead() : openMenu(bubble, at, items(), true, strip()));
   const stop = () => clearTimeout(timer);
+  const live = () => (bubble.isConnected ? bubble : [...root.querySelectorAll('[data-holds]')].find((b) => b.dataset.holds === name));
   bubble.addEventListener('contextmenu', (e) => {
     const text = getSelection();
     if (e.pointerType === 'mouse' && (text.toString() && text.containsNode(e.target, true) || e.target.closest('a'))) return;      // on a text that is selected, or an address, the browser's own menu
     e.preventDefault();
     stop();
+    if (instead) { if (e.pointerType !== 'touch' || !opened) { opened = true; instead(); } return; }
     if (!bubble.classList.contains('held')) openMenu(bubble, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : bubble.getBoundingClientRect(), items(), e.pointerType === 'touch', strip());
   });
   // iPhone does not turn a long press into a right click.
@@ -1152,15 +1154,19 @@ function holdable(name, bubble, items, strip = () => null) {
     opened = false;
     from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
     timer = setTimeout(() => {
-      const now = bubble.isConnected ? bubble : [...root.querySelectorAll('[data-holds]')].find((b) => b.dataset.holds === name);
+      const now = live();
       if (!now) return;
       opened = true;
       buzz(18);
       now.hold(from);
     }, HOLD);
   }, { passive: true });
-  bubble.addEventListener('touchmove', (e) => { if (Math.hypot(e.touches[0].clientX - from.x, e.touches[0].clientY - from.y) > 9) stop(); }, { passive: true });
-  bubble.addEventListener('touchend', (e) => { stop(); if (opened || bubble.classList.contains('held')) e.preventDefault(); });
+  bubble.addEventListener('touchmove', (e) => { if (from && Math.hypot(e.touches[0].clientX - from.x, e.touches[0].clientY - from.y) > 9) { stop(); from = null; } }, { passive: true });
+  bubble.addEventListener('touchend', (e) => {
+    stop();
+    if (opened || bubble.classList.contains('held')) e.preventDefault();
+    else if (instead && from && !bubble.isConnected) { e.preventDefault(); live()?.click(); }
+  });
   bubble.addEventListener('touchcancel', stop);
   return bubble;
 }
@@ -1806,20 +1812,28 @@ function chatView(sub) {
   }
   const strip = (m) => h('div', { className: 'strip', role: 'group', 'aria-label': 'React' }, REACTIONS.map((emoji) => felt(h('button', { type: 'button', 'aria-label': `React with ${emoji}`, 'aria-pressed': String(reactions(m).mine === emoji), onclick: () => { closeMenu(); react(m, emoji); } }, h('span', {}, emoji)))));
   const canReact = (m) => m.seq && !m.deleted && here.can;
-  // In a group a tap says whose they are, and one's own goes from there.
-  function whoReacted(m) {
-    const close = open(h('h2', {}, 'Reactions'), h('div', { className: 'choices tall' }, m.reactions.map(({ from, emoji }) => {
-      const [who, own] = [isMe(from) ? { person: client.me, profile: client.me.profile } : someoneCalled(from), isMe(from)];
-      return h(own && canReact(m) ? 'button' : 'div', { ...(own && canReact(m) && { type: 'button', onclick: () => { close(); react(m, emoji); } }), className: 'opt' }, face(who, 'small'), h('span', {}, called(from, true), own && canReact(m) && h('small', {}, 'Tap to remove')), h('b', { className: 'emoji' }, emoji));
-    })));
+  // In a group, whose they are now, with what was just chosen. One's own is the last one, and the emojis go as in the strip: a chip that is tapped
+  // stays under the finger.
+  function reacted(m) {
+    const { mine } = reactions(m);
+    return [...(m.reactions ?? []).filter((r) => !isMe(r.from)), ...(mine ? [{ from: client.me.sub, emoji: mine }] : [])].sort((a, b) => REACTIONS.indexOf(a.emoji) - REACTIONS.indexOf(b.emoji));
+  }
+  // Only to see them, those of `emoji` first. Reacting is a tap on a chip, as with one person, and this is not in its way: it opens when a chip is
+  // held, with a right click, or from the menu of the message.
+  function whoReacted(m, emoji) {
+    const all = reacted(m);
+    if (all.length) open(h('h2', {}, 'Reactions'), h('div', { className: 'choices tall' }, all.sort((a, b) => (b.emoji === emoji) - (a.emoji === emoji)).map((r) => h('div', { className: 'opt' },
+      face(isMe(r.from) ? { person: client.me, profile: client.me.profile } : someoneCalled(r.from), 'small'), h('span', {}, called(r.from, true)), h('b', { className: 'emoji' }, r.emoji)))));
   }
   function chips(m, own) {
     if (many) {
-      const count = new Map();
-      for (const { from, emoji } of m.reactions ?? []) if (!(isMe(from) && here.picked.has(m.id))) count.set(emoji, (count.get(emoji) ?? 0) + 1);
-      const { mine } = reactions(m);
-      if (here.picked.has(m.id) && mine) count.set(mine, (count.get(mine) ?? 0) + 1);
-      return count.size > 0 && h('div', { className: `chips ${own ? 'mine' : ''}` }, [...count].map(([e, n]) => h('button', { type: 'button', 'aria-label': `${n} reacted with ${e}`, 'aria-pressed': String(mine === e), onclick: () => m.reactions?.length && whoReacted(m) }, h('span', {}, e), n > 1 && String(n))));
+      const all = reacted(m);
+      return all.length > 0 && h('div', { className: `chips ${own ? 'mine' : ''}` }, [...new Set(all.map((r) => r.emoji))].map((e) => {
+        const by = all.filter((r) => r.emoji === e).map((r) => r.from);
+        const see = () => whoReacted(m, e);
+        return holdable(`${m.id}|${e}`, h('button', { type: 'button', 'aria-label': `${listed(by.map((one) => called(one, true)))} reacted with ${e}`, 'aria-pressed': String(by.some(isMe)), onclick: () => (canReact(m) ? react(m, e) : see()) },
+          h('span', {}, e), by.length > 1 && String(by.length)), null, null, see);
+      }));
     }
     const { mine, theirs } = reactions(m);
     const all = [...new Set([theirs, mine])].filter(Boolean);
@@ -1869,6 +1883,7 @@ function chatView(sub) {
             m.seq && here.can && item('Reply', () => (find.on ? stepOut(() => answer(m)) : answer(m))),
             thing && thing.bytes && m.content.type !== 'voice' && item('Save', () => keep(thing)),
             m.content.text && item('Copy', () => navigator.clipboard.writeText(m.content.text)),
+            many && !m.deleted && reacted(m).length > 0 && item(['Reactions', h('span', { className: 'now' }, String(reacted(m).length))], () => whoReacted(m)),
             own && m.seq && item('Delete', () => ask('Delete this message?', many ? 'It will be deleted for everyone.' : `It will be deleted for you and ${nameOf(here.who)}.`, 'Delete', async () => { await client.erase(sub, m.id); await update(true); refreshList(); }), { className: 'danger' }),
           ]), () => canReact(m) && strip(m))), !m.deleted && chips(m, own));
       if (m.failed) {

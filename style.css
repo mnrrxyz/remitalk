@@ -101,11 +101,12 @@ body:has(.lift) .held { visibility: hidden; } .still { overflow: hidden; }
 .strip { display: flex; padding: 3px; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); }
 :is(.strip, .chips) button { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-auto-flow: column; place-content: center; place-items: center; gap: 4px; min-width: 32px; height: 24px; padding: 0 7px; font-size: 12px; border: 1px solid transparent; border-radius: 4px; transition: background-color .1s, border-color .1s; }
 :is(.strip, .chips) span { font-size: 14px; line-height: 18px; filter: drop-shadow(0 0 .6px rgb(0 0 0 / .55)); }
+.menu .now { float: right; margin-left: 18px; }
 .strip button { min-width: 36px; height: 34px; padding: 0; } .strip span { font-size: 22px; line-height: 26px; }      /* any smaller, and Apple's emojis are off centre */
 .chips { display: flex; gap: 4px; margin: 4px 0 2px; } .chips.mine { justify-content: flex-end; } .chips button { background: #e8e8e8; border-color: var(--line); } .chips button:disabled { cursor: default; }
 :is(.strip, .chips) button:is(:hover, :focus-visible):not(:disabled) { background: #eeeef7; } :is(.strip, .chips) button[aria-pressed="true"] { background: #d8dcf0; border-color: #6a73b8; } :is(.strip, .chips) button[aria-pressed="true"]:hover { background: #d0d5ee; }
 :is(.strip, .chips) button:focus-visible { outline: 2px solid var(--title); outline-offset: -2px; }
-@media (pointer: coarse) { .strip { border-radius: 9px; } .strip button { min-width: 46px; height: 44px; border-radius: 6px; } .strip span { font-size: 23px; line-height: 28px; } .chips button { height: 28px; } }
+@media (pointer: coarse) { .strip { border-radius: 9px; } .strip button { min-width: 46px; height: 44px; border-radius: 6px; } .strip span { font-size: 23px; line-height: 28px; } .chips button { height: 28px; position: relative; } .chips button::after { content: ""; position: absolute; inset: -5px -2px; } }
 .mine .bubble { background: hsl(var(--h) 70% 94%); border-color: hsl(var(--h) 30% 72%); }
 .bubble.gone { font-style: italic; color: var(--soft); box-shadow: none; background: transparent; border-style: dashed; }
 .under { margin: 5px 0 4px; font-size: 12px; line-height: 16px; color: var(--soft); display: flex; gap: 12px; } .under.mine { justify-content: flex-end; } .under button { all: unset; cursor: pointer; color: var(--title); text-decoration: underline; text-underline-offset: 2px; } .under .wrong { color: var(--bad); text-decoration: none; }
@@ -196,7 +197,7 @@ mark { color: inherit; background: #ccd0f2; border-radius: 3px; box-shadow: 0 0 
 [aria-checked="true"] .switch { background: var(--title); } [aria-checked="true"] .switch i { translate: 18px; } [role="switch"]:disabled { opacity: 1; }
 
 /* A question on top of everything. */
-.ask { width: min(calc(100vw - 40px), 330px); padding: 0; color: inherit; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); } .ask::backdrop { background: rgb(0 0 0 / .28); }
+.ask { width: min(calc(100vw - 40px), 330px); padding: 0; color: inherit; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 0 rgb(0 0 0 / .2), 0 10px 14px rgb(0 0 0 / .22); } .ask:focus { outline: none; } .ask::backdrop { background: rgb(0 0 0 / .28); }
 .ask > div { display: grid; gap: 10px; padding: 18px; } .ask h2 { margin: 0; font: inherit; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; } .ask p { margin: 0; overflow-wrap: anywhere; } .ask .code { font-size: 15px; line-height: 24px; white-space: pre-line; }
 .two-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 6px; } .two-buttons .btn { min-height: 42px; }
 .friendship { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 156px)); justify-content: center; gap: 8px; margin-top: 4px; } .friendship .btn { padding-inline: 0; } .tag { display: grid; place-items: center; color: var(--title); background: #ecedf7; border-radius: 4px; }

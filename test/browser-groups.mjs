@@ -104,12 +104,51 @@ await tell(async () => {
   // A reaction of each, and whose they are.
   const react = (p, words, emoji) => p.js(`(async () => { const b = [...document.querySelectorAll('.bubble')].find((x) => x.textContent === ${JSON.stringify(words)}); b.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerType: 'mouse', clientX: 50, clientY: 300 })); await new Promise((r) => setTimeout(r, 80)); [...document.querySelectorAll('.strip button')].find((x) => x.textContent === ${JSON.stringify(emoji)}).click(); })()`);
   for (const p of [fulano, mengana]) await react(p, 'i bring popcorn', '🔥');
-  await zutano.until(`document.querySelector('.chips button')?.textContent === '🔥2'`, 'two of them');
-  await zutano.js(`document.querySelector('.chips button').click()`);
-  await zutano.until(`document.querySelector('dialog h2')?.textContent === 'Reactions'`);
-  assert.deepEqual(await zutano.js(`[...document.querySelectorAll('dialog .opt')].map((o) => o.textContent).sort()`), ['Fulano🔥', 'Mengana🔥'].sort());
-  await zutano.js(`document.querySelector('dialog').remove()`);
-  step('everyone sees who said what, and whose each reaction is');
+  // A chip says how many. A tap puts one's own and takes it back, and never opens anything.
+  const chips = (p, is) => p.until(`[...document.querySelectorAll('.chips button')].map((b) => b.textContent + (b.ariaPressed === 'true' ? ' mine' : '')).join() === '${is}'`, is);
+  await chips(zutano, '🔥2');
+  const chip = async (p) => { await p.call('Page.bringToFront'); await p.js(`document.querySelector('.chips button').scrollIntoView({ block: 'center' })`); await wait(100); return p.js(`(() => { const r = document.querySelector('.chips button').getBoundingClientRect(); return { x: r.x + 12, y: r.y + r.height / 2 }; })()`); };
+  const touched = async (p, ms = 40) => { const at = await chip(p); await p.touch('touchStart', at); await wait(ms); await p.touch('touchEnd'); };
+  for (const what of ['Focus', 'Touch']) await zutano.call(`Emulation.set${what}EmulationEnabled`, { enabled: true });      // Chrome gives no fingers to a window behind the others
+  await touched(zutano);
+  await chips(fulano, '🔥3 mine'); await chips(zutano, '🔥3 mine');
+  assert.equal(await zutano.js(`!!document.querySelector('dialog')`), false);
+  await fulano.shot('73-reactions');
+  await touched(zutano);
+  await chips(fulano, '🔥2 mine'); await chips(zutano, '🔥2');
+  // One that is painted again while the finger is on it is tapped all the same, and once. Chrome finds the new one by itself and iPhone does not:
+  // that it is not lost there was seen in the simulator, and what this looks after is that it does not count twice.
+  const spot = await chip(zutano);
+  await zutano.js(`document.querySelector('.chips button').was = true`);
+  await zutano.touch('touchStart', spot);
+  await react(mengana, 'i do', '👍');
+  await zutano.until(`!!document.querySelector('.chips button') && !document.querySelector('.chips button').was`, 'painted again');
+  await zutano.touch('touchEnd');
+  await chips(zutano, '👍,🔥3 mine');
+  await react(mengana, 'i do', '👍');
+  await chips(zutano, '🔥3 mine');
+  await touched(zutano);
+  await chips(fulano, '🔥2 mine'); await chips(zutano, '🔥2');
+  // Whose they are: held, with a right click or from the menu. It changes nothing.
+  const listed = async (p, how, who) => {
+    await p.until(`document.querySelector('dialog h2')?.textContent === 'Reactions'`, how);
+    await wait(150);
+    assert.deepEqual(await p.js(`[...document.querySelectorAll('dialog .opt')].map((o) => o.tagName + o.textContent).sort()`), who.map((w) => `DIV${w}🔥`).sort(), how);
+    await p.shot(`73-list-${how}`);
+    await p.js(`document.querySelector('dialog').remove()`);
+  };
+  await touched(zutano, 600);
+  await listed(zutano, 'held', ['Fulano', 'Mengana']);
+  const at = await chip(fulano);
+  for (const type of ['mousePressed', 'mouseReleased']) await fulano.mouse(type, at, 'right');
+  await listed(fulano, 'right', ['You', 'Mengana']);
+  await fulano.js(`[...document.querySelectorAll('.bubble')].find((x) => x.textContent === 'i bring popcorn').dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerType: 'mouse', clientX: 50, clientY: 300 }))`);
+  await fulano.until(`[...document.querySelectorAll('.menu button')].some((b) => b.textContent === 'Reactions2')`, 'Reactions, in the menu');
+  await fulano.shot('73-menu');
+  await fulano.js(`[...document.querySelectorAll('.menu button')].find((b) => b.textContent === 'Reactions2').click()`);
+  await listed(fulano, 'menu', ['You', 'Mengana']);
+  await chips(fulano, '🔥2 mine'); await chips(zutano, '🔥2');
+  step('everyone sees who said what, and whose each reaction is; a tap reacts, and holding shows who');
 
   await open(fulano);
   assert.deepEqual(await members(fulano), ['~fulano Admin', '~mengana', '~zutano']);
