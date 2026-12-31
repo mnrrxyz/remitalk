@@ -75,6 +75,7 @@ await tell(async () => {
   await drawn(fulano, '.form .group-photo img');
   assert.ok(await fulano.js(`(() => { const [f, b] = ['.form .field', '.form .group-photo'].map((q) => document.querySelector(q).getBoundingClientRect()); const top = document.querySelector('.bar').getBoundingClientRect().bottom; return f.left >= 10 && innerWidth - f.right >= 10 && b.top - top >= 10; })()`), 'the form does not touch the edges');
   await fulano.shot('71-name');
+  await fulano.js(`window.went = []; addEventListener('popstate', ({ state }) => window.went.push(state.name))`);
   await fulano.tap('Create');
   await tapped(mengana); await mengana.visit();      // the group opens by itself, as soon as it is there
   await drawn(fulano, '.bar .who img.face');
@@ -84,6 +85,12 @@ await tell(async () => {
   step('a group is made from New chat, with people and a name that cannot look like a handle');
 
   // From the group one goes back to the list, and not to the screens it was made in: with the arrow, and with the phone's own way back.
+  // The list is not gone through on the way to the group: iPhone would keep a picture of the wrong screen for it, and show it while the finger goes back.
+  assert.deepEqual(await fulano.js('window.went'), ['newchat']);
+  // And further on there is nothing to go to.
+  await fulano.js('history.forward()');
+  await wait(300);
+  assert.deepEqual(await fulano.js(`[history.state.name, !!document.querySelector('#talk'), !!document.querySelector('#who')]`), ['chat', true, false]);
   const listAgain = (p) => p.until(`history.state.name === 'list' && !document.querySelector('#who, #talk')`, 'the list');
   for (const goBack of [() => fulano.js('history.back()'), () => fulano.tap('Back')]) {
     await goBack();

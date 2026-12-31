@@ -435,17 +435,20 @@ function go(view, replace, over) {
   history[replace ? 'replaceState' : 'pushState']({ ...view, under, depth }, '');
   draw();
 }
-// To a chat that took several screens to make: they are left behind, and what is under it is the list.
-function goFromList(view) {
-  const far = (history.state?.depth ?? 0) + deep();
-  const then = () => { if (state.view.name !== 'list') go({ name: 'list' }, true); go(view); };
-  if (!far) return then();      // going back none would load the page again
+// To a chat that took several screens to make: it takes the place of the first of them, right over where one began. iPhone keeps a picture of each
+// screen as one leaves it, and shows it while a finger goes back: to go through the list and leave it at once would keep there a picture of what
+// was still on the glass.
+function goInstead(view) {
+  const far = (history.state?.depth ?? 0) + deep() - 1;
+  const then = () => go(view, true);
+  if (far < 1) return then();
   afterwards = then;
   history.go(-far);
 }
 // The arrow on the screen does the same as the phone's own way back. If one got here some other way, it goes there all the same.
 const up = (to) => (history.state?.under === place(to) ? history.go(-1 - deep()) : go(to, true));
 addEventListener('popstate', ({ state: now }) => {
+  if (!afterwards && ['pick', 'newgroup'].includes(now?.name) && !state.making) return history.back();      // further on is what was left behind on making a group
   const then = afterwards;
   afterwards = null;
   shutAll();
@@ -831,7 +834,7 @@ const views = {
     if (!now?.subs.length) { setTimeout(() => go({ name: 'pick' }, true)); return win(topBack('新群', 'New group')); }
     const members = [{ sub: client.me.sub }, ...now.subs.map((sub) => ({ sub }))];
     const form = groupForm(now, members);
-    const make = button('Create', act(async () => { const id = await client.makeGroup({ name: form.name(), photo: now.photo, subs: now.subs }); state.making = null; await refreshList(); goFromList({ name: 'chat', with: id }); }), { className: 'btn main' });
+    const make = button('Create', act(async () => { const id = await client.makeGroup({ name: form.name(), photo: now.photo, subs: now.subs }); state.making = null; await refreshList(); goInstead({ name: 'chat', with: id }); }), { className: 'btn main' });
     form.ready = (ok) => { make.disabled = !ok; };
     const body = h('div', { className: 'scroll dots' }, form.element, heading(`${now.subs.length} ${now.subs.length === 1 ? 'person' : 'people'}`), h('div', { className: 'faces' }, now.subs.map((sub) => h('span', {}, face(someoneCalled(sub)), h('small', {}, called(sub))))));
     const view = win(barEnd(topBack('新群', 'New group', { name: 'pick' }), make), body);
