@@ -237,6 +237,19 @@ export class Client extends EventTarget {
     await this.ask('relock', { vault: { sealed, boxes: [await makeBox('passkey', secret, vaultKey, { id }), await makeBox('backup', backupSecret(backupKey), vaultKey)] }, was: vault.sealed.iv });
     return backupKey;
   }
+  // One more box for the same vault, for whoever got in with the backup key because the passkey is gone. Nothing else changes:
+  // the messages, the account key and the backup key stay. The key is tried first, so that no passkey is made for nothing.
+  // With nine boxes there is no room for more (the server takes fewer than ten): the oldest passkey goes.
+  async addPasskey(typed) {
+    const vault = await this.ask('vault');
+    const vaultKey = await this.vaultKey(vault, typed);
+    await openVault(vaultKey, vault.sealed);
+    const known = vault.boxes.filter((b) => b.kind === 'passkey').map((b) => b.id);
+    const { id, secret } = await this.passkeys.create({ handle: this.me.handle, userId: await this.userId(), known });
+    const boxes = [...vault.boxes, await makeBox('passkey', secret, vaultKey, { id })];
+    if (boxes.length > 9) boxes.splice(boxes.findIndex((b) => b.kind === 'passkey'), 1);
+    await this.ask('relock', { vault: { sealed: vault.sealed, boxes }, was: vault.sealed.iv });
+  }
   async startOver() { this.me = await this.ask('startOver'); return this.where(); }
 
   // --- talking: the list of people, a line without a name, and this person's boxes and slips

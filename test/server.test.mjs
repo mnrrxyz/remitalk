@@ -1,7 +1,7 @@
 // node --test test/server.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { memory, world } from './helpers.mjs';
+import { keychain, memory, world } from './helpers.mjs';
 import { makeAccountKey } from '../keys.js';
 import { Line } from '../line.js';
 import { keyId } from '../proof.js';
@@ -94,6 +94,36 @@ given('a second device reads everything, with the passkey and with the backup ke
   await w.login(stranger, 'fulano');
   await assert.rejects(stranger.open(), /No passkey here/);
   await assert.rejects(stranger.open(await b.addBackupKey()), /not the backup key/);
+});
+
+given('a lost passkey: the backup key lets in, a new passkey is added, and nothing else changes', async (w) => {
+  const a = await w.join('fulano');
+  const b = await w.join('mengana', a);
+  await a.send((await a.find('mengana')).person.sub, 'before the passkey was lost');
+  const backup = await a.addBackupKey();
+  const before = await a.ask('vault');
+  let made = 0;
+  const keys = keychain();
+  const create = keys.create;
+  keys.create = (...args) => { made++; return create(...args); };
+  const phone = w.device(keys);
+  await phone.start();
+  await w.login(phone, 'fulano');
+  await assert.rejects(phone.addPasskey(makeBackupKey()), /not the backup key/);
+  assert.equal(made, 0, 'no passkey is made for a key that does not open');
+  await phone.open(backup);
+  await phone.addPasskey(backup);
+  const after = await phone.ask('vault');
+  assert.deepEqual(after.sealed, before.sealed);
+  assert.deepEqual(after.boxes.slice(0, before.boxes.length), before.boxes, 'the old passkey and the backup key stay');
+  assert.equal(after.boxes.length, before.boxes.length + 1);
+  for (const [chain, typed] of [[keys, undefined], [a.keys, undefined], [keychain(), backup]]) {
+    const other = w.device(chain);
+    await other.start();
+    await w.login(other, 'fulano');
+    await other.open(typed);
+    assert.deepEqual(texts(await other.history(b.me.sub)), ['before the passkey was lost']);
+  }
 });
 
 given('starting over: an empty list, the other keeps everything, and nothing sent meanwhile is lost', async (w) => {

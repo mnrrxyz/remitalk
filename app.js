@@ -389,7 +389,7 @@ const doors = {
     const wrong = problem();
     const typed = keyField();
     alone(top('密钥', 'Backup key'), words(says('Welcome back'), passOut(), h('label', {}, 'Backup key', typed), wrong,
-      blue('Unlock', act(async () => { await client.open(typed.value); show(); }, wrong)), small('Use passkey', () => doors.open())));
+      blue('Unlock', act(async () => { await client.open(typed.value); offerPasskey(typed.value); }, wrong)), small('Use passkey', () => doors.open())));
     typed.focus();
   },
 };
@@ -399,6 +399,26 @@ function passOut(then = 'You’ll need your passkey or your backup key to read y
   mine.append(h('button', { type: 'button', className: 'out', 'aria-label': 'Log out', onclick: () => ask('Log out?', then, 'Log out', async () => { await client.logOut(); show(); }) }, icon('M10 4H5v16h5', 'M15 8l4 4-4 4', 'M19 12H9')));
   return mine;
 }
+// Whoever had to type the backup key is offered a passkey, so as not to have to type it again.
+function offerPasskey(typed) {
+  const wrong = problem();
+  alone(top('密钥', 'Passkey'), words(says('Create a new passkey?'), h('p', {}, 'Next time you won’t need your backup key.'),
+    blue('Create passkey', act(async () => { await addPasskey(typed); show(); }, wrong)), wrong, or(), silver('Not now', () => show())));
+}
+async function addPasskey(typed) {
+  try { await client.addPasskey(typed); } catch (error) {
+    // the keychain already has one of this account's passkeys for this address
+    if (error.name === 'InvalidStateError') throw new Error('You already have a passkey here. Use it next time.');
+    throw error;
+  }
+  state.ways = [...new Set([...state.ways, 'passkey'])];
+}
+// The same from Settings, for whoever said «Not now».
+function askForPasskey() {
+  const typed = keyField({ placeholder: 'Backup key' });
+  ask('Add a passkey?', 'Type your backup key.', 'Add', async () => { await addPasskey(typed.value); tell('Passkey added', 'You can unlock with it from now on.'); }, 'blue', typed);
+}
+
 // Until the key is copied, that is what there is to do. It can also be written down.
 function showBackup(key) {
   const copyIt = blue('Copy', async () => { await copy(key, copyIt); copyIt.classList.remove('blue'); done.classList.add('blue'); });
@@ -938,6 +958,7 @@ const views = {
         from();
       }) }), notices.possible && bell, line('Devices', { to: { name: 'devices' }, end: end.devices }),
         line('Backup key', { end: end.backup, run: act(newBackupKey) }),
+        state.ways.includes('backup') && line('Add passkey', { run: askForPasskey }),
         line('Blocked', { to: { name: 'blocked' }, end: end.blocked })),
       lines(line('Export chats', { run: () => ask('Export all your chats?', 'Anyone who has the file can read them.', 'Export', () => exportChats(state.chats.map((c) => c.with)), '') }),
         h('a', { className: 'opt goes', href: 'https://github.com/mnrrxyz/remitalk#readme', target: '_blank', rel: 'noopener noreferrer' }, h('span', {}, 'About RemiTalk'))),

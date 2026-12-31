@@ -25,7 +25,7 @@ export async function person(handle, { context, keys = true } = {}) {
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
   const call = (method, params) => send(method, params, sessionId);
   await Promise.all(['Page.enable', 'Runtime.enable', 'WebAuthn.enable', 'Log.enable'].map((m) => call(m)));
-  if (keys) await call('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true } });
+  const authenticator = keys && await call('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true } });
   const js = async (expression) => {
     const { result, exceptionDetails } = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
@@ -60,7 +60,9 @@ export async function person(handle, { context, keys = true } = {}) {
   await size(390, 780);
   await call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } });      // an iPhone's clock and home bar
   await visit();
-  return { call, js, until, sees, tap, line, answer, tapRow, type, say, size, shot, visit, said, text, where, mouse, touch, context: { browserContextId }, sessionId };
+  // The passkeys are gone, as when a keychain is lost.
+  const forget = () => call('WebAuthn.clearCredentials', authenticator);
+  return { forget, call, js, until, sees, tap, line, answer, tapRow, type, say, size, shot, visit, said, text, where, mouse, touch, context: { browserContextId }, sessionId };
 }
 
 export const step = (text) => console.log(`ok  ${text}`);

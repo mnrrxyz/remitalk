@@ -151,6 +151,7 @@ await tell(async () => {
   await laptop.type(backup.toLowerCase());
   await laptop.shot('10b-by-hand');
   await laptop.tap('Unlock');
+  await laptop.tap('Not now');      // a new passkey is offered
   await laptop.sees('one ladybug');
   await laptop.size(1000, 640);
   await laptop.tapRow('Mengana');
