@@ -17,5 +17,5 @@ if (process.argv[2] === '--key') console.log(publicHalf(jwk));
 else if (process.argv[2] === '--private') process.stdout.write(JSON.stringify(jwk));      // to hand it to Cloudflare
 else {
   const { endpoint } = JSON.parse(await readFile(process.argv[2], 'utf8'));
-  console.log(`${new URL(endpoint).hostname}: ${await push(endpoint, { key: jwk, contact: 'https://remitalk.mnrr.xyz' })}`);
+  console.log(`${new URL(endpoint).hostname}: ${await push(endpoint, { key: jwk, contact: 'https://remitalk.net' })}`);
 }
