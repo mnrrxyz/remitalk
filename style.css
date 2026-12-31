@@ -208,6 +208,9 @@ mark { color: inherit; background: #ccd0f2; border-radius: 3px; box-shadow: 0 0 
    background is the inside of an envelope: tools/paper.py. */
 body:has(#app.alone) { background: url(/paper.png) 50% 0 / 44px 44px, linear-gradient(#ededf0, #d6d6dc) #ededf0; }
 body:has(#app.from-two) { background: url(/paper.png) 50% 0 / 44px 44px, linear-gradient(#d8d8d8, #d6d6dc) #d8d8d8; }
+/* In a browser the page ends above its bar, and behind the bar iPhone paints only a plain colour. What is part of the page and goes further down is drawn there:
+   something fixed is not, it only lends its colour. */
+@media (display-mode: browser) { body:has(#app.alone)::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: calc(100% + 140px); z-index: -1; background: inherit; } }
 #app.alone { display: flex; flex-direction: column; align-items: center; gap: 24px; overflow-y: auto; } #app.alone > :first-child { margin-top: auto; } #app.alone > :last-child { margin-bottom: auto; }
 /* While it opens. In the very middle of the screen, where iPhone's picture has it (tools/opening.mjs). Installed, the page begins under the clock and the
    picture does not: `vh` is of the whole screen there, and `dvh` of the page. */
