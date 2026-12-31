@@ -83,6 +83,16 @@ await tell(async () => {
   assert.ok(await fulano.js(`(() => { const n = document.querySelector('.bar .who .chip'); return n.scrollHeight <= n.clientHeight && n.clientHeight >= 20; })()`), 'the letters that go down are not cut in the bar');
   step('a group is made from New chat, with people and a name that cannot look like a handle');
 
+  // From the group one goes back to the list, and not to the screens it was made in: with the arrow, and with the phone's own way back.
+  const listAgain = (p) => p.until(`history.state.name === 'list' && !document.querySelector('#who, #talk')`, 'the list');
+  for (const goBack of [() => fulano.js('history.back()'), () => fulano.tap('Back')]) {
+    await goBack();
+    await listAgain(fulano);
+    await row(fulano, 'thursday films');
+    await shows(fulano, 'You created the group');
+  }
+  step('from a group that was just made, back is the list');
+
   await shows(mengana, 'Fulano added you and Zutano');
   await drawn(mengana, '.bar .who img.face');      // without going out and in again
   await zutano.line('Message requests', '1');
@@ -214,6 +224,16 @@ await tell(async () => {
   await mengana.size(1100, 760);
   await wait(200);
   await mengana.shot('78-wide');
+  // The same from further in: with a chat open next to the list.
+  await mengana.tap('New chat');
+  await mengana.tap('New group');
+  await pick(mengana, 'perengano');
+  await mengana.tap('Next');
+  await name(mengana, 'sunday films');
+  await mengana.tap('Create');
+  await shows(mengana, 'You created the group');
+  await mengana.js('history.back()');
+  await listAgain(mengana);
   await mengana.size(390, 780);
   assert.equal(await mengana.js(`document.documentElement.scrollWidth <= innerWidth`), true);
   step('it is all there after opening the app again');

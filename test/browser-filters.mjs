@@ -67,7 +67,7 @@ await tell(async () => {
   await fulano.js(`(() => { const f = document.querySelector('.form .field'); f.value = 'thursday films'; f.dispatchEvent(new Event('input')); })()`);
   await fulano.tap('Create');
   await fulano.until(`!!document.querySelector('#talk')`, 'the group');
-  await fulano.tap('Back');
+  await fulano.js('history.back()');      // the phone's own way back
   await lists(['thursday films'], 'only the group');
   await fulano.shot('s2-groups');
   step('Groups has the groups, and when there are none, the way to make one');
