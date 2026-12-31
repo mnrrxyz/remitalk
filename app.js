@@ -619,6 +619,12 @@ function chatList() {
   return [strangers.length > 0 && h('button', { type: 'button', className: `opt goes ${state.view.name === 'strangers' ? 'open' : ''}`, onclick: () => go({ name: 'strangers' }) }, h('span', {}, 'Message requests'), h('span', { className: 'now' }, String(strangers.length))),
     chats.length ? chats.map((c) => row(c)) : nothing(BUBBLE.slice(0, 1), 'No messages yet', 'New chat', () => go({ name: 'newchat' }))];
 }
+// The question goes away as soon as it is answered. The address may take long to come: if it does not, `refresh` asks for it again.
+async function turnOn() {
+  const may = await notices.allow();
+  fillList();
+  if (may) notices.subscribe().then(() => state.ring?.()).catch(() => {});
+}
 // What there is to know, above the chats.
 function around() {
   const some = state.chats.some((c) => !c.stranger);
@@ -632,7 +638,7 @@ function around() {
     client.unsettled().length > 0 && h('div', { className: 'notice' }, 'Waiting for RemiliaNET. Some messages may not show yet.'),
     late && h('div', { className: 'notice' }, 'Check the date and time on this device.'),
     offer && h('div', { className: 'notice' }, 'Get notified of new messages?',
-      h('div', {}, button('Turn on', act(async () => { await notices.start(); draw(); }, wrong)), button('Not now', () => { localStorage.setItem('no notices', 1); draw(); })), wrong),
+      h('div', {}, button('Turn on', act(turnOn, wrong)), button('Not now', () => { localStorage.setItem('no notices', 1); draw(); })), wrong),
     !offer && remind && h('div', { className: 'notice' }, 'Save a backup key so you never lose your messages.',
       h('div', {}, button('Save', act(newBackupKey, wrong)), button('Not now', () => { localStorage.setItem('later', Date.now() + 3 * 86_400_000); draw(); })), wrong)];
 }
@@ -645,13 +651,15 @@ const notices = {
   async on() { return this.possible && Notification.permission === 'granted' && !!(await this.held()); },
   // Whether this person wants them here, which is not the same as whether they work.
   get wanted() { return !!localStorage.getItem('notices'); },
-  async start() {
+  async start() { if (await this.allow()) await this.subscribe(); },
+  // Asks the phone, and says whether it may.
+  async allow() {
     const blocked = Notification.permission === 'denied';
     localStorage.setItem('notices', 'on');
     const answer = await Notification.requestPermission();
-    if (blocked && answer === 'denied') return tell('Notifications are blocked', whereToAllow);
-    if (answer !== 'granted') return localStorage.removeItem('notices');      // they have just said no
-    await this.subscribe();
+    if (blocked && answer === 'denied') tell('Notifications are blocked', whereToAllow);
+    else if (answer !== 'granted') localStorage.removeItem('notices');      // they have just said no
+    return answer === 'granted';
   },
   async subscribe() {
     const worker = await navigator.serviceWorker.ready;

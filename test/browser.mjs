@@ -231,7 +231,7 @@ await tell(async () => {
     window.phone = { asked: () => asked, lose: () => { held = null; delete sessionStorage.held; }, says: (p) => { sessionStorage.permission = p; } };
     Object.defineProperty(Notification, 'permission', { get: says }); Notification.requestPermission = async () => { asked++; if (says() === 'default') sessionStorage.permission = sessionStorage.answer; return says(); };
     PushManager.prototype.getSubscription = async () => held && { ...held, unsubscribe: async () => window.phone.lose() };
-    PushManager.prototype.subscribe = async () => { if (says() !== 'granted') throw new Error('no'); sessionStorage.held = 'https://web.push.apple.com/' + Math.random(); held = keep(sessionStorage.held); return held; }; })()`;
+    PushManager.prototype.subscribe = async () => { if (says() !== 'granted') throw new Error('no'); await window.phone.late; sessionStorage.held = 'https://web.push.apple.com/' + Math.random(); held = keep(sessionStorage.held); return held; }; })()`;
   await fulano.call('Page.addScriptToEvaluateOnNewDocument', { source: phone });
   const settings = async () => { await fulano.visit(); await fulano.tap('Settings'); await fulano.sees('Delete account'); };
   const is = (on) => fulano.until(`document.querySelector('[role=switch]')?.ariaChecked === '${on}'`, `notifications ${on ? 'on' : 'off'}`);
@@ -265,6 +265,26 @@ await tell(async () => {
   await is(false);      // it does not come back by itself
   await fulano.js(`phone.says('default')`);
   step('notifications turn on and off here, say where to allow them when they are blocked, and come back by themselves');
+  // The question above the chats goes away once it is answered, however long the address takes. If it never comes, it is asked for again.
+  const question = 'Get notified of new messages?';
+  for (const comes of [true, false]) {
+    await fulano.js(`phone.says('default'); phone.lose(); sessionStorage.answer = 'granted'; localStorage.removeItem('no notices'); localStorage.removeItem('notices')`);
+    await fulano.visit();
+    await fulano.sees(question);
+    await fulano.js(`phone.late = new Promise((ok, fail) => { phone.end = (comes) => { phone.late = null; if (comes) ok(); else fail(new Error('no')); }; }); 0`);
+    await fulano.tap('Turn on');
+    await fulano.until(`!document.body.innerText.includes(${JSON.stringify(question)})`, 'the question goes away');
+    await fulano.tap('Settings');
+    await fulano.sees('Delete account');
+    await is(false);
+    await fulano.js(`phone.end(${comes})`);
+    if (!comes) { await wait(100); await is(false); await comeBack(); }
+    await is(true);
+  }
+  await fulano.line('Notifications');
+  await is(false);
+  await fulano.js(`phone.says('default'); localStorage.setItem('no notices', 1)`);
+  step('the question about notifications goes away as soon as it is answered');
 
   // Everything that cannot be undone asks first, and leaving the screen takes the question away.
   for (const [name, question] of [['Backup key', 'Replace your backup key?'], ['Export chats', 'Export all your chats?'], ['Log out', 'Log out?'], ['Delete account', 'Delete your account?']]) {
