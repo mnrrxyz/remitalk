@@ -327,7 +327,7 @@ function comingUp(offline) {
   if (!isOpening()) { screenIs(root.matches('.two, .from-two') ? 'alone opening from-two' : 'alone opening'); root.replaceChildren(logo(), h('p', { role: 'status' })); }
   const said = root.querySelector('p');
   said.classList.toggle('now', !!offline);
-  said.textContent = offline ? 'No connection. Trying again…' : 'Connecting…';
+  said.textContent = offline ? 'No connection. Trying again…' : 'Loading…';
 }
 
 // --- getting in. One window, after the one RemiliaNET logs people in with: the bar says where one is, the title what it is about. One blue button on

@@ -24,7 +24,7 @@ await tell(async () => {
   await fulano.call('Network.setBlockedURLs', { urls: ['*/app.js'] });
   await fulano.call('Page.reload');
   await fulano.until(`document.querySelector('.opening .logo')?.naturalWidth > 0`, 'the logo, without the app');
-  assert.deepEqual(await look().then(({ off, says, buttons }) => [off, says, buttons]), [[0, 0], 'Connecting…', 0]);
+  assert.deepEqual(await look().then(({ off, says, buttons }) => [off, says, buttons]), [[0, 0], 'Loading…', 0]);
   await fulano.until(`getComputedStyle(document.querySelector('.opening p')).opacity === '1'`, 'after a while it says what it is doing');
   await fulano.shot('o1-opening');
   await fulano.call('Network.setBlockedURLs', { urls: [] });
@@ -51,15 +51,15 @@ await tell(async () => {
   assert.equal((await look()).clear, 1, 'at once');
   await fulano.shot('o2-offline');
   await wait(1500);
-  assert.deepEqual(await fulano.js(`seen.filter((t) => !/^(Connecting…|No connection. Trying again…)$/.test(t))`), []);
+  assert.deepEqual(await fulano.js(`seen.filter((t) => !/^(Loading…|No connection. Trying again…)$/.test(t))`), []);
   await fulano.js(`delete localStorage.cut`);
   await fulano.sees('No messages yet');
   assert.ok(!(await fulano.js(`seen.join('|')`)).includes('Log in'), 'it never asked them to log in');
   await fulano.js(`localStorage.mute = 1`);
   await fulano.call('Page.reload');
-  await fulano.sees('Connecting…');
+  await fulano.sees('Loading…');
   await wait(1200);
-  assert.deepEqual((await look()).says, 'Connecting…');
+  assert.deepEqual((await look()).says, 'Loading…');
   await fulano.js(`delete localStorage.mute`);
   await fulano.call('Page.reload');
   await fulano.sees('No messages yet');

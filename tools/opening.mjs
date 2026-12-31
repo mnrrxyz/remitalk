@@ -8,7 +8,7 @@ import { extname, join } from 'node:path';
 
 const here = (name) => new URL(`../${name}`, import.meta.url);
 const types = { '.html': 'text/html', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
-const page = (await readFile(here('index.html'), 'utf8')).replace(/<script.*<\/script>/, '').replace('Connecting…', '');
+const page = (await readFile(here('index.html'), 'utf8')).replace(/<script.*<\/script>/, '').replace('Loading…', '');
 const server = createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://x');
   const body = pathname === '/' ? page : types[extname(pathname)] && await readFile(here(pathname.slice(1))).catch(() => null);
