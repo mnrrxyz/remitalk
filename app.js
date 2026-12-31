@@ -348,13 +348,18 @@ const me = () => card({ person: client.me, profile: client.me.profile });
 const pass = () => { const mine = me(); mine.classList.add('pass'); mine.style.setProperty('--h', client.me.profile?.hue ?? 0); return mine; };
 // On iPhones with iOS 27, Share is inside the menu of the page, and Add to Home Screen further down in what it opens. Before, and on iPad, it is in sight.
 const shareIsHidden = system === 'iPhone' && Number(agent.match(/Version\/(\d+)/)?.[1]) >= 27;
-const [pageMenu, share, more, plus] = [['M4 7h16', 'M4 12h16', 'M4 17h11'], ['M12 14V3', 'M8.5 6.5 12 3l3.5 3.5', 'M8 10H6v11h12V10h-2'], ['M5 9l7 7 7-7'], ['M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z', 'M12 8.5v7', 'M8.5 12h7']];
+// Arc says that it is Safari, and its bar is another: it is told apart by something it puts in every page. Not written down anywhere: if it goes, Arc gets the
+// steps of Safari.
+const isArc = () => system === 'iPhone' && 'onHeadAdded' in window;
+const [pageMenu, share, more, plus, arcMenu] = [['M4 7h16', 'M4 12h16', 'M4 17h11'], ['M12 14V3', 'M8.5 6.5 12 3l3.5 3.5', 'M8 10H6v11h12V10h-2'], ['M5 9l7 7 7-7'], ['M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z', 'M12 8.5v7', 'M8.5 12h7'], ['M5 15l7-7 7 7']];
 
 const doors = {
   install() {
     const add = h('li', {}, 'Tap ', icon(...plus), ' Add to Home Screen');
+    const through = (menu) => h('li', {}, 'Tap ', icon(...menu), ' then ', icon(...share), ' Share');
+    const before = isArc() ? through(arcMenu) : shareIsHidden ? [through(pageMenu), h('li', {}, 'Tap ', icon(...more), ' View More')] : h('li', {}, 'Tap ', icon(...share), ' Share');
     alone(top('安装', 'Install'), words(says('Get notifications'),
-      h('ol', {}, shareIsHidden ? [h('li', {}, 'Tap ', icon(...pageMenu), ' then ', icon(...share), ' Share'), h('li', {}, 'Tap ', icon(...more), ' View More')] : h('li', {}, 'Tap ', icon(...share), ' Share'), add),
+      h('ol', {}, before, add),
       small('Not now', () => { state.inBrowser = true; show(); })), true);
   },
   login() {

@@ -84,5 +84,20 @@ await tell(async () => {
   await mengana.sees('hello');
   assert.match(await mengana.js(`(() => { document.querySelector('#chats .row').click(); return document.querySelector('.bar .who').innerText.replace(/\\s+/g, ' '); })()`), /^Fulano ~fulano/);
   step('a chat opens with its name on it');
+
+  // How to add it to the home screen, on an iPhone: by the bar of the browser it is opened in.
+  const zutano = await person('zutano');
+  await zutano.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1' });
+  const steps = () => zutano.js(`[...document.querySelectorAll('.words li')].map((li) => li.textContent.replace(/\\s+/g, ' '))`);
+  await zutano.visit();
+  await zutano.sees('Add to Home Screen');
+  assert.deepEqual(await steps(), ['Tap then Share', 'Tap View More', 'Tap Add to Home Screen']);
+  await zutano.shot('o3-install-safari');
+  await zutano.call('Page.addScriptToEvaluateOnNewDocument', { source: 'window.onHeadAdded = () => {}' });      // as Arc does
+  await zutano.visit();
+  await zutano.sees('Add to Home Screen');
+  assert.deepEqual(await steps(), ['Tap then Share', 'Tap Add to Home Screen']);
+  await zutano.shot('o4-install-arc');
+  step('in Arc the steps are those of its bar');
   noErrors();
 });
