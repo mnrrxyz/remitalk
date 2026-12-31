@@ -70,6 +70,17 @@ await tell(async () => {
   await fulano.js('history.back()');      // the phone's own way back
   await lists(['thursday films'], 'only the group');
   await fulano.shot('s2-groups');
+  const first = () => fulano.js(`(() => { const all = [...document.querySelectorAll('#chats .row')]; return [all.length, all[0].textContent, all[0].matches('.add')]; })()`);
+  assert.deepEqual(await first(), [2, 'New group', true]);
+  await fulano.js(`document.querySelector('#chats .row.add').click()`);
+  await fulano.until(`document.querySelectorAll('#who .row').length > 1 && !document.querySelector('.chosen button')`, 'people to pick');
+  await fulano.tap('Back');
+  assert.equal(await pressed(), 'Groups');
+  await fulano.js(`(() => { const f = document.querySelector('.finder input'); f.focus(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); })()`);
+  await fulano.until(`document.querySelector('.bar .who')?.textContent.includes('thursday films')`, 'Enter opens the first chat, and not a new group');
+  await fulano.tap('Back');
+  await fulano.tap('All');
+  assert.ok(!(await fulano.js(`!!document.querySelector('#chats .row.add')`)), 'only in Groups');
   step('Groups has the groups, and when there are none, the way to make one');
 
   // The list and the chat side by side: what is being read stays.

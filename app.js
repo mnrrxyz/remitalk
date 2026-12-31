@@ -541,7 +541,7 @@ for (const type of ['pointerdown', 'pointerup', 'pointercancel']) addEventListen
 finder.typed.addEventListener('blur', () => { if (pressing) addEventListener('pointerup', () => setTimeout(fillList), { once: true }); else setTimeout(fillList); });
 finder.typed.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') leaveSearch();
-  if (e.key === 'Enter' && !e.isComposing) root.querySelector('#chats .row')?.click();
+  if (e.key === 'Enter' && !e.isComposing) root.querySelector('#chats .row:not(.add)')?.click();
 });
 
 // `found`: among what was looked for, where it matters more whether someone is blocked than when they last wrote.
@@ -600,20 +600,22 @@ function found(text) {
 }
 // Who is waiting to be let in: see chats in client.js.
 const asking = () => state.chats.filter((c) => c.asks);
+const beginGroup = () => { state.making = null; go({ name: 'pick' }); };
+const newGroup = () => h('button', { type: 'button', className: 'row add', onclick: beginGroup }, h('span', { className: 'face' }, icon(...GROUP)), h('span', {}, 'New group'));
 // Which chats are seen. One that was opened from among the unread is read at once, and stays there while it is open (`state.stays`):
 // with the list and the chat side by side, it would go from under the finger.
 const SIEVE = {
   all: { label: 'All' },
   unread: { label: 'Unread', keeps: (c) => c.unread > 0 || c.marked || (c.with === state.stays && c.with === state.view.with), none: () => nothing(BUBBLE.slice(0, 1), 'No unread messages') },
-  groups: { label: 'Groups', keeps: (c) => !!c.group, none: () => nothing(GROUP, 'No groups yet', 'New group', () => { state.making = null; go({ name: 'pick' }); }) },
+  groups: { label: 'Groups', keeps: (c) => !!c.group, none: () => nothing(GROUP, 'No groups yet', 'New group', beginGroup), first: () => client.me.status === 'in' && newGroup() },
 };
 // Without chats there is nothing to choose from.
 const hasChats = () => state.chats.some((c) => !c.stranger);
 const nothing = (picture, text, label, run) => h('div', { className: 'nothing' }, h('span', { className: 'face' }, icon(...picture)), h('p', {}, text), label && client.me.status === 'in' && button(label, run, { className: 'btn main' }));
 function chatList() {
   const [chats, strangers] = [state.chats.filter((c) => !c.stranger), asking()];
-  const { keeps, none } = SIEVE[state.show];
-  if (keeps && hasChats()) { const some = chats.filter(keeps); return some.length ? some.map((c) => row(c)) : [none()]; }
+  const { keeps, none, first } = SIEVE[state.show];
+  if (keeps && hasChats()) { const some = chats.filter(keeps); return some.length ? [first?.(), some.map((c) => row(c))] : [none()]; }
   return [strangers.length > 0 && h('button', { type: 'button', className: `opt goes ${state.view.name === 'strangers' ? 'open' : ''}`, onclick: () => go({ name: 'strangers' }) }, h('span', {}, 'Message requests'), h('span', { className: 'now' }, String(strangers.length))),
     chats.length ? chats.map((c) => row(c)) : nothing(BUBBLE.slice(0, 1), 'No messages yet', 'New chat', () => go({ name: 'newchat' }))];
 }
@@ -781,7 +783,7 @@ const views = {
   newchat() {
     const [body, wrong] = [h('div', { className: 'scroll dots', id: 'who' }), h('p', { className: 'small wrong', role: 'alert' })];
     const typed = h('input', { className: 'field', placeholder: 'Search', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, enterKeyHint: 'search', 'aria-label': 'Search' });
-    const group = h('button', { type: 'button', className: 'row add', onclick: () => { state.making = null; go({ name: 'pick' }); } }, h('span', { className: 'face' }, icon(...GROUP)), h('span', {}, 'New group'));
+    const group = newGroup();
     const start = (who) => someone(who, act(async () => { const { person } = await client.find(who.person.handle); go({ name: 'chat', with: person.sub }, true); }, wrong));
     const invite = button('Copy invite link', () => copy(location.origin, invite), { className: 'btn' });
     let all = null;
