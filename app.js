@@ -222,6 +222,13 @@ const GROUP = ['M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7', 'M2.5 19.5c0-3.6 2
 const looks = (c, size) => (c.group ? groupFace(c.group, size) : face(c, size));
 const chatName = (c) => (c.group ? c.group.name : nameOf(c));
 const groupChip = (group) => h('span', { className: 'chip plain' }, group.name);
+// Who a chat is with, or which group it is, for its bar. `barOf`: what is known already, so that it is there from the beginning.
+const headOf = ({ group, ...who }) => (group ? [groupFace(group, 'small'), h('span', {}, groupChip(group), h('span', { className: 'handle' }, orConnecting(howMany(group))))]
+  : [face(who, 'small'), h('span', {}, chip(who), h('span', { className: 'handle' }, orConnecting(`~${who.person.handle}`)))]);
+function barOf(sub) {
+  const known = state.chats.find((c) => c.with === sub) ?? client.people.get(sub);
+  return !known ? [] : known.group?.status === 'invited' ? title('邀请', 'Invitation') : headOf(known);
+}
 // What happened in a group, as a line among the messages.
 function told({ content: { what, by, whom: subs = [], more = 0, name } }, as = called) {
   const [who, whom] = [as(by, true), calledAll(subs, more, as)];
@@ -311,13 +318,25 @@ const worded = (text) => {
   return made(partsOf(text));
 };
 
+// --- while it opens. The page comes with this already, so that it is seen before the app is here (index.html), and iPhone shows the same picture before
+// there is a page. It stays until there is something to see: also without a connection, when nothing says that anyone was logged out.
+const isOpening = () => root.matches('.opening');
+const isOffline = (error) => /^No connection/.test(error?.message);
+const logo = () => h('img', { className: 'logo', src: '/logo.svg', width: 260, height: 146, alt: 'RemiTalk' });
+function comingUp(offline) {
+  if (!isOpening()) { screenIs(root.matches('.two, .from-two') ? 'alone opening from-two' : 'alone opening'); root.replaceChildren(logo(), h('p', { role: 'status' })); }
+  const said = root.querySelector('p');
+  said.classList.toggle('now', !!offline);
+  said.textContent = offline ? 'No connection. Trying again…' : 'Connecting…';
+}
+
 // --- getting in. One window, after the one RemiliaNET logs people in with: the bar says where one is, the title what it is about. One blue button on
 // each screen, for what there is to do; a silver one for the other way; and small, whatever leads out.
-function alone(head, content, logo) {
+function alone(head, content, withLogo) {
   // Once iPhone has painted what is behind the clock like the bar of the list, it stays so until the page is loaded again. So the background begins there.
   const inside = root.matches('.two, .from-two');
   screenIs(inside ? 'alone from-two' : 'alone');
-  root.replaceChildren(...real([logo && h('img', { className: 'logo', src: '/logo.svg', width: 260, height: 146, alt: 'RemiTalk' }), win(head, content, h('footer', {}, 'RemiTalk, unofficial app'))]));
+  root.replaceChildren(...real([withLogo && logo(), win(head, content, h('footer', {}, 'RemiTalk, unofficial app'))]));
 }
 const words = (...children) => h('div', { className: 'words' }, ...children);
 const says = (text) => h('h2', {}, text);
@@ -414,10 +433,20 @@ addEventListener('popstate', ({ state: now }) => {
 wide.addEventListener('change', () => { if (root.classList.contains('two')) draw(); });
 
 async function show() {
+  try { await whereOneIs(); } catch (error) {
+    if (root.matches('.two')) return;      // what there is stays, and goes on when the line is back
+    if (isOffline(error)) return comingUp(true);
+    state.wrong = plain(error);
+    doors.login();
+  }
+}
+async function whereOneIs() {
   let where;
   try { where = await client.where(); } catch { where = 'login'; }
   if (where === 'login' && isApplePhone && !installed && !state.inBrowser) return doors.install();
-  if (where !== 'ready') { state.waiting.clear(); things.clear(); littles.clear(); return doors[where](); }
+  if (where !== 'ready') { state.waiting.clear(); things.clear(); littles.clear(); state.chats = []; return doors[where](); }
+  // Whoever has just come in sees that something is going on, and has nothing to touch twice.
+  if (!root.matches('.two') && !state.chats.length) comingUp();
   [state.chats, state.ways] = await Promise.all([client.chats(), client.ways()]);
   bringPictures();
   notices.refresh().catch(() => {});
@@ -436,10 +465,12 @@ function draw() {
   speaking?.pause();
   state.chat?.quit();
   client.saveDrafts().catch(() => {});                              // whoever leaves a chat may close the app right after
+  const first = isOpening();
   screenIs('two');
   const { name } = state.view;
   const main = name === 'list' ? (wide.matches ? win(h('div', { className: 'scroll dots' })) : null) : views[name](state.view);
   root.replaceChildren(...[list(), main].filter(Boolean));
+  if (first) root.animate({ opacity: [0, 1] }, 180 * swift);
   main?.dispatchEvent(new Event('shown'));
 }
 
@@ -1353,7 +1384,7 @@ function shelfView(sub) {
   const over = new AbortController();
   const [rows, months, links] = [new Map(), new Map(), new Map()];
   let [all, more, who, back_, opened, bringing, held, heldAt] = [[], true, null, place.at[place.tab] ?? 0, null, null, null, 0];
-  const head = h('div', { className: 'who' });
+  const head = h('div', { className: 'who' }, barOf(sub));
   const body = h('div', { className: 'scroll dots shelf' });
   const foot = h('p', { role: 'status' });
   const tabs = h('div', { className: 'tabs', role: 'tablist' }, Object.entries(SHELVES).map(([name, { label }]) => h('button', { type: 'button', role: 'tab', 'data-tab': name, onclick: () => turn(name) }, label)));
@@ -1478,8 +1509,8 @@ function shelfView(sub) {
   function step(n) { opened = null; if (n) open_(); }      // what was open is not there any more: see popstate
   async function load() {
     try {
-      if (many) { const group = await client.groupOf(sub); fill(head, groupFace(group, 'small'), h('span', {}, groupChip(group), h('span', { className: 'handle' }, orConnecting(howMany(group))))); }
-      else { who = await client.person(sub); fill(head, face(who, 'small'), h('span', {}, chip(who), h('span', { className: 'handle' }, orConnecting(`~${who.person.handle}`)))); }
+      if (!many) who = await client.person(sub);
+      fill(head, headOf(many ? { group: await client.groupOf(sub) } : who));
       await client.whole(sub, (now, rest) => {
         if (over.signal.aborted) return;
         [all, more] = [now, rest];
@@ -1598,7 +1629,7 @@ function chatView(sub) {
   const { at } = state.view;      // one message to go to, and back from it to where it was seen
   const cameFrom = !!at && history.state?.under?.startsWith('media');
   const talk = h('div', { className: `scroll dots talk ${many ? 'many' : ''}`, id: 'talk' });
-  const head = h('button', { type: 'button', className: 'who', onclick: () => { if (here.group?.status !== 'invited') go({ name: many ? 'group' : 'profile', with: sub }); } });
+  const head = h('button', { type: 'button', className: 'who', onclick: () => { if (here.group?.status !== 'invited') go({ name: many ? 'group' : 'profile', with: sub }); } }, barOf(sub));
   const input = focusStill(h('textarea', { className: 'field', rows: 1, placeholder: 'Message', maxLength: 4000, 'aria-label': 'Message' }));
   const sendIt = h('button', { type: 'button', className: 'send', disabled: true, 'aria-label': 'Send', onclick: () => (here.voice ? say() : write()) }, icon('M12 19V5', 'M5.5 11.5 12 5l6.5 6.5'));
   const answering = h('div', { className: 'answering dots', hidden: true });      // a tab on top of the field, as in the global chat
@@ -2064,7 +2095,7 @@ function chatView(sub) {
       here.who = who;
       here.hue ??= client.me.profile?.hue ?? 230;
       here.newFrom ??= past.newFrom;
-      head.replaceChildren(face(who, 'small'), h('span', {}, chip(who), h('span', { className: 'handle' }, orConnecting(`~${who.person.handle}`))));
+      fill(head, headOf(who));
       const stranger = past.stranger && !past.blocked && client.me.status === 'in' && !who.person.gone;
       const why = stranger ? `Let ${nameOf(who)} message you?` : client.me.status !== 'in' ? 'You can’t send messages any more' : past.blocked ? `You blocked ${nameOf(who)}` : who.person.gone ? `${nameOf(who)} left RemiTalk` : null;
       fill(shut, why, stranger && h('span', { className: 'two-buttons' }, button('Block', () => ask(`Block ${nameOf(who)}?`, 'You won’t get their messages, and they won’t know.', 'Block', async () => { await client.block(sub, true); await refreshList(); go({ name: 'list' }); }), { className: 'btn danger' }),
@@ -2084,7 +2115,7 @@ function chatView(sub) {
     here.hue ??= client.me.profile?.hue ?? 230;
     here.newFrom ??= past.newFrom;
     const [invited, can] = [group.status === 'invited', group.status === 'in' && client.me.status === 'in'];
-    if (invited) head.replaceChildren(title('邀请', 'Invitation')); else head.replaceChildren(groupFace(group, 'small'), h('span', {}, groupChip(group), h('span', { className: 'handle' }, orConnecting(howMany(group)))));
+    if (invited) head.replaceChildren(title('邀请', 'Invitation')); else fill(head, headOf({ group }));
     fill(shut, invited ? h('span', { className: 'two-buttons' }, button('Decline', () => askDecline(group), { className: 'btn danger' }), button('Join', act(async () => { await client.joinGroup(sub); await load(); refreshList(); })))
       : group.status === 'left' ? 'You left this group' : group.status === 'removed' ? 'You’re not in this group any more' : group.status === 'stale' ? 'This group changed while you were away. Ask to be invited again.' : client.me.status !== 'in' ? 'You can’t send messages any more' : null);
     Object.assign(here, { can, asked: invited });
@@ -2296,8 +2327,8 @@ client.addEventListener('line', async ({ detail }) => {
   state.up = detail.up;
   document.querySelectorAll('.offline').forEach((o) => { o.hidden = state.up; });
   document.querySelectorAll('.online').forEach((o) => { o.hidden = !state.up; });
-  if (!returned) return;
-  if (await client.where() !== 'ready') return show();
+  if (!returned || state.starting) return;
+  if (isOpening() || await client.where() !== 'ready') return show();
   looking();
   await refreshList();
   const chat = state.view.name === 'chat' && state.chat;
@@ -2362,14 +2393,20 @@ const params = new URLSearchParams(location.search);
 const restarted = JSON.parse(sessionStorage.getItem('restarted'));
 if (restarted?.view) { state.view = restarted.view; sessionStorage.setItem('restarted', JSON.stringify({ at: restarted.at })); }
 history.replaceState(state.view, '', '/');        // the login code does not stay in the address or the history
+state.starting = true;
 try {
-  await client.start();
+  await client.start().catch((error) => {
+    if (!isOffline(error)) throw error;
+    comingUp(true);      // the client goes on trying by itself
+    return new Promise((ok) => client.addEventListener('line', function back({ detail }) { if (detail.up) { client.removeEventListener('line', back); ok(); } }));
+  });
   if (await client.friends.isMine(params)) state.then = await client.friends.finish(params, client.me?.sub);
   else if (params.has('state')) await client.finishLogin(params);
 } catch (error) { state.wrong = plain(error); }
-await show().catch((error) => { state.wrong = plain(error); doors.login(); });
+state.starting = false;
+await show();
 // Back from RemiliaNET, to where one was, to do what one was about to do.
-if (state.view.name === 'list' && await client.where().catch(() => '') === 'ready') {
+if (!isOpening() && state.view.name === 'list' && await client.where().catch(() => '') === 'ready') {
   if (state.wrong) { tell('That didn’t work', state.wrong); state.wrong = null; }
   if (state.then) {
     if (state.then.sub) go({ name: 'profile', with: state.then.sub }); else go({ name: 'settings' });

@@ -361,3 +361,15 @@ test('half published, or if anything does not come, there is no new version', as
   assert.equal((await versionOf('no-cache', site({}, () => '').get)).whole, true);      // a server that does not say when
   await assert.rejects(versionOf('no-cache', site({ '/keys.js': 404 }).get), /did not come/);
 });
+
+test('there is a picture for iPhone to show while it opens, as large as each screen it says', async () => {
+  const page = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const all = [...page.matchAll(/<link rel="apple-touch-startup-image" href="\/(brand\/opening\/(\d+)x(\d+)@(\d)\.png)" media="\(device-width: (\d+)px\) and \(device-height: (\d+)px\) and \(-webkit-device-pixel-ratio: (\d)\)">/g)];
+  assert.ok(all.length >= 12);
+  assert.equal(all.length, page.match(/apple-touch-startup-image/g).length);
+  for (const [, name, w, h, d, ...said] of all) {
+    const file = await readFile(new URL(`../${name}`, import.meta.url));
+    assert.deepEqual([file.readUInt32BE(16), file.readUInt32BE(20), said], [w * d, h * d, [w, h, d]], name);
+  }
+  assert.match(page, /<meta name="apple-mobile-web-app-capable" content="yes">/);      // without it iPhone does not keep them
+});
