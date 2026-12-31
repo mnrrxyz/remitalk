@@ -181,6 +181,12 @@ svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round
 .bar.joined { border-bottom: 0; }
 /* It goes a little over the bar: between the two, what is behind could be seen where a pixel is not a whole one. */
 .finder { flex: none; position: relative; padding: 2px 10px 10px; background: var(--bar); box-shadow: 0 -2px 0 var(--bar); border-bottom: 1.5px solid var(--line); color: var(--soft); } .finder > svg { position: absolute; left: 20px; top: 12px; width: 18px; height: 18px; stroke-width: 2; pointer-events: none; } .finder .field { min-height: 38px; padding: 7px 10px 7px 34px; border-radius: 6px; color: var(--ink); } .searching .finder .field { padding-right: 38px; } .finder .close { color: var(--ink); } .finder .close { position: absolute; right: 17px; top: 9px; } .finder .close[hidden] { display: none; }
+/* Which chats are seen, under the box, and what is said when there are none. */
+.finder:has(+ .sieve:not([hidden])) { padding-bottom: 8px; border-bottom: 0; } .sieve { flex: none; display: flex; gap: 6px; padding: 0 10px 10px; background: var(--bar); border-bottom: 1.5px solid var(--line); }
+.sieve button { all: unset; box-sizing: border-box; cursor: pointer; display: grid; place-items: center; height: 30px; padding: 0 12px; font-size: 14px; color: var(--soft); background: #e8e8e8; border: 1px solid var(--line); border-radius: 6px; position: relative; } .sieve button:hover { background: #eeeef7; }
+.sieve button[aria-pressed="true"] { color: var(--mark); background: #d8dcf0; border-color: #6a73b8; } .sieve button:focus-visible { outline: 2px solid var(--title); outline-offset: 2px; }
+#chats:has(> .nothing) { display: flex; flex-direction: column; } .nothing { flex: 1 0 auto; display: grid; align-content: center; justify-items: center; padding: 24px 20px 64px; text-align: center; } .nothing p { margin: 16px 0 0; font-size: 18px; line-height: 24px; }
+.nothing .face { width: 80px; height: 80px; border-radius: 8px; color: var(--title); background: #ececf5; border-color: #b9bddb; } .nothing .btn { min-width: 172px; min-height: 44px; margin-top: 18px; font-size: 16px; }
 /* Looking for words in a chat. The field comes out from under the bar, and what was found goes over the conversation. */
 mark { color: inherit; background: #ccd0f2; border-radius: 3px; box-shadow: 0 0 0 1.5px #ccd0f2; } .at mark { color: #fff; background: var(--title); box-shadow: 0 0 0 1.5px var(--title); } .said.at .bubble { border-color: var(--title); }
 .finder.within .field { padding-right: 38px; } .bar.chat:has(~ .within:not([hidden])) { border-bottom-color: transparent; } .bar .taken { visibility: hidden; }
@@ -268,6 +274,7 @@ body:has(#app.opening) { background-position: 50% calc(-1 * var(--over)), 0 0; }
   .heading { margin-left: max(16px, env(safe-area-inset-left)); }
   .row, .group, .opt, .apart, .notice { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
   .row { padding-top: 12px; padding-bottom: 12px; }
+  .sieve { padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right)); } .sieve button { height: 34px; padding: 0 14px; } .sieve button::after { content: ""; position: absolute; inset: -6px -4px; }      /* 44 for the finger */
   .finder { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); } .finder > svg { left: calc(max(12px, env(safe-area-inset-left)) + 10px); } .finder .close { right: calc(max(12px, env(safe-area-inset-right)) + 7px); }
   .talk { padding: 10px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left)); }
   .scroll:last-child { padding-bottom: env(safe-area-inset-bottom); }

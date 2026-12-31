@@ -22,7 +22,7 @@ const browser = [['Edg', 'Edge'], ['Firefox', 'Firefox'], ['FxiOS', 'Firefox'], 
 
 const client = new Client({ config, store, origin: location.origin, deviceName: installed ? `${system}, RemiTalk app` : `${browser} on ${system}` });
 const root = document.querySelector('#app');
-const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', 'backup'], waiting: new Map() };
+const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', 'backup'], waiting: new Map(), show: 'all', stays: null };
 
 // The part of the page that can be seen. With the keyboard up, iPhone keeps the page as tall as before; so the app is made as tall as what
 // is left. If the page was pushed up to show the field, it is also put where it can be seen.
@@ -459,7 +459,7 @@ async function whereOneIs() {
   let where;
   try { where = await client.where(); } catch { where = 'login'; }
   if (where === 'login' && isApplePhone && !installed && !state.inBrowser) return doors.install();
-  if (where !== 'ready') { state.waiting.clear(); things.clear(); littles.clear(); state.chats = []; return doors[where](); }
+  if (where !== 'ready') { state.waiting.clear(); things.clear(); littles.clear(); state.chats = []; state.show = 'all'; return doors[where](); }
   // Whoever has just come in sees that something is going on, and has nothing to touch twice.
   if (!root.matches('.two') && !state.chats.length) comingUp();
   [state.chats, state.ways] = await Promise.all([client.chats(), client.ways()]);
@@ -533,7 +533,7 @@ finder.typed.addEventListener('keydown', (e) => {
 });
 
 // `found`: among what was looked for, where it matters more whether someone is blocked than when they last wrote.
-const row = (c, found) => holdable(c.with, h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); go({ name: 'chat', with: c.with }); } },
+const row = (c, found) => holdable(c.with, h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); state.stays = !found && state.show === 'unread' ? c.with : null; go({ name: 'chat', with: c.with }); } },
   looks(c), h('span', {}, c.group ? [groupChip(c.group), h('span', { className: 'handle crowd', role: 'img', 'aria-label': howMany(c.group) }, icon(...GROUP), String(inside(c.group)))] : [chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)]), found && c.blocked ? badge('Blocked', 'bad') : h('time', {}, c.last.when ? when(c.latest?.when ?? c.last.when) : ''),
   h('span', { className: 'last' }, h('span', {}, preview(c)), c.muted && h('span', { className: 'hush', role: 'img', 'aria-label': 'Muted' }, icon('M6 17v-6a6 6 0 0 1 12 0v6', 'M4 17h16', 'M10.5 21h3', 'M3.5 3.5l17 17')),
     (c.unread > 0 || c.marked) && h('i', { className: 'num', 'aria-label': c.unread ? undefined : 'Unread' }, c.unread ? String(c.unread) : ''))), () => real([
@@ -549,7 +549,9 @@ function list() {
   const begin = button(icon(...PLUS), () => { leaveSearch(); go({ name: 'newchat' }); }, { className: 'btn icon', 'aria-label': 'New chat', hidden: client.me.status !== 'in' });
   const head = top('私信', orConnecting('Messages'), begin, mine);
   head.classList.add('joined');
-  const shown = win(head, finder.bar, h('div', { id: 'around' }), h('div', { className: 'scroll dots', id: 'chats' }));
+  const pick = (name) => { state.show = name; state.stays = null; fillList(); shown.querySelector('#chats').scrollTop = 0; };
+  const sieve = h('div', { className: 'sieve', role: 'group', 'aria-label': 'Filter chats' }, Object.entries(SIEVE).map(([name, { label }]) => h('button', { type: 'button', 'data-show': name, onclick: () => pick(name) }, label)));
+  const shown = win(head, finder.bar, sieve, h('div', { id: 'around' }), h('div', { className: 'scroll dots', id: 'chats' }));
   fillList(shown);
   return shown;
 }
@@ -563,6 +565,9 @@ function fillList(shown = root.querySelector('#chats')?.closest('.win')) {
   const self = shown.querySelector('.self');
   const looks = JSON.stringify([client.me.profile?.picture, client.me.profile?.hue]);
   if (self.dataset.looks !== looks) { self.dataset.looks = looks; fill(self, face({ person: client.me, profile: client.me.profile })); }
+  const sieve = shown.querySelector('.sieve');
+  sieve.hidden = !!text || !hasChats();
+  for (const one of sieve.children) one.ariaPressed = String(one.dataset.show === state.show);
   fill(shown.querySelector('#around'), searching ? null : around());
   fill(shown.querySelector('#chats'), text ? found(text) : chatList());
 }
@@ -583,10 +588,22 @@ function found(text) {
 }
 // Who is waiting to be let in: see chats in client.js.
 const asking = () => state.chats.filter((c) => c.asks);
+// Which chats are seen. One that was opened from among the unread is read at once, and stays there while it is open (`state.stays`):
+// with the list and the chat side by side, it would go from under the finger.
+const SIEVE = {
+  all: { label: 'All' },
+  unread: { label: 'Unread', keeps: (c) => c.unread > 0 || c.marked || (c.with === state.stays && c.with === state.view.with), none: () => nothing(BUBBLE.slice(0, 1), 'No unread messages') },
+  groups: { label: 'Groups', keeps: (c) => !!c.group, none: () => nothing(GROUP, 'No groups yet', 'New group', () => { state.making = null; go({ name: 'pick' }); }) },
+};
+// Without chats there is nothing to choose from.
+const hasChats = () => state.chats.some((c) => !c.stranger);
+const nothing = (picture, text, label, run) => h('div', { className: 'nothing' }, h('span', { className: 'face' }, icon(...picture)), h('p', {}, text), label && client.me.status === 'in' && button(label, run, { className: 'btn main' }));
 function chatList() {
   const [chats, strangers] = [state.chats.filter((c) => !c.stranger), asking()];
+  const { keeps, none } = SIEVE[state.show];
+  if (keeps && hasChats()) { const some = chats.filter(keeps); return some.length ? some.map((c) => row(c)) : [none()]; }
   return [strangers.length > 0 && h('button', { type: 'button', className: `opt goes ${state.view.name === 'strangers' ? 'open' : ''}`, onclick: () => go({ name: 'strangers' }) }, h('span', {}, 'Message requests'), h('span', { className: 'now' }, String(strangers.length))),
-    chats.length ? chats.map((c) => row(c)) : h('div', { className: 'empty' }, 'No messages yet', client.me.status === 'in' && button('New chat', () => go({ name: 'newchat' })))];
+    chats.length ? chats.map((c) => row(c)) : nothing(BUBBLE.slice(0, 1), 'No messages yet', 'New chat', () => go({ name: 'newchat' }))];
 }
 // What there is to know, above the chats.
 function around() {
@@ -794,7 +811,7 @@ const views = {
     }
     typed.addEventListener('input', paint);
     Promise.all([client.everyone(), id ? client.groupOf(id) : null]).then(([people, group]) => { all = byName(people); there = group?.members.map((m) => m.sub) ?? []; paint(); });
-    const bar = barEnd(topBack(id ? '添加' : '新群', id ? 'Add people' : 'New group', id ? { name: 'group', with: id } : { name: 'newchat' }), count, next);
+    const bar = barEnd(topBack(id ? '添加' : '新群', id ? 'Add people' : 'New group', id ? { name: 'group', with: id } : { name: history.state?.under === place({ name: 'list' }) ? 'list' : 'newchat' }), count, next);      // from Groups, when there are none, one comes straight here
     bar.classList.add('joined');
     // Those chosen go at the bottom: over the list, the first one would move everybody else under the finger.
     return win(bar, h('div', { className: 'finder' }, icon('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13', 'M15.5 15.5 20 20'), typed), body, chosen);
