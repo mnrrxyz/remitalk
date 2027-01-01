@@ -5,6 +5,9 @@ small server, in JavaScript, with no dependencies.
 
 RemiTalk is an unofficial trial. It is not made, run or endorsed by Remilia Corporation.
 
+It runs at [remitalk.net](https://remitalk.net), by invitation. It has chats of two and groups; text, photos, videos, voice notes and
+files; replies, reactions and mentions; search within a chat; and friends and pokes from RemiliaNET.
+
 ## State
 
 - **Stage 0, done on an iPhone.** Login, a passkey that locks and opens, and empty notifications work from a page added
@@ -69,6 +72,8 @@ Google learn only that something arrived.
   not show whose groups they are, nor which bell goes with which box.
 - If the server was changed to find out who talks to whom, groups give away a little more than chats of two: only the people in a
   group listen to its box, so it would show even while nobody writes.
+- When someone is named in a group, the server can tell that a bell of one person rang, and which devices it leads to, but not whose it
+  is, who named them or what was said.
 - Whoever left a group, or was taken out, reads nothing that is written later. With an app that was changed they could still see that there is
   activity, who comes in and who leaves, and the group's name and photo. They could also leave rubbish there and make phones ring. A new
   group with everyone else puts an end to it.
@@ -162,6 +167,10 @@ database. Until that person starts over, they could also pass for any of that pe
   own devices. Two devices can write at once without losing anything. It is the day and not the hour, written once a day.
 - A push address is kept locked, with a code that only the people in that chat have. Whoever writes sends the code along; the
   server opens the address, rings, and forgets it ([bells.js](bells.js)).
+- Someone can be named with `~` in a message. In a group they hear of it on a bell of their own, also if the group is muted. That bell comes from a
+  secret of the group that the server never gets: otherwise it could try everyone's and learn who is there. Who named them goes as a
+  mark that only the group can read, never the same twice. Every message to a group carries five of these bells, and those not needed lead nowhere.
+- `/poke` is never sent as a message: it asks RemiliaNET for the poke, and what comes of it is seen only by whoever wrote it.
 - A notice says who wrote, or in which group, and how many messages are unread, or who added one to a group. The server only says which bell rang and how many times, locked for that phone
   (RFC 8291, [server/push.js](server/push.js)); whose bell it is, only the phone knows ([sw.js](sw.js)). The first message rings at once. If
   more come, it rings once a minute at most, and until then they are counted in the server's memory and nowhere else.
@@ -196,6 +205,10 @@ node test/browser-media.mjs
 node test/browser-opening.mjs
 node test/browser-settings.mjs
 node test/browser-filters.mjs
+node test/browser-naming.mjs
+node test/browser-typing.mjs
+node test/browser-invites.mjs
+node test/browser-passkey.mjs
 ```
 
 The second walks people through the app in a separate Chrome, with a temporary profile and virtual passkeys, and
@@ -221,6 +234,8 @@ people in, and `http://mengana.localhost:3000`.
 | `photos.js`, `voice.js` | What is taken off a photo or a recording, and how a voice is recorded |
 | `words.js` | Bold, italic, lists and the others, and addresses, in what is written |
 | `friends.js` | Friends and pokes on RemiliaNET |
+| `config.js` | Where RemiliaNET and the server are, and their public keys |
+| `manifest.js`, `*.webmanifest` | What a phone or a computer needs to install it |
 | `version.js` | Whether there is a newer app than the one that is open |
 | `callback.html`, `callback.js` | Where RemiliaNET sends people back |
 | `brand/` | RemiliaNET's login button, from its [login kit](https://docs.remilia.net/brand/login-button), unchanged. The typeface is under the SIL Open Font License |
