@@ -101,11 +101,7 @@ await tell(async () => {
   await mengana.tap('Back');
   for (const p of [mengana, zutano]) { await p.until(`/cine del jueves|Message requests/.test(document.body.innerText)`, 'the invitation'); if (!(await p.text()).includes('cine del jueves')) await p.js(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Message requests')).click()`); const r = `[...document.querySelectorAll('.row')].find((r) => r.textContent.includes('cine del jueves'))`; await p.until(`!!${r}`); await p.js(`${r}.click()`); await p.tap('Join'); await p.until(`!!document.querySelector('.bar.chat .swap') && !document.querySelector('.foot').hidden`, 'inside'); }
   await fulano.sees('Zutano joined');
-  await fulano.tap('Back');
-  await fulano.tapRow('cine del jueves');
   await shows(fulano, 'bar', '3 members');
-  await mengana.tap('Back');
-  await mengana.tapRow('cine del jueves');
   await mengana.type('yo');
   await shows(fulano, 'bar', 'Mengana is typing...');
   await shows(zutano, 'bar', 'Mengana is typing...');
