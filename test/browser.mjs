@@ -484,7 +484,7 @@ await tell(async () => {
   await lost.say('*bold* _italic_ ~struck~ `npm_run *x*` and a_file_name, ~fulano and ~mengana <b>no</b>');
   await fulano.until(`document.querySelectorAll('#talk .bubble code').length === 1`, 'the code');
   const last = `[...document.querySelectorAll('#talk .bubble')].at(-1)`;
-  assert.deepEqual(await fulano.js(`[...${last}.children].map((e) => [e.localName, e.textContent])`), [['b', 'bold'], ['i', 'italic'], ['s', 'struck'], ['code', 'npm_run *x*']]);
+  assert.deepEqual(await fulano.js(`[...${last}.children].map((e) => [e.localName, e.textContent])`), [['b', 'bold'], ['i', 'italic'], ['s', 'struck'], ['code', 'npm_run *x*'], ['span', '~fulano'], ['button', '~mengana']]);      // the last two are people: see browser-naming.mjs
   assert.equal((await fulano.said()).at(-1), '< bold italic struck npm_run *x* and a_file_name, ~fulano and ~mengana <b>no</b>');
   assert.deepEqual(await fulano.js(`(() => { const [b, i, s, c] = ['b', 'i', 's', 'code'].map((q) => getComputedStyle(${last}.querySelector(q))); return [+b.fontWeight >= 600, i.fontStyle, s.textDecorationLine, c.backgroundColor !== 'rgba(0, 0, 0, 0)']; })()`), [true, 'italic', 'line-through', true]);
   // Lists, quotes and code of several lines, with no empty lines around but those that were typed.

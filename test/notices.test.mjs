@@ -31,7 +31,7 @@ function phone({ tagWorks = false, closes = true, page } = {}) {
     },
     clients: { claim() {}, matchAll: async () => (page ? [{ postMessage: (m) => told.push(m), focus: async () => {} }] : []), openWindow: async (to) => { opened.push(to); } },
   };
-  runInNewContext(code, { self, indexedDB: database(store), caches: { delete() {} }, Map, Promise, queueMicrotask });
+  runInNewContext(code, { crypto, TextEncoder, Uint8Array, btoa, self, indexedDB: database(store), caches: { delete() {} }, Map, Promise, queueMicrotask });
   const fire = async (type, more) => { let work; heard[type]({ ...more, waitUntil: (w) => { work = w; } }); await work; };
   return { self, store, opened, told, get seen() { return there.map((n) => [n.title, n.body].filter(Boolean).join(': ')); }, get all() { return there; },
     push: (said) => fire('push', { data: said === undefined ? null : { json: () => JSON.parse(typeof said === 'string' ? said : JSON.stringify(said)) } }),
@@ -109,4 +109,25 @@ test('one that is swept away is not taken for a tapped one', async () => {
   assert.deepEqual([...p.store.get('shown').keys()], ['sub-m', 'sub-z']);
   await p.sweep(p.all[0]);
   assert.deepEqual([...p.store.get('shown').keys()], ['sub-z']);
+});
+test('being named in a group says by whom, and stays there with what is said after', async () => {
+  const { callOf, markOf } = await import('../bells.js');
+  const calls = 'c'.repeat(22);
+  const p = phone();
+  p.store.get('callers').set('bell-g', { sub: 'g:1', name: 'films' }).set('call-g', { sub: 'g:1', name: 'films', call: { calls, who: [['sub-z', 'zutano'], ['sub-m', 'mengana']] } });
+  const by = await markOf(calls, 'sub-m');
+  assert.match(by, /^[\w-]{20}$/);
+  assert.notEqual(by, await markOf(calls, 'sub-m'));
+  assert.match(await callOf(calls, 'sub-m'), /^[\w-]{22}$/);
+  await p.push({ bell: 'call-g', n: 1, by });
+  await p.push({ bell: 'bell-g', n: 1 });
+  assert.deepEqual(p.seen, ['films: ~mengana mentioned you', 'films: 2 new group messages']);
+  await p.push({ bell: 'call-g', n: 2, by });
+  assert.deepEqual(p.seen, ['films: 2 new group messages', 'films: You were mentioned 2 times']);
+  await p.sweep(p.all[0]);
+  assert.ok(p.store.get('shown').has('g:1'));      // the other one is still there
+  await p.push({ bell: 'call-g', n: 1, by: 'x'.repeat(20) });
+  assert.deepEqual(p.seen, ['films: You were mentioned']);
+  await p.tap(p.all[0]);
+  assert.equal(p.store.get('tapped').sub, 'g:1');
 });

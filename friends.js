@@ -157,11 +157,13 @@ export class Friends {
   add(person) { return this.change(person, 'request', { friend: false, from: false, to: true }); }
   accept(person) { return this.change(person, 'accept', { friend: true, from: false, to: false }); }
   decline(person) { return this.change(person, 'reject', { friend: false, from: false, to: false }); }
+  // Says whether it did; and if it was too soon, `until` when, if RemiliaNET says so.
   async poke(person) {
     const response = await this.ask(`/users/${encodeURIComponent(person.handle)}/poke`, 'POST');
     const { error } = response.ok ? {} : await response.json().catch(() => ({}));
     if (!response.ok && error?.code !== 'poke_cooldown') throw reach(response.status === 403 ? 'RemiliaNET did not allow it.' : undefined);
     this.kept.all.set(person.sub, { friend: false, from: false, to: false, ...this.of(person.sub), poke: error?.next_allowed_at ?? Date.now() + 86_400_000 });
     await this.keep();
+    return { poked: response.ok, until: error?.next_allowed_at };
   }
 }

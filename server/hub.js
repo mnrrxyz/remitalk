@@ -161,32 +161,45 @@ export class Hub {
     }
   }
 
+  // Whoever has a bell of their own among `also` hears that one, and not the one for all too.
+  async ringAll(code, skip, also) {
+    const called = new Set();
+    for (const { bell, by } of also) {
+      const mine = this.rows('SELECT data FROM bells WHERE bell = ? LIMIT ?', await bellOf(bell), DEVICES);
+      if (!mine.length) continue;
+      for (const { data } of mine) called.add(await openAddress(bell, data).catch(() => null));
+      await this.ring(bell, [], { by });
+    }
+    called.delete(null);
+    await this.ring(code, skip, { called });
+  }
   // Rings a bell: a push for each device it leads to that is not being looked at. It says which bell it was and how many times it rang,
   // locked for that device, which is the only one that knows whose bell it is. The first time it rings at once. If it goes on, once a
   // minute at most, and what is waiting is only counted here, in memory.
-  async ring(code, skip = []) {
+  async ring(code, skip = [], { by, called } = {}) {
     const bell = await bellOf(code);
     const looking = await this.lookingAt(bell);
     for (const [slot, last] of this.rung) if (!last.more && this.now() - last.at >= EVERY) this.rung.delete(slot);
-    await Promise.all(this.rows('SELECT slot FROM bells WHERE bell = ? ORDER BY random() LIMIT ?', bell, DEVICES).map(({ slot }) => {
-      if (skip.includes(slot)) return;
+    await Promise.all(this.rows('SELECT slot, data FROM bells WHERE bell = ? ORDER BY random() LIMIT ?', bell, DEVICES).map(async ({ slot, data }) => {
+      if (skip.includes(slot) || called?.size && called.has(await openAddress(code, data).catch(() => ''))) return;
       if (looking.has(slot)) return this.hush(slot);
       const last = this.rung.get(slot);
       const left = last ? last.at + EVERY - this.now() : 0;
-      if (left <= 0) return this.strike(code, bell, slot, 1 + (last?.more ?? 0));
+      if (left <= 0) return this.strike(code, bell, slot, 1 + (last?.more ?? 0), by);
       last.more++;
+      last.by = by;
       last.timer ??= this.after(left, () => this.later(this.again(code, bell, slot, last)));
     }));
   }
   async again(code, bell, slot, last) {
     const looking = await this.lookingAt(bell);
     if (this.rung.get(slot) !== last) return;      // someone looked meanwhile, or it has already rung
-    if (looking.has(slot)) this.hush(slot); else await this.strike(code, bell, slot, last.more, true);
+    if (looking.has(slot)) this.hush(slot); else await this.strike(code, bell, slot, last.more, last.by, true);
   }
-  strike(code, bell, slot, n, waited) {
+  strike(code, bell, slot, n, by, waited) {
     this.hush(slot);
     this.rung.set(slot, { bell, at: this.now(), more: 0 });
-    return new Promise((done) => { this.leaving.push({ bell, go: () => this.push(code, bell, slot, n).finally(done) }); this.go(waited); });
+    return new Promise((done) => { this.leaving.push({ bell, go: () => this.push(code, bell, slot, n, by).finally(done) }); this.go(waited); });
   }
   // Cloudflare only lets a server call others so many times at once, and a group can have more devices than that. The first ones go now, and the
   // rest in the next turn, which starts the count again. Those that waited their minute start there too: the clock that woke them still counts
@@ -208,11 +221,11 @@ export class Hub {
       if (this.leaving.length) this.env.nextTurn ? await this.env.nextTurn() : this.after(0, () => this.send());
     })();
   }
-  async push(code, bell, slot, n) {
+  async push(code, bell, slot, n, by) {
     const { data } = this.row('SELECT data FROM bells WHERE bell = ? AND slot = ?', bell, slot) ?? {};
     if (!data) return;      // it was taken down while it waited
     const { endpoint, keys } = whereTo(await openAddress(code, data).catch(() => ''));
-    const exists = isPushService(endpoint) && await this.notify(endpoint, keys && { keys, said: { bell, n } }).catch((error) => { this.onError?.(error); return true; });
+    const exists = isPushService(endpoint) && await this.notify(endpoint, keys && { keys, said: { bell, n, ...(by && { by }) } }).catch((error) => { this.onError?.(error); return true; });
     if (!exists) this.sql.exec('DELETE FROM bells WHERE bell = ? AND slot = ?', bell, slot);
   }
   async lookingAt(bell) { return new Set(await Promise.all([...this.sockets.values()].filter((s) => s.permit && s.ear && !s.away).map((s) => slotOf(s.ear, bell)))); }
@@ -562,9 +575,11 @@ const ASKS = {
   // `turn`: which list of people the writer has. If it is not today's, the message may be locked with a key that is no longer
   // in use, and the server has no way to tell whose. The writer's app gets the list and tries again.
   // `skip`: places on that bell that do not ring. They are those of the writer's own devices, when many share a bell.
-  post: ['writer', function (session, { box, message, bell, skip = [], turn }, socket) {
+  // `also`: bells of some of them, that ring apart and first. Most lead nowhere. `by`: a mark that goes along, and that says nothing here.
+  post: ['writer', function (session, { box, message, bell, skip = [], also = [], turn }, socket) {
     need(isCode(box) && isHash(message?.id) && isText(message.data, 50_000) && (message.kept === true || isHash(message.eraser)), 'That message cannot be sent.');
     listOf(skip, 50, isCode);
+    listOf(also, 5, (a) => isCode(a?.bell) && /^[\w-]{20}$/.test(a.by));
     const eraser = message.kept === true ? KEPT + message.id : message.eraser;
     need(turn === this.turn(), 'The list of people changed.', 'behind');
     // A retry: it had arrived. It may be locked again since, but the eraser of a message is always the same.
@@ -574,7 +589,7 @@ const ASKS = {
     this.sql.exec('INSERT INTO boxes VALUES (?, ?, ?, ?, ?)', box, seq, message.id, message.data, eraser);
     const sent = asMessage({ seq, id: message.id, data: message.data, eraser });
     this.hear(box, { event: 'message', box, message: sent }, socket);
-    if (isCode(bell)) this.later(this.ring(bell, skip));
+    if (isCode(bell)) this.later(this.ringAll(bell, skip, also));
     return sent;
   }],
   // Someone is writing. It goes to whoever listens to that box right now, and nowhere else: it is not kept, it rings on nobody's phone, and what

@@ -21,7 +21,17 @@ function change(key, work) {
     };
   });
 }
-const noticesOf = async (sub) => (await self.registration.getNotifications()).filter((n) => n.data?.sub === sub);
+const noticesOf = async (sub, call = false) => (await self.registration.getNotifications()).filter((n) => n.data?.sub === sub && !!n.data.call === call);
+const allOf = async (sub) => [...await noticesOf(sub), ...await noticesOf(sub, true)];
+// Who in a group named this person: the one whose mark it is. The same sum as markOf in bells.js, which cannot be brought here.
+async function namedBy({ calls, who }, by) {
+  const salt = String(by).slice(0, 8);
+  for (const [sub, handle] of who) {
+    const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`remitalk/v2/from|${calls}|${salt}|${sub}`)));
+    if (salt + btoa(String.fromCharCode(...sum)).replace(/\+/g, '-').replace(/\//g, '_').slice(0, 12) === by) return handle;
+  }
+  return null;
+}
 
 async function show(said) {
   // For a person, and not from a bell. Whoever waited is in; and the owner hears that someone asks.
@@ -32,7 +42,7 @@ async function show(said) {
   }
   const who = said && (await change('callers', (all) => all))?.get(said.bell);
   if (!who || !(said.n > 0)) return null;
-  const { sub, handle, name, door } = who;      // `name`: of a group
+  const { sub, handle, name, door, call } = who;      // `name`: of a group
   // They added this person to a group. Which one, only the app will know.
   if (door) {
     const added = `added:${sub}`;
@@ -43,6 +53,12 @@ async function show(said) {
   // How many are unread. The app writes it every time it is looked at.
   const n = (await change('rang', (all) => new Map(all).set(sub, (all?.get(sub) ?? 0) + said.n))).get(sub);
   await change('shown', (all) => new Map(all).set(sub, true));
+  // Someone named them in a group. It stays there, whatever else is said after it.
+  if (call) {
+    const by = said.n === 1 && await namedBy(call, said.by);
+    for (const old of await noticesOf(sub, true).catch(() => [])) old.close();
+    return [name, { body: by ? `~${by} mentioned you` : said.n > 1 ? `You were mentioned ${said.n} times` : 'You were mentioned', icon: '/icon-192.png', tag: `call:${sub}`, renotify: true, data: { sub, call: true } }];
+  }
   // `tag` makes the new one take the place of the old one, but not on iPhone (WebKit, bug 258922). There the old one has to be closed,
   // and it can only be closed 30 seconds after it was shown: the server lets a minute go by.
   for (const old of await noticesOf(sub).catch(() => [])) old.close();
@@ -70,5 +86,5 @@ self.addEventListener('notificationclick', (event) => {
 // Swept away, and not tapped: see `tapped` in app.js.
 self.addEventListener('notificationclose', (event) => {
   const { sub } = event.notification.data ?? {};
-  if (sub) event.waitUntil((async () => { if (!(await noticesOf(sub)).length) await change('shown', (all) => { const left = new Map(all); left.delete(sub); return left; }); })().catch(() => {}));
+  if (sub) event.waitUntil((async () => { if (!(await allOf(sub)).length) await change('shown', (all) => { const left = new Map(all); left.delete(sub); return left; }); })().catch(() => {}));
 });

@@ -26,3 +26,10 @@ export async function openAddress(code, data) {
   const bytes = fromB64(data);
   return toText(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12) }, await keyFrom(code, 'decrypt'), bytes.slice(12))).trimEnd();
 }
+
+// --- naming someone in a group rings a bell that is only theirs. All in the group can work it out, from a secret of the group (`calls`) that the server
+// never has: otherwise, knowing who everyone here is, it could try each one and learn who is in there.
+export const callOf = async (calls, sub) => toB64(fromB64(await sha256(`${PREFIX}call|${calls}|${sub}`)).slice(0, 16));
+// Who names them goes along, as a mark that only the group can read and that is never the same twice: the server cannot tell that two are from the
+// same person. sw.js does the same sum for each one in the group, to see whose it is.
+export async function markOf(calls, from, salt = toB64(random(6))) { return salt + (await sha256(`${PREFIX}from|${calls}|${salt}|${from}`)).slice(0, 12); }

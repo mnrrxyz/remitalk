@@ -5,14 +5,15 @@
 // `back` one says nothing: there go the messages, and nothing on it has a name. Which boxes are whose, and who wrote what, is
 // only known here.
 
-import { bellOf, lockAddress, slotOf } from './bells.js';
+import { bellOf, callOf, lockAddress, slotOf } from './bells.js';
 import { fromB64, random, sha256, toB64, toText, utf8 } from './bytes.js';
 import { Friends, refused } from './friends.js';
 import { checkProof, commitment, handleOf, hashOfList, keyId } from './proof.js';
 import { holdAccountKey, lockMessage, lockSlip, lockTyping, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, openTyping, ownOf, pairOf, signEntry, together } from './keys.js';
 import { Line } from './line.js';
 import { arrange, gather, next } from './order.js';
-import { brings, filesOf, sane, unpack } from './files.js';
+import { brings, CALLS, filesOf, sane, unpack } from './files.js';
+import { namedIn } from './words.js';
 import { Groups, isGroup } from './groups.js';
 import { sizeOf } from './photos.js';
 import { cover, sealId, uncover } from './permits.js';
@@ -773,7 +774,16 @@ export class Client extends EventTarget {
   }
   // `emoji`: one of REACTIONS, or null to take it back. For the server it is one more message.
   react(sub, to, emoji) { return this.queue(sub, { type: 'react', to, emoji, once: toB64(random(16)) }); }
-  queue(sub, content) {
+  // The same, with whom it names, if they are here.
+  naming(content) {
+    if (typeof content.text !== 'string' || !content.text.includes('~')) return content;
+    const here = new Map([...this.people.values()].filter(({ person }) => !person.gone).map(({ person }) => [person.handle.toLowerCase(), person.sub]));
+    here.set(this.me.handle.toLowerCase(), this.me.sub);
+    const calls = namedIn(content.text).filter((name) => here.has(name)).slice(0, CALLS).map((name) => [name, here.get(name)]);
+    return calls.length ? { ...content, calls } : content;
+  }
+  queue(sub, said) {
+    const content = this.naming(said);
     this.typed.delete(sub);      // whatever is written next is something else
     if (isGroup(sub)) return this.talk().then(() => this.groups.ready).then(() => this.groups.queue(sub, content));
     const sent = (this.sending.get(sub) ?? Promise.resolve()).catch(() => {}).then(() => this.deliver(sub, content));
@@ -963,10 +973,10 @@ export class Client extends EventTarget {
           callers.set(bell, { sub, handle: person.handle, ...(kind === 'door' && { door: true }) });
         }
       }
-      for (const { code, id, name, downs } of this.groups.bells()) {
+      for (const { code, id, name, downs, call } of await this.groups.bells()) {
         const bell = await bellOf(code);
         wanted.set(bell, { code, hung: `${held.address}${downs ? `#${downs}` : ''}` });
-        callers.set(bell, { sub: id, name });
+        callers.set(bell, { sub: id, name, ...(call && { call }) });
       }
     }
     const named = JSON.stringify([...callers]);
@@ -984,7 +994,8 @@ export class Client extends EventTarget {
   slots(bells, ear) { return Promise.all(bells.map(async (bell) => ({ bell, slot: await slotOf(ear, bell) }))); }
   // Takes down bells: those of some devices, or of all of this person's. `codes`: of groups. Muted ones too, and those one left: a device that was
   // closed all along may still have them.
-  async unhook(some, subs = [...this.people.keys()], codes = subs.length === this.people.size ? [...this.groups.all.values()].map((g) => g.room.bell) : []) {
+  async unhook(some, subs = [...this.people.keys()], codes) {
+    codes ??= subs.length === this.people.size ? (await Promise.all([...this.groups.all.values()].map(async (g) => [g.room.bell, await callOf(g.room.calls, this.me.sub)]))).flat() : [];
     const [bells, ears] = [[], some ?? [...new Set([this.ear, ...Object.values(this.book.data.devices ?? {}).map((d) => d.ear)])]];
     for (const sub of subs) for (const [id, { publicKey }] of this.people.get(sub).person.keys) for (const kind of ['bell', 'door']) bells.push(await bellOf(await (await this.pair(sub, id, publicKey))[kind](this.account.keyId)));
     for (const code of codes) bells.push(await bellOf(code));

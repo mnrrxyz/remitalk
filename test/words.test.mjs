@@ -95,3 +95,9 @@ test('nobody hangs an app with a message full of signs', () => {
     }
   }
 });
+test('the people a text names, and not what only looks like it', async () => {
+  const { namedIn, nameBefore, pokeIn } = await import('../words.js');
+  for (const [text, names] of [['hey ~Ana, and ~b_c.', ['ana', 'b_c']], ['~ana ~ana', ['ana']], ['~struck~ and ~ana', ['ana']], ['*~ana* _~b_', ['ana', 'b']], ['`~ana` https://x.y/~ana a~ana ~~ana', []], ['~5 min', ['5']], ['~', []], ['~a.b-c!', ['a.b-c']]]) assert.deepEqual(namedIn(text), names, text);
+  assert.deepEqual([nameBefore('hey ~an'), nameBefore('~'), nameBefore('a~an'), nameBefore('~an ')], [{ from: 4, text: 'an' }, { from: 0, text: '' }, null, null]);
+  for (const [text, asked] of [['/poke', { name: null, more: false }], ['/Poke ~ana', { name: 'ana', more: false }], ['/poke ana', { name: 'ana', more: false }], ['/poke ~', { name: null, more: false }], ['/poke ~ana hola', { name: 'ana', more: true }], ['/poked', null], ['a /poke', null]]) assert.deepEqual(pokeIn(text), asked, text);
+});

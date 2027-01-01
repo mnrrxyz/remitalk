@@ -98,6 +98,34 @@ export function linesOf(text) {
   return lines;
 }
 
+// The ~handle that is being written right before the cursor: { from, text }, where `from` is the place of its sign. Null if there is none.
+const NAME = '[\\p{L}\\p{N}_.-]';
+const WRITING = new RegExp(`(?:^|[^\\p{L}\\p{N}_~@/\\\\])~(${NAME}*)$`, 'u');
+export function nameBefore(text) {
+  const [, name] = WRITING.exec(text) ?? [];
+  return name === undefined ? null : { from: text.length - name.length - 1, text: name };
+}
+// A text in pieces, with the ~handles that are in it apart: [{ text, name }, ...]. `name`: only of those, without the sign. What ends a sentence is not part of one.
+const NAMED = new RegExp(`(?<![\\p{L}\\p{N}_~@/\\\\])~(${NAME}*[\\p{L}\\p{N}_])(?![\\p{L}\\p{N}_]|[.-]*~)`, 'gu');
+export function namesIn(text) {
+  const pieces = [];
+  let at = 0;
+  for (const { 0: all, 1: name, index } of text.matchAll(NAMED)) { pieces.push({ text: text.slice(at, index) }, { text: all, name }); at = index + all.length; }
+  return [...pieces, { text: text.slice(at) }].filter((one) => one.text);
+}
+// The handles it names, once each and in small letters. Not those in an address or in code.
+export function namedIn(text) {
+  const all = (parts) => parts.flatMap((one) => (typeof one === 'string' ? namesIn(one).flatMap((p) => p.name?.toLowerCase() ?? []) : ['a', 'code', 'pre'].includes(one.as) ? [] : all(one.of)));
+  return [...new Set(all(partsOf(text)))];
+}
+// "/poke", which is never said: { name, more }. `name`: whom, if it says so. `more`: there is something else, and it is not clear what it asks for.
+const POKE = new RegExp(`^/poke(?:\\s+~?(${NAME}*))?(\\s*\\S[^]*)?$`, 'iu');
+export function pokeIn(text) {
+  if (!/^\/poke(?!\S)/i.test(text)) return null;
+  const [, name, more] = POKE.exec(text.trim());
+  return { name: name || null, more: !!more };
+}
+
 const isBlock = (of) => of.length === 1 && of[0].sign === '```' && of[0].of[0].includes('\n');
 // As it is read: [text | { as, to, value, of }, ...]. Besides those above, `as` may be 'ul' and 'ol', of 'li' (`value`: its number), 'blockquote', and 'pre'.
 export function partsOf(text) {

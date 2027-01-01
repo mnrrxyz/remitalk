@@ -4,7 +4,7 @@
 // Which groups there are is in a note for one's own devices (`index`), and each group has a note of its own: its room, how far it was read,
 // and what follows from that. The server keeps a box nobody's name is on, like those of two people.
 
-import { bellOf, slotOf } from './bells.js';
+import { bellOf, callOf, markOf, slotOf } from './bells.js';
 import { fromB64, random, sha256, toB64 } from './bytes.js';
 import { brings, filesOf, pack, unpack } from './files.js';
 import { arrange, gather, next as place } from './order.js';
@@ -13,6 +13,7 @@ import { begin, change, changeIn, freeSeats, isApart, isBio, isIn, isName, isOut
 
 const [PAGE, MOST, BACK] = [40, 40, 200];      // messages at a time, groups, and how far back what was not read is looked for
 const [ASKING, EACH, GONE] = [30, 5, 200];      // invitations that wait, those of one person, and those that were answered
+const AT_ONCE = 5;      // how many of those a message names hear it on a bell of their own
 const [INDEX, NOTE] = [8192, 12_288];
 const KEPT = ['list', 'print', 'expect', 'cuts', 'at', 'seats', 'signs', 'there', 'joined', 'k', 'n', 'where', 'shadow', 'stale', 'again', 'out'];      // what follows from the box: see seats.js
 const NOT_IN = 'You’re not in this group any more.';
@@ -265,7 +266,7 @@ export class Groups {
       g.left = true;
       await this.save(g);
       await client.quiet('unhear', { from: [g.room.box] });
-      await client.unhook(null, [], [g.room.bell]);
+      await client.unhook(null, [], [g.room.bell, await callOf(g.room.calls, client.me.sub)]);
       return client.hook();
     }
     if (g.behind) { g.behind = false; await this.save(g); }      // not to read all of it again next time
@@ -549,11 +550,11 @@ export class Groups {
       const { at, n } = place([], '');      // the time; the place comes from everything that was read
       const locked = await lockFor(this.ctx(), g.state, { ...said, at, n: Math.max(n, g.state.n + 1), k: g.state.k + 1 });
       return { ...locked, ...(said.type === 'leave' ? { kept: true } : { eraser: await sha256(await client.own.eraser(said.once)) }) };
-    }, !['react', 'join', 'leave'].includes(said.type));
+    }, !['react', 'join', 'leave'].includes(said.type), said.calls);
     return this.view(g).then(({ all }) => all.find((m) => m.id === row.id) ?? g.messages.get(row.id));
   }
   // `message`, or how to make it: it is locked again if the list of people changed meanwhile, since someone may have another key.
-  async post(g, message, rings = false) {
+  async post(g, message, rings = false, calls = []) {
     const { client } = this;
     for (let tries = 0; ; tries++) {
       await client.talk();
@@ -563,8 +564,9 @@ export class Groups {
       const locked = typeof message === 'function' ? await message() : message;
       // What does not ring goes with a bell too, one that leads nowhere: it does not show.
       const [bell, skip] = [rings ? g.room.bell : toB64(random(16)), await this.places(g.room.bell)];
+      const also = await this.callsFor(g, calls);
       try {
-        const row = await client.quiet('post', { box: g.room.box, message: locked, bell, skip, turn });
+        const row = await client.quiet('post', { box: g.room.box, message: locked, bell, skip, also, turn });
         await this.arrived(g, row);
         return { row };
       } catch (error) {
@@ -572,6 +574,15 @@ export class Groups {
         await client.update();
       }
     }
+  }
+  // The bells of those it names, if they are in. Always as many, in no order: the rest lead nowhere, and how many it names does not show on the line.
+  async callsFor(g, calls) {
+    const { sub: me } = this.client.me;
+    const inside = new Set(!calls.length ? [] : this.group(g).members.filter((m) => !m.invited && m.sub !== me).map((m) => m.sub));
+    const called = [...new Set(calls.map(([, sub]) => sub))].filter((sub) => inside.has(sub)).slice(0, AT_ONCE);
+    const also = await Promise.all(called.map(async (sub) => ({ bell: await callOf(g.room.calls, sub), by: await markOf(g.room.calls, me) })));
+    while (also.length < AT_ONCE) also.push({ bell: toB64(random(16)), by: toB64(random(15)) });
+    return also.sort((a, b) => (a.bell < b.bell ? -1 : 1));
   }
   // The places of one's own devices on a bell that many share.
   async places(code) {
@@ -709,8 +720,16 @@ export class Groups {
     this.client.slips.delete(g.slip.address);
     this.client.kept.delete(g.slip.address);
   }
-  // Bells: see bells.js. One for each group, that all its people share.
-  bells() { return [...this.all.values()].filter((g) => g.state?.list && !g.state.out && !g.slip.data.mute).map((g) => ({ code: g.room.bell, id: g.id, name: g.state.list.name, downs: g.slip.data.downs })); }
+  // Bells: see bells.js. One for each group, that all its people share, unless it is muted; and one of this person's, for when they are named, that
+  // rings all the same. `call`: to know by whom.
+  async bells() {
+    const all = [...this.all.values()].filter((g) => g.state?.list && !g.state.out);
+    return (await Promise.all(all.map(async (g) => {
+      const [{ name }, { mute, downs }, { sub: me }] = [g.state.list, g.slip.data, this.client.me];
+      const who = this.group(g).members.filter((m) => m.sub !== me).map(({ sub }) => [sub, this.client.people.get(sub)?.person.handle]).filter(([, handle]) => handle);
+      return [...(mute ? [] : [{ code: g.room.bell, id: g.id, name, downs }]), { code: await callOf(g.room.calls, me), id: g.id, name, call: { calls: g.room.calls, who } }];
+    }))).flat();
+  }
   // People whose old keys are still needed, to read what they wrote.
   needs() { const { whose } = this.ctx(); return new Set([...this.all.values()].flatMap((g) => (g.state?.list ? [...g.state.list.members.map((m) => m[0]), ...Object.keys(g.state.cuts).map(whose)] : [])).filter((sub) => { const person = this.client.people.get(sub)?.person; return person && (person.gone || person.keys.size > 1); })); }
 }

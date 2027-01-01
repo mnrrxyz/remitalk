@@ -453,6 +453,43 @@ given('a bell for all: not for whoever writes, nor who has it muted, nor who lef
   assert.deepEqual(await rings(a), ['b']);
 });
 
+given('whoever is named hears it once, on a bell of their own, also with the group muted; and how many were named does not show', async (w) => {
+  const [a, b, c, d] = await four(w);
+  const id = await group(w, [a, b, c]);
+  const phone = await elsewhere(w, b, 'mengana');
+  await quiet(a, b, phone, c);
+  let now = Date.now();
+  const ring = w.hub.ringAll.bind(w.hub);
+  w.hub.now = () => now;
+  w.hub.ringAll = (...all) => { now += 60_000; return ring(...all); };
+  for (const [one, name] of [[a, 'a'], [b, 'b'], [phone, 'b-phone'], [c, 'c'], [d, 'd']]) { await one.notify(JSON.stringify({ endpoint: `https://web.push.apple.com/${name}`, p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) })); await one.watching(false); }
+  await calm(80);
+  const names = (one) => one.me.handle;
+  const lines = [];
+  const receive = w.hub.receive.bind(w.hub);
+  w.hub.receive = (socket, text) => { lines.push(String(text)); return receive(socket, text); };
+  const send = async (from, text) => { w.pushed.length = w.said.length = 0; await from.send(id, text); await calm(80); return w.pushed.map((x, i) => `${x.split('/').at(-1)}${w.said[i].by ? ' named' : ''}`).sort(); };
+  assert.deepEqual(await send(a, `hey ~${names(b)}`), ['b named', 'b-phone named', 'c']);
+  const { bell, by } = w.said.find((s) => s.by);
+  const caller = (await b.store.get('callers')).get(bell);
+  assert.deepEqual([caller.sub, caller.name, caller.call.who.some(([sub, handle]) => sub === a.me.sub && handle === names(a))], [id, 'thursday films', true]);
+  const { markOf } = await import('../bells.js');
+  assert.equal(await markOf(caller.call.calls, a.me.sub, by.slice(0, 8)), by);
+  assert.deepEqual((await b.history(id)).messages.at(-1).content.calls, [[names(b).toLowerCase(), b.me.sub]]);
+  await c.mute(id, true);
+  await calm(80);
+  assert.deepEqual(await send(a, 'nobody'), ['b', 'b-phone']);
+  assert.deepEqual(await send(a, `~${names(c)} ~${names(b)}`), ['b named', 'b-phone named', 'c named']);
+  assert.deepEqual(await send(a, `~${names(a)} and ~${names(d)}, who is not here`), ['b', 'b-phone']);
+  // Always five on the line, and the secret they come from never is.
+  const posts = lines.map((t) => t.match(/"also":(\[.*?\])/)?.[1]).filter(Boolean).map((t) => JSON.parse(t));
+  assert.ok(posts.length >= 4 && posts.every((p) => p.length === 5));
+  assert.ok(!lines.some((t) => t.includes(a.groups.all.get(id).room.calls)));
+  await a.takeOut(id, c.me.sub);
+  await quiet(a, b, c);
+  assert.deepEqual(await send(a, `~${names(c)}`), ['b', 'b-phone']);
+});
+
 given('whoever is added hears of it, closed or not a friend; not from someone muted or blocked', async (w) => {
   const [a, b, c, d] = await four(w);
   c.isFriend = () => false;

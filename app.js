@@ -11,7 +11,7 @@ import { isName, looksSigned, SEATS } from './seats.js';
 import { canSqueeze, squeeze } from './video.js';
 import { canRecord, isWebm, record, soundOnly, spoken } from './voice.js';
 import { fits, flatten, partOf, placesOf, wordsOf } from './find.js';
-import { partsOf, plainOf, typedOf } from './words.js';
+import { nameBefore, namesIn, partsOf, plainOf, pokeIn, typedOf } from './words.js';
 
 const agent = navigator.userAgent;
 const isApplePhone = /iPhone|iPad|iPod/.test(agent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -22,7 +22,7 @@ const browser = [['Edg', 'Edge'], ['Firefox', 'Firefox'], ['FxiOS', 'Firefox'], 
 
 const client = new Client({ config, store, origin: location.origin, deviceName: installed ? `${system}, RemiTalk app` : `${browser} on ${system}` });
 const root = document.querySelector('#app');
-const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', 'backup'], waiting: new Map(), show: 'all', stays: null, typing: new Map() };
+const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', 'backup'], waiting: new Map(), show: 'all', stays: null, typing: new Map(), asides: new Map() };
 
 // The part of the page that can be seen. With the keyboard up, iPhone keeps the page as tall as before; so the app is made as tall as what
 // is left. If the page was pushed up to show the field, it is also put where it can be seen.
@@ -341,10 +341,17 @@ function when(at) {
 const gist = (m, words = plainOf) => (m.deleted ? 'Message deleted' : m.content.type === 'text' ? words(m.content.text) : m.content.type === 'photo' ? `📷 ${words(m.content.text ?? '') || 'Photo'}` : m.content.type === 'video' ? `🎥 ${words(m.content.text ?? '') || 'Video'}` : m.content.type === 'voice' ? `🎤 ${spoken(m.content.seconds)}` : m.content.type === 'file' ? `📎 ${m.content.name}` : 'Update RemiTalk to see this message');
 
 // A text as it is read: see words.js. Always as elements, never as HTML.
-const worded = (text) => {
-  const made = (parts) => parts.map((one) => {
-    if (typeof one === 'string') return one;
-    const element = h(one.as, one.as === 'a' ? { href: one.to, target: '_blank', rel: 'noopener noreferrer' } : { value: one.value }, made(one.of));
+// `calls`: whom it names, as whoever wrote it knew them: a ~handle can be someone else's later. Anyone else's is only text.
+const worded = (text, calls) => {
+  const whose = new Map(calls);
+  const named = (words) => namesIn(words).map((one) => {
+    const sub = one.name && whose.get(one.name.toLowerCase());
+    if (!sub || !isMe(sub) && !client.people.has(sub)) return one.text;
+    return isMe(sub) ? h('span', { className: 'mention me' }, one.text) : h('button', { type: 'button', className: 'mention', onclick: () => go({ name: 'profile', with: sub }) }, one.text);
+  });
+  const made = (parts, code) => parts.map((one) => {
+    if (typeof one === 'string') return calls && !code ? named(one) : one;
+    const element = h(one.as, one.as === 'a' ? { href: one.to, target: '_blank', rel: 'noopener noreferrer' } : { value: one.value }, made(one.of, code || ['a', 'code', 'pre'].includes(one.as)));
     if (one.as === 'ol') element.style.setProperty('--digits', Math.max(...one.of.map(({ value }) => String(value).length)));      // room for the longest number
     return element;
   });
@@ -851,13 +858,21 @@ async function withFriends(then) {
   }
   ask('Connect to RemiliaNET?', 'RemiTalk will be able to see your friends and notifications, send requests and poke for you.', 'Continue', async () => location.assign(await client.friends.address(then)), '');
 }
-async function perform({ what, sub }) {
+// `chat`: where it was written, if it was with /poke. What came of it is said there, and only to whoever did it.
+async function perform({ what, sub, chat }) {
   const { friends } = client;
   if (what === 'only') { if (!friends.kept.at) await client.refreshFriends(true); await client.setOnly(true); return refreshList(); }
   const { person } = await client.person(sub);
-  await friends[what](person);
+  const did = await friends[what](person);
   document.querySelector(`dialog .friendship[data-sub="${sub}"]`)?.replaceWith(friendship(sub));
+  if (chat) return aside(chat, did.poked ? `You poked ~${person.handle}` : did.until > Date.now() ? `You can poke ~${person.handle} again in ${lasting(did.until - Date.now())}` : `You can’t poke ~${person.handle} yet`);
   if (state.view.name === 'profile' && state.view.with === sub) draw();
+}
+const lasting = (ms) => { const minutes = Math.ceil(ms / 60_000); return minutes < 60 ? `${minutes} min` : `${Math.ceil(minutes / 60)} h`; };
+// A line in a chat that only this person sees, and only until the app is closed.
+function aside(sub, text) {
+  state.asides.set(sub, [...state.asides.get(sub) ?? [], { at: Date.now(), text }].slice(-20));
+  inChat(sub)?.paint();
 }
 const refreshFriends = (now) => client.refreshFriends(now).then((did) => did && refreshList(), () => {});
 
@@ -2057,10 +2072,12 @@ function chatView(sub) {
     const all = [...here.messages.slice(top, end + 1), ...(far() ? [] : waiting())];
     const after = far() ? here.messages[end + 1] : null;
     // Their pokes go among the messages, each at its time. Those from before the oldest one brought wait for it.
-    const pokes = client.friends.pokesFrom(sub).filter((at) => here.who && (!top && !here.more || at > all[0]?.when) && (!after || at < after.when));
+    // So does what only this person is told.
+    const asides = [...(here.who ? client.friends.pokesFrom(sub).map((at) => ({ at, text: `${nameOf(here.who)} has poked you` })) : []), ...state.asides.get(sub) ?? []]
+      .filter(({ at }) => (!top && !here.more || at > all[0]?.when) && (!after || at < after.when)).sort((a, b) => a.at - b.at);
     let previous, dated;
     const date = (at) => { if (at && dated !== day(at)) parts.push(h('div', { className: 'cut' }, dated = day(at))); };
-    const poked = (until) => { while (pokes[0] < until) { date(pokes.shift()); parts.push(h('div', { className: 'told' }, `${nameOf(here.who)} has poked you`)); } };
+    const poked = (until) => { while (asides[0]?.at < until) { const { at, text } = asides.shift(); date(at); parts.push(h('div', { className: 'told' }, text)); } };
     all.forEach((m, i) => {
       poked(m.when);
       date(m.when);
@@ -2072,8 +2089,8 @@ function chatView(sub) {
       const thing = brings(m.content) && thingOf(m);
       // What did not go says so under it; a photo, on top of itself.
       const again = m.failed && ['photo', 'video'].includes(m.content.type) && h('button', { type: 'button', className: 'btn again', onclick: () => deliver(m) }, icon('M19 12a7 7 0 1 1-2.1-5', 'M17.5 3.5v4h-4'), 'Retry');
-      const bubble = () => (thing ? h('div', { className: `bubble ${m.content.type}`, tabIndex: 0 }, again ? h('div', { className: 'unsent' }, thing.show(false), again) : thing.show(here.shy && !own), m.content.text && h('div', { className: 'words-of' }, worded(m.content.text)))
-        : h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? worded(m.content.text) : gist(m)));
+      const bubble = () => (thing ? h('div', { className: `bubble ${m.content.type}`, tabIndex: 0 }, again ? h('div', { className: 'unsent' }, thing.show(false), again) : thing.show(here.shy && !own), m.content.text && h('div', { className: 'words-of' }, worded(m.content.text, m.content.calls)))
+        : h('div', { className: 'bubble', tabIndex: 0 }, m.content.type === 'text' ? worded(m.content.text, m.content.calls) : gist(m)));
       const { to } = m.content ?? {};
       if (many && !own && previous?.from !== m.from) parts.push(h('button', { type: 'button', className: 'author', onclick: () => aboutMember(here.group, here.group.members.find((x) => x.sub === m.from) ?? { sub: m.from }) }, face(someoneCalled(m.from)), h('b', { hue: someoneCalled(m.from).profile?.hue ?? 0 }, called(m.from)), called(m.from) !== handleOf(m.from) && h('span', { className: 'handle' }, handleOf(m.from))));
       if (to) parts.push(quote(quoted(to), () => show(to), own ? 'mine' : ''));
@@ -2133,6 +2150,9 @@ function chatView(sub) {
     const text = input.value.trim();
     const { thing } = here;
     if (thing ? !thing.packed : !text) return;      // what goes with it may still be getting ready
+    const asked = !thing && pokeIn(text);
+    if (asked) input.focus({ preventScroll: true });      // now, while it is still their touch: later iPhone does not bring the keyboard
+    if (asked) return poke(asked).catch((error) => tell('That didn’t work', plain(error)));
     const m = post({ ...(thing ? thing.packed.said : { type: 'text' }), text, ...(here.to && { to: here.to.id }) }, thing);
     if (thing) attach(null);
     input.value = '';
@@ -2142,9 +2162,70 @@ function chatView(sub) {
     here.newFrom = null;
     deliver(m);
   }
+  // Whoever it names; otherwise whoever wrote what is being answered, or the other one of the two. In a group somebody has to be chosen.
+  async function poke({ name, more }) {
+    const [typed, lower] = [input.value, name?.toLowerCase()];
+    const all = [...client.people.values()].filter(({ person }) => !person.gone);
+    const whom = more ? null : name ? (lower === client.me.handle?.toLowerCase() ? client.me.sub : all.find(({ person }) => person.handle.toLowerCase() === lower)?.person.sub) : here.to?.from ?? (many ? null : sub);
+    if (more) return aside(sub, 'Write only /poke and a ~name');
+    if (!whom && name) return aside(sub, `~${name} isn’t on RemiTalk`);
+    if (!whom) { input.value = '/poke ~'; input.dispatchEvent(new Event('input')); return input.focus({ preventScroll: true }); }
+    if (isMe(whom)) return aside(sub, 'You can’t poke yourself');
+    if (here.poking) return;
+    here.poking = true;
+    try { await withFriends({ what: 'poke', sub: whom, chat: sub }); } finally { here.poking = false; }
+    if (input.value !== typed) return;      // they went on writing
+    input.value = '';
+    grow();
+    answer(null);
+  }
+  // --- who can be named, on top of the field, while a ~ is being written. In a group, its people first; anyone else, once there is a letter.
+  const naming = { at: 0, found: [], from: 0, shut: null, list: h('div', { className: 'naming', role: 'listbox', 'aria-label': 'People', hidden: true }) };
+  naming.list.addEventListener('mousedown', (e) => e.preventDefault());      // the keyboard stays
+  function name() {
+    const before = input.value.slice(0, input.selectionStart);
+    const [, bare] = many && /^(\/poke\s+)[\p{L}\p{N}_.-]*$/iu.exec(before) || [];      // there the sign is not needed
+    const now = bare ? { from: bare.length, text: before.slice(bare.length) } : nameBefore(before);
+    if (!now || now.from !== naming.shut) naming.shut = null;
+    if (!now || naming.shut !== null || document.activeElement !== input || !here.can) naming.found = [];
+    else {
+      const text = now.text.toLowerCase();
+      const near = new Set(many ? (here.group?.members ?? []).filter((m) => !m.invited).map((m) => m.sub) : [sub]);
+      const starts = ({ person, profile }) => [person.handle, ...(profile?.name ?? '').split(/\s+/)].some((s) => s.toLowerCase().startsWith(text));
+      const fits = [...client.people.values()].filter((who) => !who.person.gone && !isMe(who.person.sub) && starts(who));
+      const inOrder = (all) => all.sort((a, b) => (a.person.handle < b.person.handle ? -1 : 1));
+      naming.found = [...inOrder(fits.filter((w) => near.has(w.person.sub))), ...(text ? inOrder(fits.filter((w) => !near.has(w.person.sub))).slice(0, 8) : [])];
+      if (naming.found.some((w) => w.person.handle.toLowerCase() === text)) naming.found = [];      // it is whole
+      naming.from = now.from;
+    }
+    naming.at = 0;
+    showNames();
+  }
+  function showNames() {
+    naming.list.hidden = !naming.found.length;
+    fill(naming.list, naming.found.map((who, i) => h('button', { type: 'button', role: 'option', tabIndex: -1, className: 'row', 'aria-selected': String(i === naming.at), onclick: () => choose(who) }, face(who, 'small'), h('span', {}, chip(who), who.profile && h('span', { className: 'handle' }, `~${who.person.handle}`)))));
+    naming.list.children[naming.at]?.scrollIntoView({ block: 'nearest' });
+  }
+  function choose({ person }) {
+    input.setRangeText(`~${person.handle} `, naming.from, input.selectionStart, 'end');
+    input.focus({ preventScroll: true });
+    input.dispatchEvent(new Event('input'));
+  }
+  // Says whether the key was for the list.
+  function keyForNames(key) {
+    const { length } = naming.found;
+    if (!length || !['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(key)) return false;
+    if (key === 'Escape') { naming.shut = naming.from; naming.found = []; } else if (key.startsWith('Arrow')) naming.at = (naming.at + (key === 'ArrowDown' ? 1 : length - 1)) % length;
+    else { choose(naming.found[naming.at]); return true; }
+    showNames();
+    return true;
+  }
+  input.addEventListener('blur', () => { naming.found = []; showNames(); });
+  for (const type of ['focus', 'click']) input.addEventListener(type, () => name());
+  foot.prepend(naming.list);
   // It is seen at once, and stops waiting when it arrives. `thing`: { packed, bytes }, if something goes with it.
   function post(content, thing) {
-    const m = { id: toB64(random(16)), from: client.me.sub, when: Date.now(), content, packed: thing?.packed };
+    const m = { id: toB64(random(16)), from: client.me.sub, when: Date.now(), content: client.naming(content), packed: thing?.packed };
     if (thing) thingOf(m).have(thing.bytes);
     if (thing?.poster) thingOf(m).still(thing.poster);
     state.waiting.set(sub, [...waiting(), m]);
@@ -2290,8 +2371,9 @@ function chatView(sub) {
   let keeping;
   const keep = () => { client.keepDraft(sub, { text: input.value.trim() && input.value, to: here.to?.id }); clearTimeout(keeping); keeping = setTimeout(() => client.saveDrafts().catch(() => {}), 200); };
   const grow = () => { fit(input); showInk(); bar(); };
-  input.addEventListener('input', () => { grow(); keep(); if (here.can && input.value.trim()) client.typing(sub).catch(() => {}); });
+  input.addEventListener('input', () => { grow(); keep(); name(); if (here.can && input.value.trim() && !pokeIn(input.value.trim())) client.typing(sub).catch(() => {}); });
   input.addEventListener('keydown', (e) => {
+    if (!e.shiftKey && !e.isComposing && keyForNames(e.key)) return e.preventDefault();
     if (e.key === 'Escape' && here.to) { e.preventDefault(); answer(null); }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); write(); }
   });
@@ -2642,7 +2724,7 @@ await show();
 if (!isOpening() && state.view.name === 'list' && await client.where().catch(() => '') === 'ready') {
   if (state.wrong) { tell('That didn’t work', state.wrong); state.wrong = null; }
   if (state.then) {
-    if (state.then.sub) go({ name: 'profile', with: state.then.sub }); else go({ name: 'settings' });
+    if (state.then.chat) go({ name: 'chat', with: state.then.chat }); else if (state.then.sub) go({ name: 'profile', with: state.then.sub }); else go({ name: 'settings' });
     if (state.then.what) {
       await client.refreshFriends(true).catch(() => {});
       await withFriends(state.then).catch((error) => tell('That didn’t work', plain(error)));

@@ -60,9 +60,10 @@ given('asking, accepting, declining and poking, seen from both sides', async (w)
   // What was on the screen was old: it is put right.
   await b.friends.add(person(b, a));
   assert.deepEqual(saw(b, a), { ...nothing, friend: true });
-  await a.friends.poke(person(a, b));
+  assert.equal((await a.friends.poke(person(a, b))).poked, true);
   assert.equal(saw(a, b).poke, true);
-  await a.friends.poke(person(a, b));      // too soon: it is only told when
+  const again = await a.friends.poke(person(a, b));      // too soon: it is only told when
+  assert.ok(!again.poked && again.until > Date.now());
   assert.equal(saw(a, b).poke, true);
   await a.refreshFriends(true);
   assert.deepEqual(saw(a, b), { ...nothing, friend: true, poke: true });

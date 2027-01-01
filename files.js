@@ -63,11 +63,15 @@ export const isWhole = (c) => isPlace(c) && ['string', 'undefined'].includes(typ
 // make it say that something happened. What makes no sense is shown like what a newer app would send. A reaction that makes none is not seen: see
 // gather in order.js.
 const isId = (s) => typeof s === 'string' && /^[\w-]{43}$/.test(s);
+// How many people one message can name: [handle, sub] of each one.
+export const CALLS = 20;
 export function sane(content, more = []) {
   const { type } = content;
   const good = type === 'text' ? typeof content.text === 'string' : type === 'react' ? true : brings(content) ? isWhole(content) : more.includes(type);
   if (!good) return { type: 'nothing' };
   if (content.to !== undefined && !isId(content.to)) delete content.to;      // it does not name a message
+  const { calls } = content;
+  if (calls !== undefined && !(Array.isArray(calls) && calls.length <= CALLS && calls.every((c) => Array.isArray(c) && c.length === 2 && c.every((s) => typeof s === 'string' && s.length <= 100)))) delete content.calls;
   return content;
 }
 // Everything a message has at the server.

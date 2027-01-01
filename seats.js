@@ -38,8 +38,8 @@ export async function roomOf(secret) {
   const base = await crypto.subtle.importKey('raw', fromB64(secret), 'HKDF', false, ['deriveKey', 'deriveBits']);
   const use = (name) => ({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: utf8(TALK + name) });
   const code = async (name) => toB64(await crypto.subtle.deriveBits(use(name), base, 128));
-  const [gid, box, bell, key] = await Promise.all([code('gid'), code('box'), code('bell'), crypto.subtle.deriveKey(use('outer'), base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])]);
-  return { secret, gid, box, bell, key };
+  const [gid, box, bell, calls, key] = await Promise.all([code('gid'), code('box'), code('bell'), code('calls'), crypto.subtle.deriveKey(use('outer'), base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])]);
+  return { secret, gid, box, bell, calls, key };      // `calls`: for the bells of its people, and it never goes to the server. See bells.js
 }
 
 // --- what an admin signs with. Each member makes one for each group, and tells the others its public half: whoever gets the admin's place
