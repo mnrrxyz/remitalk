@@ -18,7 +18,8 @@ files; replies, reactions and mentions; search within a chat; and friends and po
   invitation, for a handful of people.
 - **This tree.** The server does not keep who talks to whom, or when. A login shows that its keys are one's own, and a message
   cannot be rewritten or passed off as someone else's. Groups of up to 30 people, held to the same rule.
-- **Getting in.** The owner makes links that let in a number of people for some time, up to 150 members in all. The server keeps which link
+- **Getting in.** The owner makes links that let in a number of people for some time, or with no limit until they close
+  them, up to 150 members in all. A link can change after it is made, and stays the same. The server keeps which link
   someone came with, and not who passed it on. For a push that says that one was let in it has to know whose address it is: it is erased
   as it is sent, and the app asks for another for the messages. The same goes, and stays, for the owner's, to say that someone asks.
 

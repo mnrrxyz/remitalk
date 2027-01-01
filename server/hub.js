@@ -41,6 +41,7 @@ const [BATCH, DEVICES] = [40, 150];      // pushes in one turn, and devices one 
 const [PAGE, CROWD, EARS] = [100, 20, 500];      // messages at a time, people at a time, addresses a line can listen to
 export const CAP = 150;      // members that invites can fill up to. The owner can still let someone in by hand
 const [INVITES, LONGEST_INVITE] = [100, 30 * 24];      // how many are kept, and for how many hours one can last
+const upTo = (n, most) => n === null || (Number.isSafeInteger(n) && n > 0 && n <= most);      // null: no limit
 export const LONGEST = 262_144;       // of what one line says at once
 const [PARTS, PART, ROOM] = [107, 98_400, 3 * 2 ** 30];      // of a file: how many, how long, and for all of them. Messages need room too
 const LETTERS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';      // of a code: none that looks like another
@@ -249,9 +250,11 @@ export class Hub {
     const account = this.account(sub);
     if (['out', 'asked'].includes(account?.status) && this.env.invited?.includes(account.user_id)) this.sql.exec(`UPDATE accounts SET status = 'in' WHERE sub = ?`, sub);
   }
-  // --- invites: links of the owner's, for a number of people and for some time
+  // --- invites: links of the owner's, for a number of people and for some time. Without a number (null) there is room until the app is full,
+  // and without an end (null) it is open until the owner closes it
+  until(hours) { return hours === null ? null : this.now() + hours * 60 * 60_000; }
   members() { return this.row(`SELECT COUNT(*) AS n FROM accounts WHERE status = 'in'`).n; }
-  isOver({ closed, until, taken, spots }) { return closed ? 'closed' : until <= this.now() ? 'ended' : taken >= spots || this.members() >= (this.env.cap ?? CAP) ? 'full' : null; }
+  isOver({ closed, until, taken, spots }) { return closed ? 'closed' : until !== null && until <= this.now() ? 'ended' : (spots !== null && taken >= spots) || this.members() >= (this.env.cap ?? CAP) ? 'full' : null; }
   tellOwner(event) { const owner = this.row('SELECT sub FROM accounts WHERE user_id = ?', this.env.owner); if (owner) this.tell(owner.sub, event); return owner?.sub; }
   // A push for a person and not for a bell: that someone asks to be let in, for the owner, and that one is in, for whoever waited. For these the
   // server has to know whose address it is. Whoever waited loses theirs here, and their app gets another for their chats: nothing ties them.
@@ -467,18 +470,25 @@ const ASKS = {
     return { me: this.me(this.account(session.sub)) };
   }],
   invites: ['owner', function () {
-    const all = this.rows('SELECT * FROM invites ORDER BY at DESC').map((i) => ({ id: i.id, code: i.code, name: i.name, spots: i.spots, taken: i.taken, left: i.until - this.now(), over: this.isOver(i),
+    const all = this.rows('SELECT * FROM invites ORDER BY at DESC').map((i) => ({ id: i.id, code: i.code, name: i.name, spots: i.spots, taken: i.taken, left: i.until === null ? null : i.until - this.now(), over: this.isOver(i),
       joined: this.rows(`SELECT sub, handle FROM accounts WHERE came = ? AND joined = 1 AND status = 'in' ORDER BY asked_at DESC`, i.id) }));
     return { all, members: this.members(), cap: this.env.cap ?? CAP };
   }],
   invite: ['owner', function (session, { name, spots, hours }) {
-    const whole = (n, most) => Number.isSafeInteger(n) && n > 0 && n <= most;
-    need(isText(name, 40) && name.trim() && whole(spots, CAP) && whole(hours, LONGEST_INVITE), 'That does not fit.');
+    need(isText(name, 40) && name.trim() && upTo(spots, CAP) && upTo(hours, LONGEST_INVITE), 'That does not fit.');
     need(this.row('SELECT COUNT(*) AS n FROM invites').n < INVITES, 'There are too many invites.');
     const id = toB64(random(9));
     const code = [...random(8)].map((byte) => LETTERS[byte & 31]).join('');
-    this.sql.exec('INSERT INTO invites VALUES (?, ?, ?, ?, 0, ?, ?, 0)', id, code, name.trim(), spots, this.now(), this.now() + hours * 60 * 60_000);
+    this.sql.exec('INSERT INTO invites VALUES (?, ?, ?, ?, 0, ?, ?, 0)', id, code, name.trim(), spots, this.now(), this.until(hours));
     return { id };
+  }],
+  // The link stays the same. What does not come stays as it was; `hours` count from now. A closed one is not opened again.
+  editInvite: ['owner', function (session, { id, name, spots, hours }) {
+    const invite = this.row('SELECT * FROM invites WHERE id = ?', String(id));
+    need(invite && !invite.closed, 'This invite is closed.');
+    const now = { name: name === undefined ? invite.name : name, spots: spots === undefined ? invite.spots : spots };
+    need(isText(now.name, 40) && now.name.trim() && upTo(now.spots, CAP) && (now.spots === null || now.spots >= invite.taken) && (hours === undefined || upTo(hours, LONGEST_INVITE)), 'That does not fit.');
+    this.sql.exec('UPDATE invites SET name = ?, spots = ?, until = ? WHERE id = ?', now.name.trim(), now.spots, hours === undefined ? invite.until : this.until(hours), invite.id);
   }],
   closeInvite: ['owner', function (session, { id }) { this.sql.exec('UPDATE invites SET closed = 1 WHERE id = ?', String(id)); }],
 

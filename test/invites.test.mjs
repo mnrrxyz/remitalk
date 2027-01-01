@@ -107,9 +107,54 @@ given('only the owner makes, sees and closes invites', async (w) => {
   const a = await w.join('fulano');
   const b = await w.join('mengana', a);
   const invite = await make(a);
-  for (const [what, data] of [['invites'], ['invite', { name: 'x', spots: 5, hours: 5 }], ['closeInvite', { id: invite.id }]]) await assert.rejects(b.ask(what, data), /Unknown request/);
+  for (const [what, data] of [['invites'], ['invite', { name: 'x', spots: 5, hours: 5 }], ['closeInvite', { id: invite.id }], ['editInvite', { id: invite.id, name: 'mine' }]]) await assert.rejects(b.ask(what, data), /Unknown request/);
   for (const bad of [{ spots: 0 }, { spots: 1.5 }, { spots: 1000 }, { hours: 0 }, { hours: 1e9 }, { name: '' }, { name: '  ' }, { name: 'x'.repeat(41) }, { spots: '5' }]) await assert.rejects(make(a, bad), /does not fit/);
   assert.equal((await look(a, invite.id)).over, null);
+});
+
+given('an invite without limits is open until the owner closes it', async (w) => {
+  const a = await w.join('fulano');
+  const invite = await make(a, { spots: null, hours: null });
+  assert.deepEqual([invite.spots, invite.left, invite.over], [null, null, null]);
+  const { now } = w.hub;
+  w.hub.now = () => now() + 400 * 24 * 60 * 60_000;
+  assert.equal((await look(a, invite.id)).over, null);
+  w.hub.now = now;
+  for (const handle of ['mengana', 'zutano']) assert.equal(await (await arrive(w, handle)).join(invite.code), null);
+  assert.equal((await look(a, invite.id)).taken, 2);
+  w.hub.env.cap = 3;      // the app itself still has an end
+  assert.equal(await (await arrive(w, 'perengano')).join(invite.code), 'full');
+  w.hub.env.cap = undefined;
+  await a.ask('closeInvite', { id: invite.id });
+  assert.equal(await (await arrive(w, 'perengano')).join(invite.code), 'closed');
+});
+
+given('an invite there is can change, and its link stays', async (w) => {
+  const a = await w.join('fulano');
+  const invite = await make(a, { spots: 1, hours: 1 });
+  const edit = (more) => a.ask('editInvite', { id: invite.id, ...more });
+  assert.equal(await (await arrive(w, 'mengana')).join(invite.code), null);
+  const b = await arrive(w, 'zutano');
+  assert.equal(await b.join(invite.code), 'full');
+  await edit({ spots: null });
+  const after = await look(a, invite.id);
+  assert.deepEqual([after.code, after.name, after.spots, after.taken, after.over], [invite.code, 'film club', null, 1, null]);
+  assert.ok(after.left > 0 && after.left <= 60 * 60_000, 'the time is as it was');
+  const { now } = w.hub;
+  w.hub.now = () => now() + 2 * 60 * 60_000;
+  assert.equal(await b.join(invite.code), 'ended');
+  await edit({ name: ' book club ', hours: 24 });      // counts from now
+  assert.deepEqual([(await look(a, invite.id)).name, Math.round((await look(a, invite.id)).left / 3_600_000)], ['book club', 24]);
+  assert.equal(await b.join(invite.code), null);
+  w.hub.now = now;
+  await edit({ hours: null });
+  assert.equal((await look(a, invite.id)).left, null);
+  for (const bad of [{ spots: 1 }, { spots: 0 }, { spots: 1000 }, { spots: '5' }, { hours: 0 }, { hours: 1e9 }, { name: ' ' }, { name: null }]) await assert.rejects(edit(bad), /does not fit/);      // two are in: one spot is too few
+  await edit({ spots: 2 });
+  assert.equal((await look(a, invite.id)).over, 'full');
+  await a.ask('closeInvite', { id: invite.id });
+  await assert.rejects(edit({ spots: 10 }), /closed/);      // closed is for good
+  await assert.rejects(a.ask('editInvite', { id: 'nothing' }), /closed/);
 });
 
 given('the owner is told that someone asks, and whoever waits that they are in, once', async (w) => {

@@ -1130,41 +1130,69 @@ const views = {
     });
   },
   newinvite() {
-    const now = { spots: '20', lasts: '2 days' };
-    const name = h('input', { className: 'field', placeholder: 'Name', maxLength: 40, autocomplete: 'off', enterKeyHint: 'done', 'aria-label': 'Name' });
-    const wrong = problem();
-    const pick = (label, what, options) => { const end = h('span', { className: 'now' }, now[what]); return line(label, { end, run: () => choose(label, options, now[what], (o) => { now[what] = o; end.textContent = o; }) }); };
-    const make = button('Create', act(async () => { const { id } = await client.ask('invite', { name: name.value.trim(), spots: Number(now.spots), hours: LASTS[now.lasts] }); goInstead({ name: 'invite', with: id }); }, wrong), { className: 'btn main', disabled: true });
-    name.addEventListener('input', () => { make.disabled = !name.value.trim(); });
-    const view = win(barEnd(topBack('邀请', 'New invite', { name: 'invites' }), make), h('div', { className: 'scroll dots' }, h('div', { className: 'portrait form' }, name, wrong),
-      lines(pick('Spots', 'spots', ['10', '20', '30', '50']), pick('Lasts', 'lasts', Object.keys(LASTS)))));
-    view.addEventListener('shown', () => { if (matchMedia('(pointer: fine)').matches) name.focus(); });
+    const form = inviteForm({ name: '', spots: 20, lasts: '2 days' });
+    const make = button('Create', act(async () => { const { id } = await client.ask('invite', { name: form.name(), spots: form.now.spots, hours: LASTS[form.now.lasts] }); goInstead({ name: 'invite', with: id }); }, form.wrong), { className: 'btn main', disabled: true });
+    form.ready = (ok) => { make.disabled = !ok; };
+    const view = win(barEnd(topBack('邀请', 'New invite', { name: 'invites' }), make), h('div', { className: 'scroll dots' }, form.parts));
+    view.addEventListener('shown', () => { if (matchMedia('(pointer: fine)').matches) form.focus(); });
     return view;
+  },
+  editinvite({ with: id }) {
+    const body = h('div', { className: 'scroll dots' });
+    const saveIt = button('Save', null, { className: 'btn main', disabled: true });
+    client.ask('invites').then(({ all }) => {
+      const i = all.find((one) => one.id === id);
+      if (!i || i.over === 'closed') return up({ name: 'invites' });
+      const lasts = timeOf(i);
+      const form = inviteForm({ name: i.name, spots: i.spots, lasts, taken: i.taken });
+      form.ready = (ok) => { saveIt.disabled = !ok; };
+      // How long it lasts goes only if it was chosen here, and counts from now.
+      saveIt.addEventListener('click', act(async () => { await client.ask('editInvite', { id, name: form.name(), spots: form.now.spots, ...(form.now.lasts !== lasts && { hours: LASTS[form.now.lasts] }) }); up({ name: 'invite', with: id }); }, form.wrong));
+      fill(body, form.parts);
+      saveIt.disabled = false;
+    }).catch((error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));
+    return win(barEnd(topBack('编辑', 'Edit invite', { name: 'invite', with: id }), saveIt), body);
   },
   invite({ with: id }) {
     const body = h('div', { className: 'scroll dots' });
+    const head = topBack('邀请', 'Invite', { name: 'invites' });
     client.ask('invites').then(({ all }) => {
       const i = all.find((one) => one.id === id);
       if (!i) return up({ name: 'invites' });
+      if (i.over !== 'closed') barEnd(head, button('Edit', () => go({ name: 'editinvite', with: id })));      // a full one, or one that ended, can be opened again
       const url = `${location.origin}/#${i.code}`;
       const copyIt = button('Copy link', () => copy(url, copyIt));
       fill(body, h('div', { className: 'portrait invite' }, h('strong', {}, i.name),
-        h('div', { className: 'spots', 'aria-hidden': 'true' }, Array.from({ length: i.spots }, (_, n) => h('i', { className: n < i.taken ? 'taken' : '' }))),
+        i.spots !== null && h('div', { className: 'spots', 'aria-hidden': 'true' }, Array.from({ length: i.spots }, (_, n) => h('i', { className: n < i.taken ? 'taken' : '' }))),
         h('p', {}, howIsIt(i)),
         !i.over && h('div', { className: 'code' }, url.replace('https://', '')),
         !i.over && h('div', { className: 'two-buttons' }, copyIt, navigator.share && button('Share', () => navigator.share({ url }).catch(() => {}), { className: 'btn main' }))),
       !i.over && h('button', { type: 'button', className: 'apart danger', onclick: () => ask('Close this invite?', 'The link will stop working.', 'Close', async () => { await client.ask('closeInvite', { id }); draw(); }) }, 'Close invite'),
       i.joined.length > 0 && [heading('Joined'), i.joined.map(({ sub, handle }) => (client.people.has(sub) ? someone(client.people.get(sub), () => go({ name: 'profile', with: sub })) : lines(h('div', { className: 'opt' }, h('span', {}, `~${handle}`)))))]);      // without a passkey yet, there is no profile
     }).catch((error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));
-    return win(topBack('邀请', 'Invite', { name: 'invites' }), body);
+    return win(head, body);
   },
 };
 const LINK = ['M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1.2 1.2', 'M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1.2-1.2'];
-const LASTS = { '1 day': 24, '2 days': 48, '1 week': 168 };
-const howIsIt = ({ taken, spots, over, left }) => {
+const LASTS = { '1 day': 24, '2 days': 48, '1 week': 168, 'Until I close it': null };
+const SPOTS = [10, 20, 30, 50, null];      // null: no limit
+const spotsOf = (n) => (n === null ? 'No limit' : String(n));
+const timeOf = ({ left }) => {
   const hours = Math.ceil(left / 3_600_000);
-  return `${taken} of ${spots} joined · ${over ? { full: 'Full', ended: 'Ended', closed: 'Closed' }[over] : hours > 24 ? `${Math.ceil(hours / 24)} days left` : `${hours} ${hours === 1 ? 'hour' : 'hours'} left`}`;
+  return left === null ? 'Until I close it' : left <= 0 ? 'Ended' : hours > 24 ? `${Math.ceil(hours / 24)} days left` : `${hours} ${hours === 1 ? 'hour' : 'hours'} left`;
 };
+const howIsIt = (i) => `${i.spots === null ? i.taken : `${i.taken} of ${i.spots}`} joined · ${i.over ? { full: 'Full', ended: 'Ended', closed: 'Closed' }[i.over] : i.left === null ? 'Open' : timeOf(i)}`;
+// The name, the spots and how long it lasts, for a new invite or for one there is. There cannot be fewer spots than were taken.
+function inviteForm({ name: called, taken = 0, ...now }) {
+  const name = h('input', { className: 'field', value: called, placeholder: 'Name', maxLength: 40, autocomplete: 'off', enterKeyHint: 'done', 'aria-label': 'Name' });
+  const wrong = problem();
+  const pick = (label, shown, options, chosen) => { const end = h('span', { className: 'now' }, shown()); return line(label, { end, run: () => choose(label, options, shown(), (o) => { chosen(o); end.textContent = shown(); }) }); };
+  const spots = SPOTS.filter((n) => n === null || n > taken);
+  const form = { now, wrong, name: () => name.value.trim(), focus: () => name.focus(), ready: null, parts: [h('div', { className: 'portrait form' }, name, wrong),
+    lines(pick('Spots', () => spotsOf(now.spots), spots.map(spotsOf), (o) => { now.spots = spots.find((n) => spotsOf(n) === o); }), pick('Lasts', () => now.lasts, Object.keys(LASTS), (o) => { now.lasts = o; }))] };
+  name.addEventListener('input', () => form.ready(!!name.value.trim()));
+  return form;
+}
 
 // --- what there is to do with a group and its people
 const barEnd = (bar, ...end) => { bar.append(h('span', { className: 'end' }, end)); return bar; };
@@ -2679,7 +2707,7 @@ const isCalm = () => {
   const [chat, talk] = [inChat(state.view.with), root.querySelector('#talk')];
   if (talk && talk.scrollHeight - talk.scrollTop - talk.clientHeight > 240) return false;      // reading further up: that place would be lost
   if (root.querySelector('.shelf')?.scrollTop > 240) return false;
-  if (['newchat', 'pick', 'newgroup', 'editgroup'].includes(state.view.name)) return false;
+  if (['newchat', 'pick', 'newgroup', 'editgroup', 'newinvite', 'editinvite'].includes(state.view.name)) return false;
   return root.classList.contains('two') && !document.querySelector('dialog, .menu') && !choosing && !chat?.busy() && !chat?.voice && !chat?.thing && !finder.typed.value && (speaking?.paused ?? true)
     && ![...state.waiting.values()].some((all) => all.length) && Date.now() - touched > (document.hidden || touched < came ? 1 : 5) * 60_000;
 };

@@ -44,9 +44,38 @@ await tell(async () => {
   await fulano.shot('inv-4-joined');
   step('the link lets in at once, and takes one spot');
 
+  const rename = (to) => fulano.js(`(() => { const f = document.querySelector('.portrait .field'); f.value = ${JSON.stringify(to)}; f.dispatchEvent(new Event('input')); })()`);
+  await fulano.tap('Edit');
+  await fulano.sees('Edit invite');
+  await fulano.until(`document.querySelector('.portrait .field')?.value === 'Film club'`, 'its name');
+  await rename('');
+  assert.equal(await fulano.js(`[...document.querySelectorAll('.bar button')].at(-1).disabled`), true);
+  await rename('Book club');
+  await fulano.line('Spots', '10');
+  await fulano.shot('inv-12-spots');
+  await fulano.tap('No limit');
+  await fulano.line('Lasts', '2 days left');
+  await fulano.shot('inv-13-lasts');
+  await fulano.tap('Until I close it');
+  await fulano.shot('inv-14-edit');
+  await fulano.tap('Save');
+  await fulano.sees('1 joined · Open');
+  await fulano.sees('Book club');
+  assert.ok((await fulano.text()).includes(`#${code}`), 'the same link');
+  await fulano.shot('inv-15-no-limit');
+  await fulano.tap('Back');
+  await fulano.line('Book club', '1 joined');
+  await fulano.tap('Edit');
+  await fulano.line('Spots', 'No limit');
+  await fulano.tap('10');
+  await fulano.tap('Save');
+  await fulano.sees('1 of 10 joined · Open');
+  step('the owner takes the limits off one there is, and its link stays');
+
   await fulano.tap('Close invite');
   await fulano.answer('Close this invite?', 'Close', 'inv-5-close');
   await fulano.sees('1 of 10 joined · Closed');
+  assert.ok(!(await fulano.js(`document.querySelector('.bar').innerText`)).includes('Edit'));
   await arrive(zutano, 'zutano', code);
   await zutano.sees('Private messages on RemiliaNET.');
   assert.ok(!(await zutano.text()).includes('YOU HAVE AN INVITE'));
@@ -60,7 +89,7 @@ await tell(async () => {
   await fulano.tap('Back');
   await fulano.line('Requests', '1');
   await fulano.sees('Members, 2 of 150');
-  await fulano.until(`[...document.querySelectorAll('.opt')].some((o) => o.textContent.includes('~zutano') && o.textContent.includes('Film club'))`, 'with which invite they came');
+  await fulano.until(`[...document.querySelectorAll('.opt')].some((o) => o.textContent.includes('~zutano') && o.textContent.includes('Book club'))`, 'with which invite they came');
   await fulano.shot('inv-8-requests');
   await fulano.tap('Approve');
   await zutano.sees('PROTECT YOUR MESSAGES');
