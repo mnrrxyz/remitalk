@@ -72,6 +72,12 @@ await tell(async () => {
   await fulano.sees('1 of 10 joined · Open');
   step('the owner takes the limits off one there is, and its link stays');
 
+  // A full one can be closed too. It is full only in what this page reads: filling it takes ten people.
+  await fulano.js(`(() => { const read = JSON.parse; JSON.parse = (...all) => read(all[0], (key, value) => (key === 'over' && value === null ? 'full' : value)); })()`);
+  await fulano.tap('Back');
+  await fulano.line('Book club', 'Full');
+  await fulano.sees('1 of 10 joined · Full');
+  await fulano.shot('inv-16-full');
   await fulano.tap('Close invite');
   await fulano.answer('Close this invite?', 'Close', 'inv-5-close');
   await fulano.sees('1 of 10 joined · Closed');

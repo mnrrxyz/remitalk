@@ -1167,7 +1167,7 @@ const views = {
         h('p', {}, howIsIt(i)),
         !i.over && h('div', { className: 'code' }, url.replace('https://', '')),
         !i.over && h('div', { className: 'two-buttons' }, copyIt, navigator.share && button('Share', () => navigator.share({ url }).catch(() => {}), { className: 'btn main' }))),
-      !i.over && h('button', { type: 'button', className: 'apart danger', onclick: () => ask('Close this invite?', 'The link will stop working.', 'Close', async () => { await client.ask('closeInvite', { id }); draw(); }) }, 'Close invite'),
+      (!i.over || i.over === 'full') && h('button', { type: 'button', className: 'apart danger', onclick: () => ask('Close this invite?', 'The link will stop working.', 'Close', async () => { await client.ask('closeInvite', { id }); draw(); }) }, 'Close invite'),      // also a full one: it lets in again as soon as there is a spot
       i.joined.length > 0 && [heading('Joined'), i.joined.map(({ sub, handle }) => (client.people.has(sub) ? someone(client.people.get(sub), () => go({ name: 'profile', with: sub })) : lines(h('div', { className: 'opt' }, h('span', {}, `~${handle}`)))))]);      // without a passkey yet, there is no profile
     }).catch((error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));
     return win(head, body);
