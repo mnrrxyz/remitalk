@@ -9,7 +9,7 @@ import { fromB64, random, sha256, toB64 } from './bytes.js';
 import { brings, filesOf, pack, unpack } from './files.js';
 import { arrange, gather, next as place } from './order.js';
 import { sizeOf } from './photos.js';
-import { begin, change, changeIn, freeSeats, isApart, isBio, isIn, isName, isOut, lockChange, lockErased, lockFor, makeSigner, nameOfChange, newRoom, printOf, readAgain, readBack, readOn, roomOf, SEATS, sameSign, seatOf, signOf } from './seats.js';
+import { begin, change, changeIn, freeSeats, isApart, isBio, isIn, isName, isOut, lockChange, lockErased, lockFor, lockTyping, makeSigner, nameOfChange, newRoom, openTyping, printOf, readAgain, readBack, readOn, roomOf, SEATS, sameSign, seatOf, signOf } from './seats.js';
 
 const [PAGE, MOST, BACK] = [40, 40, 200];      // messages at a time, groups, and how far back what was not read is looked for
 const [ASKING, EACH, GONE] = [30, 5, 200];      // invitations that wait, those of one person, and those that were answered
@@ -226,6 +226,19 @@ export class Groups {
     if (!message && !had && list === g.state.list) return;      // nothing that is for this person
     const unseen = !message || (await this.client.about(message.from)).data.blocked;      // on the screen, it does not count as something new
     this.client.emit('message', { with: g.id, message: unseen ? { from: '', content: { type: 'react' } } : message });
+  }
+  // That someone is writing: see typing in client.js.
+  async typing(id) {
+    const g = this.all.get(id);
+    if (!g?.state?.list || g.state.out || g.state.stale) return;
+    await this.client.quiet('typing', { box: g.room.box, data: await lockTyping(this.ctx(), g.state) });
+  }
+  async typed({ box, data }) {
+    const g = this.boxes.get(box);
+    if (!g?.state?.list || g.state.out || g.state.stale) return;
+    const { last } = g;
+    const from = await openTyping(this.ctx(), g.state, data);
+    if (from && !(await this.client.about(from)).data.blocked && g.last === last) this.client.emit('typing', { with: g.id, from });
   }
   // Another of one's devices changed a note.
   async noted(address) {

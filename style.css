@@ -316,3 +316,8 @@ body:has(#app.opening) { background-position: 50% calc(-1 * var(--over)), 0 0; }
 /* An invite: a square for each person that fits. */
 .invite { gap: 12px; } .invite strong { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; } .invite .code { width: 100%; box-sizing: border-box; font-size: 15px; } .invite .two-buttons { width: 100%; margin-top: 0; } .invite + .apart { margin-top: 0; }
 .spots { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 220px; } .spots i { width: 18px; height: 18px; box-sizing: border-box; border: 1.5px solid #c4c4c4; border-radius: 4px; background: #fff; } .spots .taken { background: var(--title); border-color: var(--title); }
+/* who is writing takes the place of what is there, and gives it back. */
+.swap { display: grid; min-width: 0; } .swap > span { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity .28s ease, translate .28s ease, visibility .28s; } .bar .who .handle { max-width: 100%; }
+.swap > .typed { opacity: 0; translate: 0 4px; visibility: hidden; } .swap.on > .typed { opacity: 1; translate: 0; visibility: visible; } .swap.on > .usual { opacity: 0; translate: 0 -4px; visibility: hidden; }
+.going i { font-style: normal; color: inherit; animation: going 1.2s infinite both; } .going i:nth-child(2) { animation-delay: .18s; } .going i:nth-child(3) { animation-delay: .36s; } @keyframes going { 0%, 70%, 100% { opacity: .25; } 35% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .swap > span { transition: none; } .going i { animation: none; } }

@@ -22,7 +22,7 @@ const browser = [['Edg', 'Edge'], ['Firefox', 'Firefox'], ['FxiOS', 'Firefox'], 
 
 const client = new Client({ config, store, origin: location.origin, deviceName: installed ? `${system}, RemiTalk app` : `${browser} on ${system}` });
 const root = document.querySelector('#app');
-const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', 'backup'], waiting: new Map(), show: 'all', stays: null };
+const state = { view: { name: 'list' }, chats: [], up: true, ways: ['passkey', 'backup'], waiting: new Map(), show: 'all', stays: null, typing: new Map() };
 
 // The part of the page that can be seen. With the keyboard up, iPhone keeps the page as tall as before; so the app is made as tall as what
 // is left. If the page was pushed up to show the field, it is also put where it can be seen.
@@ -223,12 +223,45 @@ const looks = (c, size) => (c.group ? groupFace(c.group, size) : face(c, size));
 const chatName = (c) => (c.group ? c.group.name : nameOf(c));
 const groupChip = (group) => h('span', { className: 'chip plain' }, group.name);
 // Who a chat is with, or which group it is, for its bar. `barOf`: what is known already, so that it is there from the beginning.
-const headOf = ({ group, ...who }) => (group ? [groupFace(group, 'small'), h('span', {}, groupChip(group), h('span', { className: 'handle' }, orConnecting(howMany(group))))]
-  : [face(who, 'small'), h('span', {}, chip(who), h('span', { className: 'handle' }, orConnecting(`~${who.person.handle}`)))]);
+const headOf = ({ group, ...who }) => (group ? [groupFace(group, 'small'), h('span', {}, groupChip(group), h('span', { className: 'handle' }, orConnecting(orTyping(group.id, howMany(group)))))]
+  : [face(who, 'small'), h('span', {}, chip(who), h('span', { className: 'handle' }, orConnecting(orTyping(who.person.sub, `~${who.person.handle}`))))]);
 function barOf(sub) {
   const known = state.chats.find((c) => c.with === sub) ?? client.people.get(sub);
   return !known ? [] : known.group?.status === 'invited' ? title('邀请', 'Invitation') : headOf(known);
 }
+// Who is writing, in the place of something else: the handle, how many there are, or the last message. `state.typing`: each chat, and in it each
+// person, with the clock that takes them out if nothing more is heard.
+function typingIn(id) {
+  const who = [...state.typing.get(id)?.keys() ?? []];
+  return !who.length ? null : !isGroup(id) ? 'typing' : who.length > 1 ? `${who.length} people are typing` : `${called(who[0], true)} is typing`;
+}
+const typingNow = (words) => (words ? [words, h('span', { className: 'going' }, h('i', {}, '.'), h('i', {}, '.'), h('i', {}, '.'))] : []);
+const orTyping = (id, usual) => { const words = typingIn(id); return h('span', { className: `swap ${words ? 'on' : ''}`, 'data-typing': id }, h('span', { className: 'usual' }, usual), h('span', { className: 'typed' }, typingNow(words))); };
+function showTyping(id) {
+  const words = typingIn(id);
+  for (const one of document.querySelectorAll('.swap')) {
+    if (one.dataset.typing !== id) continue;
+    one.classList.toggle('on', !!words);
+    const typed = one.lastChild;
+    if (words) { if (typed.firstChild?.data !== words) fill(typed, typingNow(words)); } else setTimeout(() => { if (!one.classList.contains('on')) fill(typed); }, 300);      // it goes away with its words
+  }
+}
+function beginTyping(id, from) {
+  const all = state.typing.get(id) ?? new Map();
+  state.typing.set(id, all);
+  clearTimeout(all.get(from));
+  all.set(from, setTimeout(() => endTyping(id, from), 6000));
+  showTyping(id);
+}
+function endTyping(id, from) {
+  const all = state.typing.get(id);
+  if (!all?.has(from)) return;
+  clearTimeout(all.get(from));
+  all.delete(from);
+  showTyping(id);
+}
+const endAllTyping = () => { for (const [id, all] of state.typing) for (const from of [...all.keys()]) endTyping(id, from); };
+
 // What happened in a group, as a line among the messages.
 function told({ content: { what, by, whom: subs = [], more = 0, name } }, as = called) {
   const [who, whom] = [as(by, true), calledAll(subs, more, as)];
@@ -610,7 +643,7 @@ finder.typed.addEventListener('keydown', (e) => {
 // `found`: among what was looked for, where it matters more whether someone is blocked than when they last wrote.
 const row = (c, found) => holdable(c.with, h('button', { type: 'button', className: `row ${c.unread || c.marked ? 'unread' : ''} ${c.muted ? 'muted' : ''} ${state.view.with === c.with ? 'open' : ''}`, onclick: () => { leaveSearch(); state.stays = !found && state.show === 'unread' ? c.with : null; go({ name: 'chat', with: c.with }); } },
   looks(c), h('span', {}, c.group ? [groupChip(c.group), h('span', { className: 'handle crowd', role: 'img', 'aria-label': howMany(c.group) }, icon(...GROUP), String(inside(c.group)))] : [chip(c), c.profile && h('span', { className: 'handle' }, `~${c.person.handle}`)]), found && c.blocked ? badge('Blocked', 'bad') : h('time', {}, c.last.when ? when(c.latest?.when ?? c.last.when) : ''),
-  h('span', { className: 'last' }, h('span', {}, preview(c)), c.muted && h('span', { className: 'hush', role: 'img', 'aria-label': 'Muted' }, icon('M6 17v-6a6 6 0 0 1 12 0v6', 'M4 17h16', 'M10.5 21h3', 'M3.5 3.5l17 17')),
+  h('span', { className: 'last' }, h('span', {}, orTyping(c.with, preview(c))), c.muted && h('span', { className: 'hush', role: 'img', 'aria-label': 'Muted' }, icon('M6 17v-6a6 6 0 0 1 12 0v6', 'M4 17h16', 'M10.5 21h3', 'M3.5 3.5l17 17')),
     (c.unread > 0 || c.marked) && h('i', { className: 'num', 'aria-label': c.unread ? undefined : 'Unread' }, c.unread ? String(c.unread) : ''))), () => real([
   !c.stranger && (c.unread || c.marked ? item('Mark as read', act(async () => { await client.seen(c.with); await refreshList(); })) : item('Mark as unread', act(async () => { await client.markUnread(c.with); await refreshList(); }))),
   !c.stranger && (c.group ? c.group.status === 'in' : !c.person.gone) && item(c.muted ? 'Unmute' : 'Mute', act(async () => { await client.mute(c.with, !c.muted); await refreshList(); if (['profile', 'group'].includes(state.view.name)) draw(); })),
@@ -1013,7 +1046,7 @@ const views = {
       lines(line('Messages from', { end: end.from, run: () => choose('Messages from', ['Everyone', 'Friends'], client.only ? 'Friends' : 'Everyone', async (o) => {
         if (o === 'Friends') await withFriends({ what: 'only' }); else { await client.setOnly(false); await refreshList(); }
         from();
-      }) }), notices.possible && bell, line('Devices', { to: { name: 'devices' }, end: end.devices }),
+      }) }), notices.possible && bell, toggle('Typing indicator', client.types, async (on) => { await client.setTypes(on); if (!on) endAllTyping(); }), line('Devices', { to: { name: 'devices' }, end: end.devices }),
         line('Backup key', { end: end.backup, run: act(newBackupKey) }),
         state.ways.includes('backup') && line('Add passkey', { run: askForPasskey }),
         line('Blocked', { to: { name: 'blocked' }, end: end.blocked })),
@@ -2254,7 +2287,7 @@ function chatView(sub) {
   let keeping;
   const keep = () => { client.keepDraft(sub, { text: input.value.trim() && input.value, to: here.to?.id }); clearTimeout(keeping); keeping = setTimeout(() => client.saveDrafts().catch(() => {}), 200); };
   const grow = () => { fit(input); showInk(); bar(); };
-  input.addEventListener('input', () => { grow(); keep(); });
+  input.addEventListener('input', () => { grow(); keep(); if (here.can && input.value.trim()) client.typing(sub).catch(() => {}); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && here.to) { e.preventDefault(); answer(null); }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); write(); }
@@ -2504,7 +2537,9 @@ function chatView(sub) {
 
 // --- what happens by itself
 const inChat = (sub) => (state.view.name === 'chat' && state.chat?.sub === sub ? state.chat : null);
+client.addEventListener('typing', ({ detail }) => beginTyping(detail.with, detail.from));
 client.addEventListener('message', async ({ detail }) => {
+  if (detail.message.content?.type !== 'react') endTyping(detail.with, detail.message.from);      // it was this
   const chat = inChat(detail.with);
   if (state.view.name === 'media' && state.view.with === detail.with) state.chat.load();
   if (!chat) return refreshList();
@@ -2517,6 +2552,7 @@ client.addEventListener('status', () => show());
 client.addEventListener('line', async ({ detail }) => {
   const returned = detail.up && !state.up;
   state.up = detail.up;
+  if (!state.up) endAllTyping();
   document.querySelectorAll('.offline').forEach((o) => { o.hidden = state.up; });
   document.querySelectorAll('.online').forEach((o) => { o.hidden = !state.up; });
   if (!returned || state.starting) return;

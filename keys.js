@@ -109,6 +109,9 @@ export async function openMessage({ key, box }, own, me, { id, data }) {
   const isWhole = type !== 'deleted' && id === (await nameFor(box, said));
   return isWhole ? { type, from, at, n, k, ...rest } : { type: 'deleted', from, at, n, k, ...(type === 'deleted' && rest.once && { once: rest.once }) };
 }
+// That someone is writing. It says nothing else, and who it is, a keyId, is sealed: nobody can send it back to them as if it were the other person's.
+export const lockTyping = ({ key, box }, from) => lock(key, ['typing', box, from], {}, 32);
+export const openTyping = ({ key, box }, from, data) => open(key, ['typing', box, from], data);
 // A slip is a note to one's own devices. The version is sealed, so an old one cannot pass for a new one.
 export const lockSlip = (key, { address, version }, content, block) => lock(key, ['slip', address, version], content, block);
 export const openSlip = (key, { address, version, data }) => open(key, ['slip', address, version], data);

@@ -181,8 +181,10 @@ async function talk(wrong = async () => {}) {
     const [before, from] = [dump(w), Date.now()];
     await calm(5);
     const [toA, toB] = [a.me.sub, (await a.find('mengana')).person.sub];
+    await a.typing(toB);
     await a.send(toB, 'did you see it');
     await b.watching(false);
+    await b.typing(toA);
     await b.send(toA, 'four of them');
     await phone.send(toB, 'four??');
     const { id } = await b.send(toA, 'not that');
@@ -224,7 +226,9 @@ async function crowd(wrong = async () => {}) {
     await calm(5);
     const id = await a.makeGroup({ name: 'x', subs: [b.me.sub, c.me.sub] });
     await settle();
+    await a.typing(id);
     await a.send(id, 'one');
+    await b.typing(id);
     await b.send(id, 'two');
     await phone.send(id, 'three');
     await a.addToGroup(id, [out.me.sub]);

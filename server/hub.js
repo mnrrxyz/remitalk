@@ -577,6 +577,12 @@ const ASKS = {
     if (isCode(bell)) this.later(this.ring(bell, skip));
     return sent;
   }],
+  // Someone is writing. It goes to whoever listens to that box right now, and nowhere else: it is not kept, it rings on nobody's phone, and what
+  // it says is locked.
+  typing: ['writer', function (session, { box, data }, socket) {
+    need(isCode(box) && isText(data, 8000), 'That does not fit.');
+    this.hear(box, { event: 'typing', box, data }, socket);
+  }],
   // Whoever wrote a message keeps a code that erases it; here there is a hash. What takes its place is locked too, and says to the
   // other person that it was erased by whoever wrote it.
   erase: ['writer', async function (session, { box, id, code, data }, socket) {

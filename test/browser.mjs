@@ -474,7 +474,7 @@ await tell(async () => {
   // Left half way, the list says it without the signs.
   await wait(250);
   await lost.tap('Back');
-  await lost.sees('Draft: bold italic struck npm_run');
+  await lost.until(`document.querySelector('.row .last .usual')?.textContent.startsWith('Draft: bold italic struck npm_run')`, 'the draft');      // the other one may be writing
   await lost.shot('19-draft');
   await lost.tapRow('Fulano');
   await lost.until(`document.querySelector('.write textarea').value.startsWith('*bold* _italic_')`, 'the draft, as it was typed');

@@ -61,6 +61,9 @@ Google learn only that something arrived.
 - While a photo, a voice or a file goes or comes, the server can tell that it is not words, because of what it weighs, and on which of its
   nameless lines. A photo or a video goes as two things, one of them small, so it can also tell it from a voice or a file. With
   words it cannot tell a message from a reaction.
+- While someone is writing, their app says so every four seconds at most, locked, on the line without a name. The server passes it on to whoever
+  listens to that box, and keeps nothing. It cannot read who it is, but it can tell that it is not a message, and that in that box someone is
+  writing, even if nothing is sent in the end. It can be turned off in Settings, and then one does not see others' either.
 - A copy of the database shows which boxes are of groups, because their messages are larger, and which of those messages changed the
   group, because nobody can erase them. A group's bell leads to more devices, which gives an idea of how many people there are. It does
   not show whose groups they are, nor which bell goes with which box.

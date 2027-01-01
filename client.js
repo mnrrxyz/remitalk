@@ -9,7 +9,7 @@ import { bellOf, lockAddress, slotOf } from './bells.js';
 import { fromB64, random, sha256, toB64, toText, utf8 } from './bytes.js';
 import { Friends, refused } from './friends.js';
 import { checkProof, commitment, handleOf, hashOfList, keyId } from './proof.js';
-import { holdAccountKey, lockMessage, lockSlip, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, ownOf, pairOf, signEntry, together } from './keys.js';
+import { holdAccountKey, lockMessage, lockSlip, lockTyping, loginCode, makeAccountKey, makeDeviceKey, openMessage, openSlip, openTyping, ownOf, pairOf, signEntry, together } from './keys.js';
 import { Line } from './line.js';
 import { arrange, gather, next } from './order.js';
 import { brings, filesOf, sane, unpack } from './files.js';
@@ -20,6 +20,7 @@ import { backupSecret, createPasskey, makeBackupKey, makeBox, makeVault, openBox
 
 const [PAGE, STOCK] = [60, 5];
 const [LARGE, AT_ONCE] = [100, 4];      // for a whole conversation: as many as the server gives, and several pages at a time
+const TYPING = 4000;      // between one word that someone is writing and the next
 const NOT_YOU = 'The server says you are someone else. Nothing was sent.';
 const NOT_HERE = 'That person is not here any more.';
 
@@ -46,6 +47,7 @@ export class Client extends EventTarget {
     this.slips = new Map();       // address -> { address, version, was, data, size }
     this.boxes = new Map();       // address -> { box, sub, keyId, pair, first, last, messages, busy }
     this.sending = new Map();
+    this.typed = new Map();       // who was told that this person is writing, and when
     this.groups?.reset();
   }
   emit(type, detail) { this.dispatchEvent(Object.assign(new Event(type), { detail })); }
@@ -772,6 +774,7 @@ export class Client extends EventTarget {
   // `emoji`: one of REACTIONS, or null to take it back. For the server it is one more message.
   react(sub, to, emoji) { return this.queue(sub, { type: 'react', to, emoji, once: toB64(random(16)) }); }
   queue(sub, content) {
+    this.typed.delete(sub);      // whatever is written next is something else
     if (isGroup(sub)) return this.talk().then(() => this.groups.ready).then(() => this.groups.queue(sub, content));
     const sent = (this.sending.get(sub) ?? Promise.resolve()).catch(() => {}).then(() => this.deliver(sub, content));
     this.sending.set(sub, sent);
@@ -865,6 +868,34 @@ export class Client extends EventTarget {
     const list = [];
     for (const [sub, { person }] of this.people) if ((await this.about(sub)).data.blocked) list.push({ sub, handle: person.handle });
     return list;
+  }
+
+  // --- who is writing. Those who have the chat with this person see it while it goes on: the app says so every few seconds, and nothing says that it
+  // is over. It is not a message: it is not kept anywhere, and if it does not arrive nobody misses it. Whoever turns it off does not see others' either.
+  get types() { return !this.book?.data.silent; }
+  async setTypes(on) { await this.talk(); await this.change(this.book, (book) => { if (on) delete book.silent; else book.silent = true; }); }
+  async typing(sub) {
+    const now = performance.now();
+    if (!this.types || !this.back || !this.turn || this.me?.status !== 'in' || now - (this.typed.get(sub) ?? -Infinity) < TYPING) return;
+    this.typed.set(sub, now);
+    if (isGroup(sub)) return this.groups.typing(sub);
+    const { person, wrong } = this.people.get(sub) ?? {};
+    if (!person || person.gone || wrong || !await this.hears(sub)) return;
+    this.keyFor(person);
+    const box = this.boxesOf(sub).find((b) => b.keyId === person.keyId);
+    await this.quiet('typing', { box: box.box, data: await lockTyping(box.pair, this.account.keyId) });
+  }
+  // Neither blocked nor waiting to be let in: they are not told that someone is there, and they are not seen writing.
+  async hears(sub) { return !(await this.about(sub)).data.blocked && !await this.isStranger(sub); }
+  async typedIn({ box: address, data }) {
+    if (!this.types) return;
+    if (this.groups.boxes.has(address)) return this.groups.typed({ box: address, data });
+    const box = this.boxes.get(address);
+    if (!box || this.people.get(box.sub)?.person.keyId !== box.keyId) return;
+    const { last } = box;
+    await openTyping(box.pair, box.keyId, data);
+    if (!await this.hears(box.sub) || box.last !== last) return;      // what they were writing has already come
+    this.emit('typing', { with: box.sub, from: box.sub });
   }
 
   // --- strangers. Someone can ask to get messages only from their friends on RemiliaNET. The server does not know who writes to
@@ -1034,6 +1065,7 @@ export class Client extends EventTarget {
       if (message && message.content?.type !== 'invite') this.emit('message', { with: box.sub, message });
       return;
     }
+    if (event.event === 'typing') return this.typedIn(event);
     this.emit(event.event, event);
   }
 }

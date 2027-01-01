@@ -149,6 +149,29 @@ export async function lockFor(ctx, state, content) {
 // What takes the place of a message that was erased. That it was erased, and by whom, is what each copy says.
 export const lockErased = (ctx, state, id, { at, n, k, once }) => seal(ctx, state, JSON.stringify({ type: 'deleted', from: ctx.me, at, n, k, once }), id, 'erased');
 
+// That someone is writing. Whoever left still has the room, so it is not enough to lock it with that: there is a copy for each member, as in a
+// message, with nothing in it. That a copy opens says who made it.
+export async function lockTyping(ctx, { room, list, ...state }) {
+  const copies = Array.from({ length: SEATS }, () => toB64(random(60)));
+  await Promise.all(list.members.map(async ([sub, keyId, seat]) => {
+    if (keyId === ctx.me || ctx.whose(keyId) !== sub || !ctx.now(keyId) || isOut(state, keyId)) return;
+    copies[seat] = await shut((await ctx.pair(keyId)).key, ['typing', room.gid, room.box, ctx.me, keyId], random());
+  }));
+  return shut(room.key, ['typing', room.box], pad(JSON.stringify({ copies }), LEAST));
+}
+// Who it is, among those who are in the group now, or null.
+export async function openTyping(ctx, { room, list, ...state }, data) {
+  try {
+    const { copies } = JSON.parse(toText(await undo(room.key, ['typing', room.box], data)));
+    const mine = copies[seatOf(list, ctx.me)];
+    for (const [sub, keyId] of list.members) {
+      if (keyId === ctx.me || ctx.whose(keyId) !== sub || !ctx.now(keyId) || isOut(state, keyId)) continue;
+      try { await undo((await ctx.pair(keyId)).key, ['typing', room.gid, room.box, keyId, ctx.me], mine); return sub; } catch { /* someone else */ }
+    }
+  } catch { /* it is not for this person */ }
+  return null;
+}
+
 const whole = (x) => Number.isSafeInteger(x) && x > 0;
 // Who wrote it is not said outside. It is tried with everyone who is, or was, in the group. What does not open is as if it had not come: if it
 // took the place of something real, the next one from the same person shows that one is missing (`k`, in order.js).
