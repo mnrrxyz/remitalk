@@ -197,6 +197,26 @@ await tell(async () => {
   await counts(mengana, '4 members');
   step('the admin adds someone, and changes the name and what it is about');
 
+  const friendship = (p, words) => p.until(`document.querySelector('dialog .friendship')?.textContent === '${words}'`, words);
+  await open(mengana);
+  await row(mengana, '~fulano');
+  await friendship(mengana, 'FriendsPoke');
+  await mengana.js(`document.querySelector('dialog').remove()`);
+  await mengana.tap('Back');
+  await row(fulano, '~zutano');
+  await friendship(fulano, 'Add friendPoke');
+  await fulano.tap('Poke');
+  await friendship(fulano, 'Add friendPoked');
+  await fulano.tap('Add friend');
+  await friendship(fulano, 'RequestedPoked');
+  await fulano.shot('74-someone');
+  await fulano.js(`document.querySelector('dialog .whom').click()`);
+  await fulano.sees('Safety code');
+  assert.equal(await fulano.js(`document.querySelector('.friendship').textContent`), 'RequestedPoked');
+  await fulano.tap('Back');
+  await fulano.sees('Members');
+  step('someone in the group is added and poked from there, and the arrow of their profile goes back to the group');
+
   await row(fulano, '~zutano');
   await fulano.tap('Remove from group');
   await fulano.answer('Remove Zutano?', 'Remove', '75-remove');

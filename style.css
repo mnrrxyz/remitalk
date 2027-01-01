@@ -56,7 +56,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .face { flex: none; width: 36px; height: 36px; border-radius: 4px; border: 2px solid hsl(var(--h) 45% 70%); background: hsl(var(--h) 60% 90%); object-fit: cover; display: grid; place-items: center; color: hsl(var(--h) 50% 35%); overflow: hidden; }
 .face.small { width: 32px; height: 32px; } .face.large { width: 96px; height: 96px; font-size: 34px; }
 .card { display: flex; gap: 11px; align-items: center; } .card > span:last-child { display: grid; justify-items: start; min-width: 0; }
-button.card { all: unset; display: flex; gap: 11px; align-items: center; cursor: pointer; } button.card:focus-visible { outline: 2px solid var(--title); outline-offset: 2px; }
+button.whom { all: unset; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 8px; cursor: pointer; } button.whom:focus-visible { outline: 2px solid var(--title); outline-offset: 2px; } .whom .chip { margin: 0; font-size: 16px; max-width: 100%; } .whom .face.large { width: 64px; height: 64px; }
 
 .row { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 2px 11px; padding: 10px 14px; border-bottom: 1px solid #ddd; align-items: center; background: #fff; }
 .row .face { grid-row: span 2; } .row > span:nth-child(2) { min-width: 0; display: flex; gap: 8px; align-items: baseline; }
@@ -287,7 +287,7 @@ body:has(#app.opening) { background-position: 50% calc(-1 * var(--over)), 0 0; }
 /* A finger has no key to say where one is, and what it presses in a menu shows while it does. */
 @media (hover: none) and (pointer: coarse) {
   .menu button:active { background: #eeeef7; }
-  dialog button:focus-visible, dialog button.card:focus-visible { outline: none; }
+  dialog :is(button, .opt):focus-visible { outline: none; }
 }
 /* On its side and with the keyboard there is only room for the field. */
 @media (max-height: 499px) and (max-device-width: 499px) { .typing .bar.chat { display: none; } .typing .write .field { max-height: 62px; } }

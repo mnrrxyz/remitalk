@@ -278,7 +278,7 @@ function bringPictures() {
 const chip = (who) => (who.profile ? h('span', { className: 'chip', hue: who.profile.hue }, nameOf(who)) : h('span', { className: 'handle' }, `~${who.person?.handle ?? '…'}`));
 // How someone is: blocked, invited, admin.
 const badge = (word, more = '') => h('span', { className: `state ${more}` }, word);
-const card = (who, run) => h(run ? 'button' : 'div', { className: 'card', ...(run && { type: 'button', onclick: run }) }, face(who), h('span', {}, chip(who), who.profile && h('span', { className: 'handle' }, `~${who.profile.handle}`)));
+const card = (who) => h('div', { className: 'card' }, face(who), h('span', {}, chip(who), who.profile && h('span', { className: 'handle' }, `~${who.profile.handle}`)));
 
 // What went wrong, for whoever is reading. What the app checks about the server is not something they can do anything about.
 const plain = ({ name, message }) => (name === 'NotAllowedError' ? '' : /^The (server|list of people)/.test(message) ? 'Something is wrong with RemiTalk’s server. Try again later.'
@@ -856,6 +856,7 @@ async function perform({ what, sub }) {
   if (what === 'only') { if (!friends.kept.at) await client.refreshFriends(true); await client.setOnly(true); return refreshList(); }
   const { person } = await client.person(sub);
   await friends[what](person);
+  document.querySelector(`dialog .friendship[data-sub="${sub}"]`)?.replaceWith(friendship(sub));
   if (state.view.name === 'profile' && state.view.with === sub) draw();
 }
 const refreshFriends = (now) => client.refreshFriends(now).then((did) => did && refreshList(), () => {});
@@ -890,7 +891,7 @@ function friendship(sub) {
   const f = client.friends.of(sub) ?? { friend: client.isFriend(sub) };
   const does = (text, what, off) => { const b = button(text, act(() => withFriends({ what, sub })), { disabled: !!off }); return !off && ['poke', 'accept'].includes(what) ? felt(b) : b; };
   // Always two places of the same size, whatever they say.
-  return h('div', { className: 'friendship' }, !f.friend && f.from ? [does('Accept request', 'accept'), does('Decline', 'decline')]
+  return h('div', { className: 'friendship', 'data-sub': sub }, !f.friend && f.from ? [does('Accept request', 'accept'), does('Decline', 'decline')]
     : [f.friend ? h('span', { className: 'tag' }, 'Friends') : does(f.to ? 'Requested' : 'Add friend', 'add', f.to), f.poke > Date.now() ? does('Poked', 'poke', true) : does('Poke', 'poke')]);
 }
 
@@ -1187,13 +1188,15 @@ async function square(file) {
   canvas.getContext('2d').drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, size, size);
   return canvas.toDataURL('image/jpeg', .85);
 }
-// Someone in a group. The admin has two more things to do with them.
+// Someone in a group: who they are, which leads to their profile, and what one is to them, as it was last known. To ask RemiliaNET again is to
+// ask about everyone here, and the profile does. The admin has two more things to do with them.
 function aboutMember(group, { sub, invited }) {
   const who = someoneCalled(sub);
   const then = (what) => async () => { await what(); await refreshList(); if (state.view.name === 'group') draw(); else inChat(group.id)?.load(); };
   const does = (text, run, look = '') => h('button', { type: 'button', className: `opt ${look}`, autofocus: text === 'Message', onclick: (event) => { close(); run(event); } }, h('span', {}, text));
   const mine = isMe(group.admin) && group.status === 'in' && group.members.some((m) => m.sub === sub);
-  const close = open(card(who, () => { close(); go({ name: 'profile', with: sub }); }), h('div', { className: 'choices' }, does('Message', act(async () => { if (!state.chats.some((c) => c.with === sub)) await client.find(who.person.handle); go({ name: 'chat', with: sub }); })),
+  const whom = h('button', { type: 'button', className: 'whom', onclick: () => { close(); go({ name: 'profile', with: sub }); } }, face(who, 'large'), chip(who), who.profile && h('span', { className: 'handle' }, `~${who.profile.handle}`));
+  const close = open(whom, client.people.has(sub) && !who.person.gone && friendship(sub), h('div', { className: 'choices' }, does('Message', act(async () => { if (!state.chats.some((c) => c.with === sub)) await client.find(who.person.handle); go({ name: 'chat', with: sub }); })),
     mine && !invited && does('Make admin', () => ask(`Make ${nameOf(who)} the admin?`, 'You won’t be the admin any more.', 'Make admin', then(() => client.handOver(group.id, sub)), '')),
     mine && does(invited ? 'Cancel invitation' : 'Remove from group', () => ask(invited ? `Cancel ${nameOf(who)}’s invitation?` : `Remove ${nameOf(who)}?`, invited ? '' : 'They’ll keep the messages they already have.', invited ? 'Cancel invitation' : 'Remove', then(() => client.takeOut(group.id, sub))), 'danger')));
 }
