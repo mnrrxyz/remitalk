@@ -245,7 +245,7 @@ function bringPictures() {
 const chip = (who) => (who.profile ? h('span', { className: 'chip', hue: who.profile.hue }, nameOf(who)) : h('span', { className: 'handle' }, `~${who.person?.handle ?? '…'}`));
 // How someone is: blocked, invited, admin.
 const badge = (word, more = '') => h('span', { className: `state ${more}` }, word);
-const card = (who) => h('div', { className: 'card' }, face(who), h('span', {}, chip(who), who.profile && h('span', { className: 'handle' }, `~${who.profile.handle}`)));
+const card = (who, run) => h(run ? 'button' : 'div', { className: 'card', ...(run && { type: 'button', onclick: run }) }, face(who), h('span', {}, chip(who), who.profile && h('span', { className: 'handle' }, `~${who.profile.handle}`)));
 
 // What went wrong, for whoever is reading. What the app checks about the server is not something they can do anything about.
 const plain = ({ name, message }) => (name === 'NotAllowedError' ? '' : /^The (server|list of people)/.test(message) ? 'Something is wrong with RemiTalk’s server. Try again later.'
@@ -998,7 +998,9 @@ const views = {
           line('Delete chat', { look: 'danger', run: () => askDelete(sub, name) })));
       if (!who.person.gone) client.refreshFriends('soon').then((did) => did && body.querySelector('.friendship')?.replaceWith(friendship(sub)), () => {});
     }, (error) => body.replaceChildren(h('p', { className: 'empty wrong' }, plain(error))));
-    return win(topBack('资料', 'Profile', { name: 'chat', with: sub }), body);
+    // A profile is reached from more than its chat: the arrow goes back to wherever that was.
+    const [from, of] = (history.state?.under ?? place({ name: 'chat', with: sub })).split(' ');
+    return win(topBack('资料', 'Profile', { name: from, with: of }), body);
   },
 
   settings() {
@@ -1156,9 +1158,9 @@ async function square(file) {
 function aboutMember(group, { sub, invited }) {
   const who = someoneCalled(sub);
   const then = (what) => async () => { await what(); await refreshList(); if (state.view.name === 'group') draw(); else inChat(group.id)?.load(); };
-  const does = (text, run, look = '') => h('button', { type: 'button', className: `opt ${look}`, onclick: () => { close(); run(); } }, h('span', {}, text));
+  const does = (text, run, look = '') => h('button', { type: 'button', className: `opt ${look}`, autofocus: text === 'Message', onclick: (event) => { close(); run(event); } }, h('span', {}, text));
   const mine = isMe(group.admin) && group.status === 'in' && group.members.some((m) => m.sub === sub);
-  const close = open(card(who), h('div', { className: 'choices' }, does('Message', act(async () => { if (!state.chats.some((c) => c.with === sub)) await client.find(who.person.handle); go({ name: 'chat', with: sub }); })), does('Profile', () => go({ name: 'profile', with: sub })),
+  const close = open(card(who, () => { close(); go({ name: 'profile', with: sub }); }), h('div', { className: 'choices' }, does('Message', act(async () => { if (!state.chats.some((c) => c.with === sub)) await client.find(who.person.handle); go({ name: 'chat', with: sub }); })),
     mine && !invited && does('Make admin', () => ask(`Make ${nameOf(who)} the admin?`, 'You won’t be the admin any more.', 'Make admin', then(() => client.handOver(group.id, sub)), '')),
     mine && does(invited ? 'Cancel invitation' : 'Remove from group', () => ask(invited ? `Cancel ${nameOf(who)}’s invitation?` : `Remove ${nameOf(who)}?`, invited ? '' : 'They’ll keep the messages they already have.', invited ? 'Cancel invitation' : 'Remove', then(() => client.takeOut(group.id, sub))), 'danger')));
 }
