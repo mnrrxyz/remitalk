@@ -373,3 +373,15 @@ test('there is a picture for iPhone to show while it opens, as large as each scr
   }
   assert.match(page, /<meta name="apple-mobile-web-app-capable" content="yes">/);      // without it iPhone does not keep them
 });
+
+test('a link to here comes with a card: its picture is there, at the size it says, and nothing in it is of one invite', async () => {
+  const page = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const says = (name) => page.match(new RegExp(`<meta property="og:${name}" content="([^"]+)">`))?.[1];
+  const home = `https://${(await readFile(new URL('../CNAME', import.meta.url), 'utf8')).trim()}/`;
+  assert.equal(says('url'), home);
+  assert.ok(says('image').startsWith(home));      // whole: a chat does not complete it
+  const file = await readFile(new URL(`../${says('image').slice(home.length)}`, import.meta.url));
+  assert.deepEqual([file.readUInt32BE(16), file.readUInt32BE(20)], [Number(says('image:width')), Number(says('image:height'))]);
+  assert.ok(file.length < 300_000);      // WhatsApp leaves out a heavy one
+  assert.match(says('image:alt'), /Unofficial/);      // the picture says it, and not the words under it
+});

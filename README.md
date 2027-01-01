@@ -236,6 +236,7 @@ people in, and `http://mengana.localhost:3000`.
 | `words.js` | Bold, italic, lists and the others, and addresses, in what is written |
 | `friends.js` | Friends and pokes on RemiliaNET |
 | `config.js` | Where RemiliaNET and the server are, and their public keys |
+| `card.png` | What a chat shows under a link to RemiTalk, drawn by `tools/opening.mjs` |
 | `manifest.js`, `*.webmanifest` | What a phone or a computer needs to install it |
 | `version.js` | Whether there is a newer app than the one that is open |
 | `callback.html`, `callback.js` | Where RemiliaNET sends people back |

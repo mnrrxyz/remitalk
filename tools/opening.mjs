@@ -1,5 +1,6 @@
 // The pictures iPhone shows while there is no page yet, one for each size of screen that index.html names. They are the page itself as it comes,
-// before the app is there, so that nothing moves when it takes their place. Needs Chrome: node tools/opening.mjs   (CHROME to use another one)
+// before the app is there, so that nothing moves when it takes their place. And card.png, the same again, which chats show under a link to RemiTalk: 1200 by 630,
+// with the logo inside the square that some of them cut out of the middle. Needs Chrome: node tools/opening.mjs   (CHROME to use another one)
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -25,14 +26,18 @@ socket.onmessage = ({ data }) => { const { id, result, error } = JSON.parse(data
 const send = (method, params, sessionId) => new Promise((ok) => { waiting.set(++n, ok); socket.send(JSON.stringify({ id: n, method, params, sessionId })); });
 const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
 const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+await send('Emulation.setScrollbarsHidden', { hidden: true }, sessionId);
 await mkdir(here('brand/opening'), { recursive: true });
-for (const [, w, h, d] of page.matchAll(/brand\/opening\/(\d+)x(\d+)@(\d)\.png/g)) {
+const pictures = [...page.matchAll(/brand\/opening\/(\d+)x(\d+)@(\d)\.png/g)];
+for (const [name, w, h, d] of [...pictures, ['card.png', 600, 315, 2]]) {
   await send('Emulation.setDeviceMetricsOverride', { width: Number(w), height: Number(h), deviceScaleFactor: Number(d), mobile: true }, sessionId);
   await send('Page.navigate', { url: `http://localhost:${server.address().port}/` }, sessionId);
   await send('Runtime.evaluate', { expression: `new Promise((ok) => (document.readyState === 'complete' ? ok() : addEventListener('load', ok))).then(() => document.querySelector('.logo').decode()).then(() => new Promise((ok) => setTimeout(ok, 150)))`, awaitPromise: true }, sessionId);
+  // The card says under the logo what RemiTalk is, and both together are in the middle.
+  if (name === 'card.png') await send('Runtime.evaluate', { expression: `(() => { const p = document.querySelector('.opening p'); p.textContent = 'Unofficial beta'; p.className = 'now'; p.style.cssText = 'font-size: 14px; letter-spacing: .06em; translate: 0 -19px'; document.querySelector('.logo').style.translate = '-50% calc(-50% - 14px)'; })()` }, sessionId);
   const { data } = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
-  await writeFile(here(`brand/opening/${w}x${h}@${d}.png`), Buffer.from(data, 'base64'));
-  console.log(`${w}x${h}@${d}`);
+  await writeFile(here(name), Buffer.from(data, 'base64'));
+  console.log(name);
 }
 chrome.kill();
 server.close();
