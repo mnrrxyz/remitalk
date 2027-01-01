@@ -137,6 +137,7 @@ export class Client extends EventTarget {
       state: trip.state, nonce, code_challenge: await sha256(trip.verifier), code_challenge_method: 'S256',
     })}`;
   }
+  async isMine(params) { return !!params.get('state') && params.get('state') === (await this.store.get('trip'))?.state; }
   async finishLogin(params) {
     const trip = await this.store.get('trip');
     await this.store.delete('trip');

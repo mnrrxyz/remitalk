@@ -2591,7 +2591,9 @@ try {
     return new Promise((ok) => client.addEventListener('line', function back({ detail }) { if (detail.up) { client.removeEventListener('line', back); ok(); } }));
   });
   if (await client.friends.isMine(params)) state.then = await client.friends.finish(params, client.me?.sub);
-  else if (params.has('state')) await client.finishLogin(params);
+  // An icon keeps the address the page had when it was added. If that was right after logging in, it brings the same login each time it opens, and
+  // that one is over. Otherwise, in a browser, it is worth saying that it started somewhere else.
+  else if (params.has('state') && (await client.isMine(params) || !(client.me || installed))) await client.finishLogin(params);
 } catch (error) { state.wrong = plain(error); }
 state.starting = false;
 await show();

@@ -66,6 +66,23 @@ await tell(async () => {
   await zutano.sees('PROTECT YOUR MESSAGES');
   step('a closed one says so, and one can ask; the owner sees with which invite');
 
+  // An icon added from the page where someone had just logged in opens with what RemiliaNET sent that time. It is over, and nobody has to hear of it.
+  const stale = async (who, handle) => { await who.call('Page.navigate', { url: 'about:blank' }); await who.call('Page.navigate', { url: `http://${handle}.localhost:${PORT}/?state=old&code=old` }); };
+  await stale(mengana, 'mengana');
+  await mengana.sees('No messages yet');
+  await wait(500);
+  assert.equal(await mengana.js(`document.querySelector('dialog')?.innerText ?? ''`), '');
+  const { identifier } = await perengano.call('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(navigator, 'standalone', { value: true })` });      // and in an app where nobody is in yet
+  await stale(perengano, 'perengano');
+  await perengano.sees('Log in with RemiliaNET');
+  assert.ok(!(await perengano.text()).includes('not where the login started'));
+  await perengano.tap('Log in with RemiliaNET');      // and logging in still works
+  await perengano.sees('INVITE-ONLY FOR NOW');
+  await perengano.tap('Log out');
+  await perengano.answer('Log out?', 'Log out');
+  await perengano.call('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  step('a login from before, left in the address of an icon, is ignored');
+
   // On iPhone the code stays in the address, for Add to Home Screen.
   await perengano.call('Emulation.setUserAgentOverride', { userAgent: IPHONE, platform: 'iPhone' });
   await arrive(perengano, 'perengano', code);
