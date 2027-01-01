@@ -39,6 +39,7 @@ await tell(async () => {
   const members = (p) => p.js(`[...document.querySelectorAll('.people')].flatMap((all) => [...(all.previousElementSibling.textContent === 'Members' ? [] : [all.previousElementSibling.textContent + ':']), ...[...all.querySelectorAll('.row:not(.add)')].map((r) => r.querySelector('.last').textContent + (r.querySelector('.state') ? ' ' + r.querySelector('.state').textContent : ''))])`);
   // As if they had tapped the notice of who added them. The app waits until it is looked at, and Chrome takes a window behind the others for hidden.
   const tapped = (p) => p.call('Emulation.setFocusEmulationEnabled', { enabled: true }).then(() => p.js(`(async () => { const { store } = await import('/store.js'); await store.set('tapped', { sub: 'added:00000000-0000-4000-8000-000000000000', at: Date.now() }); })()`));
+  const counts = (p, many) => p.until(`document.querySelector('.bar .who .usual')?.textContent === '${many}'`, `${many}, in the bar`);
   const open = async (p) => { await p.js(`document.querySelector('.bar .who').click()`); await p.until(`!!document.querySelector('.people .row')`, 'the group'); };
 
   // Fulano and Mengana are friends.
@@ -109,6 +110,7 @@ await tell(async () => {
   await zutano.shot('72-invitation');
   await zutano.tap('Join');
   await shows(fulano, 'Zutano joined');
+  await counts(fulano, '3 members');      // without going out and in again
   step('a friend is in at once, and someone else is asked');
 
   await fulano.say('who brings the projector?');
@@ -190,6 +192,9 @@ await tell(async () => {
   await perengano.sees('One each week.').catch(() => {});      // the invitation is to how it was then
   await perengano.tap('Join');
   await perengano.until(`document.querySelector('.bar .who .chip')?.textContent === 'friday films'`, 'in, with how it is now');
+  await fulano.until(`document.querySelector('.portrait .handle').textContent === '4 members'`, 'four members, in the group that was open');
+  assert.deepEqual(await members(fulano), ['~fulano Admin', '~mengana', '~perengano', '~zutano']);
+  await counts(mengana, '4 members');
   step('the admin adds someone, and changes the name and what it is about');
 
   await row(fulano, '~zutano');

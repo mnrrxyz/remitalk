@@ -220,13 +220,18 @@ export class Groups {
     const g = this.boxes.get(event.box);
     if (!g?.state || g.state.out) return;
     const { list, out } = g.state;
+    const there = this.there(g);
     const had = g.messages.has(event.message.id);
     const message = await this.arrived(g, event.message);
-    if (list !== g.state.list || out !== g.state.out) { this.client.hook(); this.client.emit('key', { with: g.id }); }
+    const other = list !== g.state.list || out !== g.state.out;
+    if (other) this.client.hook();
+    if (other || there !== this.there(g)) this.client.emit('key', { with: g.id });
     if (!message && !had && list === g.state.list) return;      // nothing that is for this person
     const unseen = !message || (await this.client.about(message.from)).data.blocked;      // on the screen, it does not count as something new
     this.client.emit('message', { with: g.id, message: unseen ? { from: '', content: { type: 'react' } } : message });
   }
+  // Who has come in and has not left. It changes without the list: whoever comes in or leaves only says so, and the admin's app may take long.
+  there({ state }) { return String(state.list?.members.map(([, keyId]) => keyId).filter((keyId) => isIn(state, keyId) && !isOut(state, keyId))); }
   // That someone is writing: see typing in client.js.
   async typing(id) {
     const g = this.all.get(id);
@@ -296,6 +301,7 @@ export class Groups {
       for (const keyId of fresh) g.state.old[keyId] = Math.max(g.last, g.state.at);
       if (!fresh.length) return;
       await this.save(g);
+      this.client.emit('key', { with: g.id });
       this.soon(g);
     });
   }

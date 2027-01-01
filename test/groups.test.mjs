@@ -4,7 +4,7 @@ import { bellOf } from '../bells.js';
 import { random, sha256, toB64 } from '../bytes.js';
 import { pack } from '../files.js';
 import { change, lockFor, readOn } from '../seats.js';
-import { calm, given, words, said, quiet, elsewhere, again, four, group, members, g } from './crowd.mjs';
+import { calm, given, words, said, quiet, elsewhere, again, four, group, members, g, startOver } from './crowd.mjs';
 
 given('a group of friends: everyone is in, and reads what is said', async (w) => {
   const [a, b, c] = await four(w);
@@ -102,6 +102,30 @@ given('an invitation read before knowing that it is from a friend lets them in a
   assert.deepEqual((await a.groupOf(id)).members.filter((m) => m.invited).map((m) => m.sub), [c.me.sub]);
   await a.send(id, 'hello');
   assert.deepEqual(await said(b, id), ['hello']);
+});
+
+given('a screen with the group finds out when someone comes in, leaves or starts over, with the admin there or not', async (w) => {
+  const [a, b, c, d] = await four(w, false);
+  const id = await group(w, [a, b, c, d]);
+  await b.joinGroup(id);
+  await quiet(a, b);
+  const told = [];
+  const inside = async (one) => (await one.groupOf(id)).members.filter((m) => !m.invited).length;
+  for (const one of [a, b]) one.addEventListener('key', async ({ detail }) => { if (detail.with === id) told.push([one.me.handle, await inside(one)]); });
+  const heard = async () => { await quiet(b); return told.splice(0).sort(); };
+  await c.joinGroup(id);
+  assert.deepEqual(await heard(), [['fulano', 3], ['mengana', 3]]);
+  await d.joinGroup(id);
+  assert.deepEqual(await heard(), [['fulano', 4], ['mengana', 4]]);
+  await c.send(id, 'hello');
+  assert.deepEqual(await heard(), [], 'what is only said changes nobody');
+  // Without the admin, whose app is the one that takes them out of the list.
+  a.stop();
+  await calm();
+  await c.leaveGroup(id);
+  assert.deepEqual(await heard(), [['mengana', 3]]);
+  await startOver(w, d, 'perengano');
+  assert.deepEqual(await heard(), [['mengana', 2]]);
 });
 
 given('someone who became a friend after the last look: it is asked again when they add this person, about everyone', async (w) => {
