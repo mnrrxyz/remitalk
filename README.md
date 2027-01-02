@@ -1,22 +1,18 @@
 # RemiTalk
 
-Private messages between [RemiliaNET](https://www.remilia.net) accounts, encrypted in the browser. A static page and a
+Encrypted DMs and group chats for [RemiliaNET](https://www.remilia.net) accounts, locked in the browser. A static page and a
 small server, in JavaScript, with no dependencies.
 
-RemiTalk is an unofficial trial. It is not made, run or endorsed by Remilia Corporation.
+RemiTalk is unofficial, and in testing. It is not made, run or endorsed by Remilia Corporation.
 
 It runs at [remitalk.net](https://remitalk.net), by invitation. It has chats of two and groups; text, photos, videos, voice notes and
 files; replies, reactions and mentions; search within a chat; and friends and pokes from RemiliaNET.
 
 ## State
 
-- **Stage 0, done on an iPhone.** Login, a passkey that locks and opens, and empty notifications work from a page added
-  to the Home Screen. Android has not been tried.
-- **Stage 1, done on one computer.** Two people write to each other against a stand-in for RemiliaNET's login. Text
-  only. Invitations, the vault, several devices, starting over, blocking, deleting and exporting work.
-- **Stage 2, done.** The server on Cloudflare, RemiliaNET's own login, and a notice when a message arrives. By
-  invitation, for a handful of people.
-- **This tree.** The server does not keep who talks to whom, or when. A login shows that its keys are one's own, and a message
+- **In testing.** It is in use, on iPhone and on computers, with RemiliaNET's own login and the server on Cloudflare. Android has
+  not been tried on a real phone.
+- **What it holds to.** The server does not keep who talks to whom, or when. A login shows that its keys are one's own, and a message
   cannot be rewritten or passed off as someone else's. Groups of up to 30 people, held to the same rule.
 - **Getting in.** The owner makes links that let in a number of people for some time, or with no limit until they close
   them, up to 150 members in all. A link can change after it is made, and stays the same. The server keeps which link
