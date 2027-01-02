@@ -619,9 +619,10 @@ async function toWanted() {
   };
   try { await look(); } catch (error) { ask('That didn’t work', plain(error), 'Try again', look, 'blue'); }
 }
+// What is copied is one's own link: whoever gets it ends in the chat with whoever sent it.
 function notHere(handle) {
-  const link = button('Copy link', () => copy(location.origin, link), { className: 'btn blue' });
-  const close = open(h('h2', {}, `~${handle} isn’t on RemiTalk yet`), h('div', { className: 'two-buttons' }, button('OK', () => close()), link));
+  const invite = button('Copy invite', () => copy(`${location.origin}/#~${client.me.handle}`, invite), { className: 'btn main', autofocus: true });
+  const close = open(h('h2', {}, `~${handle} isn’t on RemiTalk yet`), h('p', {}, 'But you can invite them! Your link opens a chat with you.'), h('div', { className: 'two-buttons' }, button('Not now', () => close()), invite));
 }
 // Whether this person still has the handle they logged in with. Only the list is drawn again: they may be writing.
 const checkName = () => client.refreshLooks().then((mine) => {

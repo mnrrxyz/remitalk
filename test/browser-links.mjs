@@ -60,7 +60,14 @@ await tell(async () => {
   await arrive(mengana, 'mengana', '~fishy');
   await mengana.sees('~fishy isn’t on RemiTalk yet');
   await mengana.shot('link-3-not-here');
-  await mengana.tap('OK');
+  await mengana.js(`navigator.clipboard.writeText = async (text) => { window.copied = text; }`);
+  await mengana.tap('Copy invite');
+  await mengana.sees('Copied');
+  assert.equal(await mengana.js('window.copied'), `http://mengana.localhost:${PORT}/#~mengana`);      // it leads to whoever invites
+  await mengana.size(1100, 700);
+  await mengana.shot('link-5-not-here-wide');
+  await mengana.size(390, 780);
+  await mengana.tap('Not now');
   await arrive(mengana, 'mengana', '~mengana');
   await mengana.sees('~fulano');
   await wait(500);
