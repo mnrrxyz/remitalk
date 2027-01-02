@@ -455,7 +455,7 @@ const doors = {
     const wrong = problem();
     if (state.wrong) wrong.append(state.wrong);
     state.wrong = null;
-    alone(top('登录', 'Log in'), words(state.open ? says('You have an invite') : wanted.handle && says(`Message ~${wanted.handle}`), h('p', {}, 'Private messages on RemiliaNET.'),
+    alone(top('登录', 'Log in'), words(state.open ? says('You have an invite') : wanted.handle && says(['Message ', h('span', { className: 'tilde' }, '~'), wanted.handle]), h('p', {}, 'Private messages on RemiliaNET.'),
       loginButton(act(async () => location.assign(await client.loginAddress()), wrong), 'remilia-login--classic-navy remilia-login--block remilia-login--logo-center'), wrong), true);
   },
   invite() {
