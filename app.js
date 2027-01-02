@@ -574,10 +574,11 @@ async function whereOneIs() {
     if (!['login', 'invite', 'asked'].includes(where)) invited.drop();      // they are in
   }
   if (where === 'asked') notices.waitOn().catch(() => {});
-  if (where !== 'ready') { state.waiting.clear(); things.clear(); littles.clear(); state.chats = []; state.show = 'all'; return doors[where](); }
+  if (where !== 'ready') { state.waiting.clear(); things.clear(); littles.clear(); state.chats = []; state.show = 'all'; titled(); return doors[where](); }
   // Whoever has just come in sees that something is going on, and has nothing to touch twice.
   if (!root.matches('.two') && !state.chats.length) comingUp();
   [state.chats, state.ways] = await Promise.all([client.chats(), client.ways()]);
+  titled();
   bringPictures();
   notices.refresh().catch(() => {});
   refreshFriends();
@@ -843,8 +844,14 @@ function timeToRemind() {
   const settled = Number(localStorage.getItem('sent') ?? 0) >= 8 || Date.now() - Number(localStorage.getItem('since')) > 20 * 3_600_000;
   return settled && Date.now() > Number(localStorage.getItem('later') ?? 0);
 }
+// For a tab that is not being looked at: how many are unread, before the name. A muted chat does not call, nor does who was not let in.
+const titled = () => {
+  const n = state.chats.reduce((sum, c) => sum + (c.muted || c.stranger || c.blocked ? 0 : c.unread), 0);
+  document.title = n ? `(${n}) RemiTalk` : 'RemiTalk';
+};
 async function refreshList() {
   state.chats = await client.chats();
+  titled();
   bringPictures();
   if (root.classList.contains('two')) { fillList(); notices.toAdded(); }
   notices.count().catch(() => {});
@@ -2657,6 +2664,7 @@ client.addEventListener('message', async ({ detail }) => {
   if (state.view.name === 'media' && state.view.with === detail.with) state.chat.load();
   if (!chat) return refreshList();
   await chat.heard(detail.message);
+  if (document.hidden) refreshList();      // it is not read until it is looked at, and the title says so
 });
 client.addEventListener('seen', refreshList);
 client.addEventListener('key', ({ detail }) => { inChat(detail.with)?.load(); if (state.view.name === 'group' && state.view.with === detail.with) draw(); refreshList(); });

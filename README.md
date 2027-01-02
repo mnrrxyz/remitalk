@@ -6,7 +6,8 @@ small server, in JavaScript, with no dependencies.
 RemiTalk is unofficial, and in testing. It is not made, run or endorsed by Remilia Corporation.
 
 It runs at [remitalk.net](https://remitalk.net), by invitation. It has chats of two and groups; text, photos, videos, voice notes and
-files; replies, reactions and mentions; search within a chat; and friends and pokes from RemiliaNET.
+files; replies, reactions and mentions; search within a chat; and friends and pokes from RemiliaNET. The title of the tab says
+how many messages are unread, leaving out muted chats and requests.
 
 ## State
 
@@ -204,6 +205,7 @@ node test/browser-settings.mjs
 node test/browser-filters.mjs
 node test/browser-naming.mjs
 node test/browser-typing.mjs
+node test/browser-title.mjs
 node test/browser-invites.mjs
 node test/browser-passkey.mjs
 ```
