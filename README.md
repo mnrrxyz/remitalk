@@ -19,6 +19,8 @@ how many messages are unread, leaving out muted chats and requests.
   them, up to 150 members in all. A link can change after it is made, and stays the same. The server keeps which link
   someone came with, and not who passed it on. For a push that says that one was let in it has to know whose address it is: it is erased
   as it is sent, and the app asks for another for the messages. The same goes, and stays, for the owner's, to say that someone asks.
+- **A link to someone.** `remitalk.net/#~handle` opens the chat with them, also after logging in on the way. Nothing is sent. What goes
+  after `#` stays in the browser: neither GitHub, which serves the page, nor the server gets it.
 
 ## The rule
 
@@ -207,6 +209,7 @@ node test/browser-naming.mjs
 node test/browser-typing.mjs
 node test/browser-title.mjs
 node test/browser-invites.mjs
+node test/browser-links.mjs
 node test/browser-passkey.mjs
 ```
 

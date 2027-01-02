@@ -416,7 +416,25 @@ const invited = {
   drop() { localStorage.removeItem('invite'); },
 };
 const inviteAtStart = invited.keep(codeIn(location.hash));
+// Whom someone came to write to: remitalk.net/#~handle. Kept like an invite, until that chat opens: on the way there may be a login, a passkey to
+// make, or days until one is let in. An icon on iPhone brings it in its address every time it opens, and there it counts only once.
+const nameIn = (hash) => { try { return decodeURIComponent(hash).match(/^#~([\p{L}\p{N}_.-]{1,64})$/u)?.[1]; } catch { return null; } };
+const wanted = {
+  get handle() { return localStorage.getItem('wanted'); },
+  keep(handle) {
+    if (!handle || (installed && isApplePhone && localStorage.getItem('broughtBy') === handle)) return null;
+    if (installed && isApplePhone) localStorage.setItem('broughtBy', handle);
+    localStorage.setItem('wanted', handle);
+    return handle;
+  },
+  drop() { localStorage.removeItem('wanted'); },
+};
+const wantedAtStart = wanted.keep(nameIn(location.hash));
 addEventListener('hashchange', () => {
+  if (wanted.keep(nameIn(location.hash))) {
+    history.replaceState({ ...state.view }, '', isApplePhone && !installed && !root.matches('.two') ? location.hash : '/');
+    return root.matches('.two') ? toWanted() : show();
+  }
   if (!invited.keep(codeIn(location.hash))) return;
   history.replaceState(history.state, '', isApplePhone && !installed ? location.hash : '/');
   if (!root.matches('.two')) show();
@@ -437,7 +455,7 @@ const doors = {
     const wrong = problem();
     if (state.wrong) wrong.append(state.wrong);
     state.wrong = null;
-    alone(top('登录', 'Log in'), words(state.open && says('You have an invite'), h('p', {}, 'Private messages on RemiliaNET.'),
+    alone(top('登录', 'Log in'), words(state.open ? says('You have an invite') : wanted.handle && says(`Message ~${wanted.handle}`), h('p', {}, 'Private messages on RemiliaNET.'),
       loginButton(act(async () => location.assign(await client.loginAddress()), wrong), 'remilia-login--classic-navy remilia-login--block remilia-login--logo-center'), wrong), true);
   },
   invite() {
@@ -585,6 +603,25 @@ async function whereOneIs() {
   checkName();
   looking();
   draw();
+  await toWanted();
+}
+// To the chat with whoever the link said. Nothing is sent: it opens as if they had been looked for by hand. If RemiliaNET does not answer, one can try
+// again, and the same link is good for later.
+async function toWanted() {
+  const { handle } = wanted;
+  if (!handle || await client.where().catch(() => '') !== 'ready') return;
+  wanted.drop();
+  if (location.hash) history.replaceState(history.state, '', '/');
+  if (handle.toLowerCase() === client.me.handle.toLowerCase()) return;
+  const look = async () => {
+    const who = await client.find(handle);
+    if (who) go({ name: 'chat', with: who.person.sub }); else notHere(handle);
+  };
+  try { await look(); } catch (error) { ask('That didn’t work', plain(error), 'Try again', look, 'blue'); }
+}
+function notHere(handle) {
+  const link = button('Copy link', () => copy(location.origin, link), { className: 'btn blue' });
+  const close = open(h('h2', {}, `~${handle} isn’t on RemiTalk yet`), h('div', { className: 'two-buttons' }, button('OK', () => close()), link));
 }
 // Whether this person still has the handle they logged in with. Only the list is drawn again: they may be writing.
 const checkName = () => client.refreshLooks().then((mine) => {
@@ -2741,7 +2778,7 @@ if ('serviceWorker' in navigator) {
 const params = new URLSearchParams(location.search);
 const restarted = JSON.parse(sessionStorage.getItem('restarted'));
 if (restarted?.view) { state.view = restarted.view; sessionStorage.setItem('restarted', JSON.stringify({ at: restarted.at })); }
-history.replaceState(state.view, '', inviteAtStart && isApplePhone && !installed ? `/#${inviteAtStart}` : '/');        // the login code does not stay in the address or the history
+history.replaceState(state.view, '', (inviteAtStart || wantedAtStart) && isApplePhone && !installed ? location.hash : '/');        // the login code does not stay in the address or the history
 state.starting = true;
 try {
   await client.start().catch((error) => {
